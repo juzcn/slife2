@@ -519,6 +519,13 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "tools {loaded}/{total}",
         "zh": "工具 {loaded}/{total}",
     },
+    # The tool servers behind the tools: how many answered, out of how many are
+    # supposed to.  The denominator leaves out switched-off entries — the bar
+    # reports health, and a server somebody switched off is configuration.
+    "status_servers": {
+        "en": "servers {ready}/{total}",
+        "zh": "服务器 {ready}/{total}",
+    },
     # The one dim row's key hint.  **The key caps stay English** — `Esc`, `Ctrl+S`
     # — because they are what is printed on the keyboard and a translated one
     # breaks the key-to-action scan; the words after them are the words.

@@ -24,6 +24,16 @@ asked.  There is no connection state machine: the source stops counting as
 usable when a call fails at the transport or when a connect fails, and the next
 ask re-lists it.
 
+**A failed attempt earns a pause, not a verdict.**  `pacing.connect_retry` is
+how long the next ask waits before it may try again, so a server already known
+to be down is not re-dialled by every search and every `servers()`.  Nothing
+polls: the ask that arrives after the pause is the retry, and a successful
+attempt is the only reset.  A *call* may force one (`ready`), because a call is
+a demand rather than a scan and connecting before it costs nothing that was
+already asked for.  The hub's own upstreams opt out (`retry=False`): those are
+slife2's plugins, the launcher starts them, and the required gate asks a failed
+one again itself — a second clock under that path would only make it slower.
+
 **A listing ages, because the peer can no longer be asked to say it changed.**
 Change notifications moved onto `subscriptions/listen` at 2026-07-28, a stream
 the *client* has to open, and measured against the installed FastMCP 4.0.11
@@ -383,6 +393,7 @@ class Connection:
         client_factory: ClientFactory | None = None,
         on_listed: Callable[[list[Any]], Awaitable[None]] | None = None,
         on_failed: Callable[[Exception], None] | None = None,
+        retry: bool = True,
     ) -> None:
         self.settings = settings
         self._transport = transport
@@ -405,6 +416,12 @@ class Connection:
         #: new listing is *recorded*, and this is how the handover knows whether
         #: the error it finds afterwards is one the callback just set.
         self._failures = 0
+        #: The schedule a failed connect earns, or `None` for a link whose
+        #: caller is the retry (`retry=False` — the hub's own upstreams).
+        self._backoff = _T.Backoff(_T.timeouts.pacing.connect_retry) if retry else None
+        #: When the next attempt may start, on the monotonic clock.  Zero is
+        #: "now": no failure is waiting out a pause.
+        self._next_attempt_at = 0.0
         self._ready = False
         #: When the listing in hand was read, on the monotonic clock — the one
         #: clock that cannot go backwards, since a wall clock that jumps is how a
@@ -450,9 +467,31 @@ class Connection:
             return "connecting"
         return "failed" if self._error else "idle"
 
+    @property
+    def attempts(self) -> int:
+        """How many consecutive connect attempts have failed; zero once one succeeds.
+
+        The number beside `retry_in`: one says how many attempts were spent
+        getting here, the other when the next is due.  Always zero for a link
+        that does not pace itself (`retry=False`), because no run is kept.
+        """
+        return self._backoff.failures if self._backoff is not None else 0
+
+    @property
+    def retry_in(self) -> float:
+        """Seconds until the next connect attempt may start; zero when none is due.
+
+        **Zero does not mean an attempt is running** — `state` and `attempt`
+        say that.  This is only the pause a failure earned, so a ready link and
+        one that has never failed both answer zero.
+        """
+        if self._next_attempt_at <= 0.0:
+            return 0.0
+        return max(0.0, self._next_attempt_at - time.monotonic())
+
     # --- the connection ------------------------------------------------------
 
-    def connecting(self) -> None:
+    def connecting(self, *, force: bool = False) -> None:
         """Start a connect, or a re-list, unless one is running or neither is due.
 
         Separate from `ready` because the common case — a healthy server with a
@@ -465,10 +504,19 @@ class Connection:
         to read the tool list, which is the moment a stale one is worth
         re-reading and no earlier.  `_stale` is what bounds how often — see
         `_T.timeouts.pacing.relist_after`.
+
+        **A failure earns a pause** (`pacing.connect_retry`), and an ordinary
+        ask waits it out rather than starting another cold connect.  `force` is
+        for the one ask that may not: a call, which is a demand rather than a
+        scan and is safe to connect for because nothing was asked yet.  A
+        forced attempt does not clear the run — only a success does
+        (`Backoff.succeeded`), so a server that keeps failing keeps backing off.
         """
         if self._attempt is not None and not self._attempt.done():
             return
         if self._ready and not self._stale:
+            return
+        if not force and time.monotonic() < self._next_attempt_at:
             return
         self._attempt = asyncio.create_task(self._establish())
 
@@ -500,10 +548,16 @@ class Connection:
         the peer resolves it, so a listing that has aged changes nothing about
         whether the call can be made.  Freshness belongs to `connecting`, which
         the askers of the tool *list* call.
+
+        **A call is the one ask that does not wait out a failure's pause.**  It
+        is a demand, not a scan, and connecting before it is safe because
+        nothing was asked yet — the pause exists to stop repeated *listings*
+        from starting cold servers, not to refuse somebody who wants the tool
+        now.
         """
         if self._ready:
             return True
-        self.connecting()
+        self.connecting(force=True)
         attempt = self._attempt
         if attempt is not None:
             # Shielded because another caller may be waiting on the same task,
@@ -637,6 +691,13 @@ class Connection:
         # re-list.
         if self._failures == failures and self._client is not None:
             self._error = ""
+            # **The only reset a retry run gets** (`Backoff.succeeded`): an
+            # attempt that did not fail.  Not a reconnect, and not a clock —
+            # otherwise a server that answers once every few tries would be
+            # back on the base pause and hammered again.
+            if self._backoff is not None:
+                self._backoff.succeeded()
+                self._next_attempt_at = 0.0
         self._ready = (
             self._invalidations == invalidations
             and not self._error
@@ -681,10 +742,18 @@ class Connection:
         DEBUG and carries the traceback instead — the cause chain a one-line
         report deliberately leaves out, available where somebody has asked for
         detail.
+
+        **And it schedules the next attempt** when this link retries at all:
+        `pacing.connect_retry` turns the run of failures into a pause, and an
+        ask inside it is answered from what is already known rather than
+        starting another cold connect.  `attempts` and `retry_in` are that
+        fact; a success is what clears it (`_refresh`).
         """
         self._ready = False
         self._failures += 1
         self._error = f"{type(exc).__name__}: {exc}".strip()
+        if self._backoff is not None:
+            self._next_attempt_at = time.monotonic() + self._backoff.failed()
         target = self.settings.url or self.settings.command
         if self._on_failed is None:
             logger.warning(

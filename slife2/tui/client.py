@@ -28,15 +28,17 @@ from fastmcp.client.progress import ProgressHandler
 from fastmcp.exceptions import ToolError
 
 import slife2.helpers.timeouts as _T
+from slife2.clients.toolclient import LIST_TOOLS, SERVERS, ServerCounts
 from slife2.libs.host.config import (
     A2A_SERVER_NAME,
     AGENT_SERVER_NAME,
     AGENT_TASK_SERVER_NAME,
     DEFAULT_AGENT,
+    TOOLHUB_SERVER_NAME,
     TUI_SERVER_NAME,
 )
 from slife2.libs.plugin.audience import conversation_meta
-from slife2.libs.plugin.protocol import close_server, open_server
+from slife2.libs.plugin.protocol import close_server, open_server, tool_payload
 from slife2.libs.plugin.vocabulary import (
     AGENT_TASK_LIST,
     ATTACH,
@@ -289,6 +291,32 @@ class AgentTaskClient(Protocol):
         watch can join.  A list this build cannot read raises rather than
         answering empty: an agent with no tasks is a real, empty list, and the
         two must not look alike (SDD Appendix C).
+        """
+        ...
+
+
+class ServersClient(Protocol):
+    """The status bar's view of the tool servers the hub knows about.
+
+    **A read, and one question.**  Adding, switching and retrying a server is
+    the model's surface (`mcp_*`, `rest_api_*`); the window asks only how many
+    are answering, so that "why is my tool missing" has an answer that does not
+    need a turn.  A failure here is a status bar that says nothing, never a
+    window that cannot run: the capability is the agent's, and this is a fact
+    about it.
+    """
+
+    async def connect(self) -> None: ...
+
+    async def close(self) -> None: ...
+
+    async def counts(self) -> ServerCounts:
+        """Every configured server, reduced to the row a status bar can draw.
+
+        **`fresh=False` is the window's ask**: it reads the states the hub last
+        recorded and starts a refresh in the background, because a display must
+        not hold itself open for a plugin round trip while somebody is typing.
+        The hub's own `servers()` stays the fresh answer for the model.
         """
         ...
 
@@ -779,6 +807,55 @@ class MCPAgentTaskClient(_MCPClient):
             _progress(decode_watch, on_item),
             meta=conversation_meta(self._agent),
         )
+
+
+class MCPServersClient(_MCPClient):
+    """The hub's `servers` answer, reduced to what a status bar draws.
+
+    **One short read at a time.**  The window opens it when it wants the count
+    and closes it when the window goes away; it holds no session of its own and
+    takes no part in any turn.  `fresh=False` keeps the ask cheap: the hub
+    answers from the states it last recorded and starts its own refresh in the
+    background, where waiting for one would hold a fraction in the bar hostage
+    to somebody else's `npx`.
+
+    **The rows are not kept.**  What a person acts on is a count and, when one
+    server is the problem, its name — the kind, transport, error and log belong
+    to the hub's own answer, which the model can read (`servers()`), and a
+    second copy in the window would be a second thing to keep in step.
+    """
+
+    def __init__(self, url: str, *, timeout: float | None = None) -> None:
+        self._url = url
+        #: The management patience, resolved here rather than in the signature
+        #: (`slife2.helpers.timeouts` states the rule).
+        self._timeout = _T.timeouts.work.management if timeout is None else timeout
+
+    async def connect(self) -> None:
+        if self._client is not None:
+            return
+        self._client = await open_server(
+            self._url,
+            name=TOOLHUB_SERVER_NAME,
+            fallback_tool=LIST_TOOLS,
+            # No clock on the connection: the per-call patience below is the one
+            # this client wants, and a connection-level deadline would apply to
+            # every call that crossed it (`make_client`'s rule).
+            timeout=None,
+        )
+
+    async def counts(self) -> ServerCounts:
+        """Read the hub's rows and reduce them.  See :class:`ServersClient`.
+
+        The reduction is `ServerCounts.from_rows`, where the states' vocabulary
+        is read: an unknown word is `connecting`, not a failure this build
+        invented, and a row without a name or state is a refused answer rather
+        than a hole the bar fills with zero.
+        """
+        if self._client is None:
+            await self.connect()
+        result = await self._call(SERVERS, {"fresh": False}, timeout=self._timeout)
+        return ServerCounts.from_rows(tool_payload(result).get("servers"))
 
 
 class WindowClient(Protocol):

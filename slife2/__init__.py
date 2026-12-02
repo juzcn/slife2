@@ -596,6 +596,21 @@ def task_url(config: Config) -> str:
         return ""
 
 
+def servers_url(config: Config) -> str:
+    """Where the window reads what the tool servers are doing, or `""` when absent.
+
+    **The hub's address, because the answer is the hub's.**  `servers` is the
+    same tool the model has for "why is my tool missing"; the window reads it
+    for the status bar's fraction rather than keeping a second account of which
+    server is up.  A hand-built config answers `""`, which the app reads as "do
+    not ask" — `task_url`'s convention, not an error.
+    """
+    try:
+        return config.server("toolhub").url
+    except ConfigError:
+        return ""
+
+
 def mesh_url(config: Config) -> str:
     """Where the window puts its agent on the A2A mesh, or `""` for not on one.
 
@@ -1255,6 +1270,10 @@ def main(argv: list[str] | None = None) -> int:
                     # machine without the plugin gets `""`, and the key then
                     # asks only the agent server.
                     task_url=task_url(config),
+                    # Where the status bar reads the tool servers' states: the
+                    # hub's own `servers` answer, not a second account kept by
+                    # the window.
+                    servers_url=servers_url(config),
                 )
                 # **The whole of `--headless`, and it is the window either
                 # way.**  Nothing is passed in and nothing above changes: the

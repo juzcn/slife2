@@ -445,6 +445,106 @@ async def test_a_server_that_cannot_be_reached_is_reported_not_raised() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_failed_connect_earns_a_pause_before_the_next_ask_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server known to be down is not re-dialled by every ask.
+
+    `pacing.connect_retry` is the schedule: the attempt that failed sets when
+    the next may start, and an ordinary ask inside that window answers from the
+    failure it already has.  A *call* is a demand and may force one; it does
+    not reset the run, so the second failure earns the longer pause.
+    """
+    monkeypatch.setattr(
+        _T.timeouts.pacing,
+        "connect_retry",
+        _T.Retry(base=30.0, factor=2.0, cap=60.0, jitter=0.0),
+    )
+    attempts = 0
+
+    def refuses(_settings: ToolServerSettings) -> Any:
+        nonlocal attempts
+        attempts += 1
+        raise FileNotFoundError("no such program: npx")
+
+    link = Connection(settings(), transport=refuses)
+
+    assert await link.ready() is False
+    assert attempts == 1
+    assert link.attempts == 1
+    assert 0.0 < link.retry_in <= 30.0
+
+    link.connecting()
+    assert link.attempt is None, "the pause is the whole point"
+    assert attempts == 1
+
+    assert await link.ready() is False
+    assert attempts == 2, "a call is a demand: it may try now"
+    assert link.attempts == 2
+    assert 30.0 < link.retry_in <= 60.0, "and the run it does not reset grew"
+    await link.close()
+
+
+@pytest.mark.asyncio
+async def test_a_listing_that_was_recorded_clears_the_pause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A success, and only a success, resets the run (`Backoff.succeeded`)."""
+    monkeypatch.setattr(
+        _T.timeouts.pacing,
+        "connect_retry",
+        _T.Retry(base=30.0, factor=2.0, cap=60.0, jitter=0.0),
+    )
+    attempts = 0
+
+    def starts_second_time(_settings: ToolServerSettings) -> Any:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise FileNotFoundError("still starting")
+        return server()
+
+    link = Connection(settings(), transport=starts_second_time)
+
+    assert await link.ready() is False
+    assert link.attempts == 1
+    assert link.retry_in > 0.0
+
+    assert await link.ready() is True
+    assert attempts == 2
+    assert link.attempts == 0, "an attempt that did not fail is the only reset"
+    assert link.retry_in == 0.0, "and nothing is scheduled"
+    await link.close()
+
+
+@pytest.mark.asyncio
+async def test_a_link_that_does_not_pace_itself_is_retried_by_the_next_ask() -> None:
+    """`retry=False` is the hub's own upstreams: their caller is the retry.
+
+    Those links are slife2's plugins, and the required gate asks a failed one
+    again itself.  A pause under that path would delay the start-up build's own
+    retry, so the next ask must still start one.
+    """
+    attempts = 0
+
+    def refuses(_settings: ToolServerSettings) -> Any:
+        nonlocal attempts
+        attempts += 1
+        raise FileNotFoundError("gone")
+
+    link = Connection(settings(), transport=refuses, retry=False)
+    assert await link.ready() is False
+    assert link.attempts == 0, "no run is kept"
+    assert link.retry_in == 0.0
+
+    link.connecting()
+    assert link.attempt is not None, "the next ask is the retry"
+    await link.attempt
+    assert attempts == 2
+    await link.close()
+
+
+@pytest.mark.asyncio
 async def test_a_call_with_no_link_says_so_rather_than_raising() -> None:
     def refuses(_settings: ToolServerSettings) -> Any:
         raise FileNotFoundError("gone")

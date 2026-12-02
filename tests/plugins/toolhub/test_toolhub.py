@@ -2642,6 +2642,27 @@ async def test_servers_says_which_are_ready_and_what_they_offer() -> None:
 
 
 @pytest.mark.asyncio
+async def test_servers_can_answer_from_the_last_declaration() -> None:
+    """`fresh=False` is the display's ask: the same rows, without the wait.
+
+    The model's own ask stays synchronous — its "why is my tool missing" must
+    not be a stale answer — while a status bar may read what the last refresh
+    recorded and let the next one run on.  The rows are the same shape either
+    way, which is what lets the window and the model read one answer.
+    """
+    async with Client(
+        hub_for(connected={"fake": lambda settings: upstream_server()})
+    ) as hub:
+        fresh = await hub.call_tool("servers", {"fresh": True})
+        cached = await hub.call_tool("servers", {"fresh": False})
+
+    assert [row["name"] for row in cached.data["servers"]] == [
+        row["name"] for row in fresh.data["servers"]
+    ]
+    assert all("state" in row for row in cached.data["servers"])
+
+
+@pytest.mark.asyncio
 async def test_a_plugin_that_is_not_answering_fails_the_list() -> None:
     """The rule that separates a plugin from an entry in `mcp:`.
 

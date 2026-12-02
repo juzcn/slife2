@@ -418,6 +418,22 @@ class Pacing:
     #: policy number rather than a measurement: a session is hours long and a
     #: server's tool set changes about as often as it is restarted.
     relist_after: float = 300.0
+    #: The pause a failed *connect* earns before the next ask may try again.
+    #: **A schedule, not a budget**: the attempt keeps its own
+    #: `ready.connect_tools`, and this only decides how often a server already
+    #: known to be down is re-dialled.  Without it every ask — a search, a
+    #: `servers()`, an `mcp_list` — started a fresh cold `npx` against it.
+    #: Base small because a just-crashed child is often back by the next turn;
+    #: the cap keeps a dead entry from being retried every few seconds; jitter
+    #: keeps nineteen entries that failed together out of lockstep.
+    connect_retry: Retry = field(
+        default_factory=lambda: Retry(base=2.0, factor=2.0, cap=60.0, jitter=0.2)
+    )
+    #: How often the window re-reads the tool servers while one is still
+    #: connecting.  **A settle cadence, not a heartbeat**: it stops the moment
+    #: nothing is connecting, and each read is `servers(fresh=False)` — the
+    #: states the hub last recorded, not a wait for the next declaration.
+    status_poll: float = 5.0
     #: How long a conversation survives with nothing asked of it, before the
     #: agent server lets its live list go.  Housekeeping, not a lifetime a caller
     #: can observe: the next message under the same key starts it again.

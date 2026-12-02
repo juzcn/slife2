@@ -425,6 +425,15 @@ catalogue's size. Skills, jobs, and CLI entries count in the total, and so do
 the tools of a server that is down; the loaded half is what the next request
 carries. Both come from the same ask.
 
+Beside them, `servers 18/19` is the MCP and REST servers you configured: how
+many answered (`ready`) out of how many are switched on. slife2's own plugins
+and the jobs folder are not counted — a broken plugin is a failed turn, not a
+missing server. A single failing server is named (`✗desk`); several are
+counted. A switched-off entry (`enabled: false`) is left out of the denominator.
+The window reads the hub's own `servers` answer at start-up and after each
+turn, and repeats the read while a server is still connecting — a cold start's
+`2/19` settles to `19/19` rather than waiting for the next turn.
+
 ### Images
 
 Name an image file in a sentence:

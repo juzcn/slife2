@@ -1236,6 +1236,14 @@ class Upstream:
             client_factory=client_factory,
             on_listed=self._listed,
             on_failed=self._failed,
+            # **The hub's own links do not pace themselves.**  These are
+            # slife2's plugins: the launcher starts them, and the required gate
+            # asks a failed one again itself (`list_tools`'s "asked once
+            # more").  A pause here would be a second clock under that path,
+            # and would delay the start-up build's own retry by the pause it
+            # just set.  Somebody else's `mcp:`/`rest-api:` entry is the case
+            # the pause is for, and `Family` keeps it.
+            retry=False,
         )
 
     # --- what the hub reports ------------------------------------------------
@@ -3815,13 +3823,20 @@ def build_server(
         return {**found, "text": as_tool_text(_unload_answer(found))}
 
     @mcp.tool
-    async def servers() -> dict[str, Any]:
+    async def servers(fresh: bool = True) -> dict[str, Any]:
         """What each configured tool server is doing.
 
         The answer to "why is my tool missing", which is otherwise a log search:
         a server that failed to start, one that is still starting, and one that
         is connected and simply does not offer what you expected are three
         different problems that look identical from the tool list.
+
+        Args:
+            fresh: Whether this answer waits for the plugins' declarations.
+                **The model's ask does**, because the question is worth the
+                round trip.  A status bar passes `false`: it reads the states
+                the last refresh left and starts one in the background, so a
+                display is never held open for a plugin's cold `npx`.
 
         Returns:
             `catalogue` — `""`, or why the catalogue last failed to record a
@@ -3861,7 +3876,17 @@ def build_server(
         # what a source offers is a row, and what the model *holds* is a row this
         # process would hand over — so a server that is down must not be reported
         # as one whose tools are loaded (`slife2.libs.store.catalogue.ToolStore.source_counts`).
-        await refresh()
+        #
+        # **The refresh is the expensive half, and a display may not want it.**
+        # `fresh=False` answers from what the last one recorded and starts the
+        # next in the background; the rows may be a refresh old, which is the
+        # same freshness `tool_search` promises when a source is slow to
+        # declare.  The model's own ask stays synchronous: this is its
+        # diagnostic, and a stale diagnosis is the one thing it must not get.
+        if fresh:
+            await refresh()
+        else:
+            refresh_soon()
 
         # **And the catalogue's own health is a field of this answer rather than
         # a row**, because it is not a source: it is the file every row below

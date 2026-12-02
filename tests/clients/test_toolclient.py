@@ -23,6 +23,7 @@ from slife2.clients.toolclient import (
     LIST_TOOLS,
     TOOL_EXISTS,
     TOOL_LOAD,
+    ServerCounts,
     UpstreamTool,
     acquire_tool,
     load_tool,
@@ -684,3 +685,52 @@ async def test_load_tool_reads_the_hub_s_verdict() -> None:
 
     assert await load_tool(hub, "fake__late") is True
     assert hub.calls == [(TOOL_LOAD, {"name": "fake__late"})]
+
+
+# --- the servers' states, for the status bar ---------------------------------
+
+
+def test_server_counts_read_the_hub_s_states() -> None:
+    """The bar's fraction, reduced from the hub's own rows.
+
+    `off` is out of the denominator: somebody switched the entry off, and a
+    server that is not supposed to be up must not read as a fault.  An unknown
+    state is `connecting` — not up, and not a failure this build invented —
+    which is what lets a newer hub add a word without turning the bar red.
+    **Only `mcp` and `rest` rows count**: the plugins and the jobs folder are
+    machinery, and counting them made the fraction read like twice the number
+    of servers in the config.
+    """
+    counts = ServerCounts.from_rows(
+        [
+            {"name": "serper", "kind": "mcp", "state": "ready"},
+            {"name": "desktop-commander", "kind": "mcp", "state": "failed"},
+            {"name": "excel", "kind": "mcp", "state": "off"},
+            {"name": "github", "kind": "rest", "state": "ready"},
+            {
+                "name": "future",
+                "kind": "mcp",
+                "state": "a-word-this-build-does-not-know",
+            },
+            {"name": "context", "kind": "plugin", "state": "ready"},
+            {"name": "job", "kind": "job", "state": "ready"},
+        ]
+    )
+
+    assert counts.ready == 2
+    assert counts.failed == 1
+    assert counts.connecting == 1
+    assert counts.off == 1
+    assert counts.total == 5, "the plugin and job rows are not servers"
+    assert counts.wanted == 4
+    assert counts.failed_names == ("desktop-commander",)
+
+
+def test_a_server_row_this_build_cannot_read_is_refused() -> None:
+    """A hole is not a zero.  The bar must not fill one with its own number."""
+    with pytest.raises(UnreadableAnswer):
+        ServerCounts.from_rows([{"name": "serper", "kind": "mcp"}])
+    with pytest.raises(UnreadableAnswer):
+        ServerCounts.from_rows([{"name": "serper", "state": "ready"}])
+    with pytest.raises(UnreadableAnswer):
+        ServerCounts.from_rows(["serper"])

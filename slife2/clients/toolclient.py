@@ -79,6 +79,10 @@ if TYPE_CHECKING:  # the agent never imports a server, and this is a client one
 #: tools, under the names `UpstreamTool.name` carries.
 LIST_TOOLS = "list_tools"
 CALL_TOOL = "call_tool"
+#: The hub's diagnostic answer: one row per configured server, with its state.
+#: A management call, not a model tool call — the model reaches it as `servers`
+#: through the tool list, and a display reads it directly.
+SERVERS = "servers"
 
 #: The harness's own trim, and the one hub tool the *agent* calls on the hub's
 #: API rather than through `call_tool`.  Its leading underscore is the system's
@@ -159,6 +163,85 @@ class ToolCounts:
 
     loaded: int
     total: int
+
+
+@dataclass(frozen=True)
+class ServerCounts:
+    """How many of the operator's MCP/REST servers the hub says are ready.
+
+    **The count, and one name.**  A bar has room for a fraction and the one
+    server that needs somebody; the rows themselves — kind, transport, the
+    error, the log — are the hub's `servers()` answer when a person asks for
+    them.  `off` is kept apart from `failed` because a switched-off entry is a
+    switch somebody set, not a fault.
+
+    **Only the servers the operator configured are counted.**  slife2's own
+    plugins and the local jobs folder are rows of `servers()` too, but they
+    are machinery rather than somebody else's server: a plugin that is down is
+    a failed turn, already visible in the connection word.  Counting them made
+    the fraction read like twice the number of servers in the config.
+
+    `failed_names` is every failed server's name in file order, so the bar can
+    name the only one and count the rest.  It is names, not rows: a name is the
+    whole of what a person needs to go and look.
+    """
+
+    ready: int
+    total: int
+    failed: int
+    connecting: int
+    off: int
+    failed_names: tuple[str, ...] = ()
+
+    @property
+    def wanted(self) -> int:
+        """How many are supposed to be up: every entry except the switched-off."""
+        return self.total - self.off
+
+    @classmethod
+    def from_rows(cls, rows: Any) -> ServerCounts:
+        """Reduce the hub's `servers` rows to the count a bar draws.
+
+        **An unknown state counts as connecting**, not as ready or failed: a
+        word a later hub adds is one this build cannot judge, and the fraction
+        must not claim it is up.  A row with no name, state or kind is a build
+        mismatch, and raises rather than being read as absent (SDD Appendix C).
+        """
+        if not isinstance(rows, list):
+            raise unreadable("the toolhub", "return the servers' states", rows)
+        ready = failed = connecting = off = 0
+        failed_names: list[str] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise unreadable(
+                    "the toolhub", "give each server a name, kind and state", row
+                )
+            name, state, kind = row.get("name"), row.get("state"), row.get("kind")
+            if not all(isinstance(value, str) for value in (name, state, kind)):
+                raise unreadable(
+                    "the toolhub", "give each server a name, kind and state", row
+                )
+            if kind not in ("mcp", "rest"):
+                # A plugin or the jobs folder: machinery, not a server the
+                # operator configured to reach the outside.
+                continue
+            if state == "ready":
+                ready += 1
+            elif state == "failed":
+                failed += 1
+                failed_names.append(name)
+            elif state == "off":
+                off += 1
+            else:
+                connecting += 1
+        return cls(
+            ready=ready,
+            total=ready + failed + connecting + off,
+            failed=failed,
+            connecting=connecting,
+            off=off,
+            failed_names=tuple(failed_names),
+        )
 
 
 @dataclass(frozen=True)
@@ -532,9 +615,11 @@ __all__ = [
     "FUNC_TOOL_UNLOAD",
     "LIST_TOOLS",
     "SEPARATOR",
+    "SERVERS",
     "TOOL_EXISTS",
     "TOOL_LOAD",
     "CatalogueLookup",
+    "ServerCounts",
     "ToolCounts",
     "ToolListing",
     "UpstreamTool",

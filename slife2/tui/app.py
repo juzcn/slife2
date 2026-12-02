@@ -66,7 +66,7 @@ from textual.message import Message as TextualMessage
 from textual.worker import Worker
 
 import slife2.helpers.timeouts as _T
-from slife2.clients.toolclient import ToolCounts
+from slife2.clients.toolclient import ServerCounts, ToolCounts
 from slife2.libs.harness import notes
 from slife2.libs.harness.i18n import t
 from slife2.libs.host.config import DEFAULT_AGENT, prompt_budget
@@ -85,8 +85,10 @@ from slife2.tui.client import (
     MCPAgentClient,
     MCPAgentTaskClient,
     MCPMeshClient,
+    MCPServersClient,
     MCPWindowClient,
     MeshClient,
+    ServersClient,
     TurnReply,
     WatchClient,
     WindowClient,
@@ -315,12 +317,14 @@ class SlifeApp(App[None]):
         control_url: str = "",
         mesh_url: str = "",
         task_url: str = "",
+        servers_url: str = "",
         client_factory: Callable[[], AgentClient] | None = None,
         window_factory: Callable[[], WindowClient] | None = None,
         mesh_factory: Callable[[], MeshClient] | None = None,
         watch_client_factory: Callable[[str], WatchClient] | None = None,
         task_client_factory: Callable[[], AgentTaskClient] | None = None,
         task_watch_client_factory: Callable[[str], WatchClient] | None = None,
+        servers_client_factory: Callable[[], ServersClient] | None = None,
     ) -> None:
         # `App.__init__` takes no title, so it is assigned after the fact; the
         # attribute is reactive and the header picks it up.
@@ -432,6 +436,24 @@ class SlifeApp(App[None]):
                 self._task_watch_client_factory = lambda name: MCPAgentTaskClient(
                     task_url, agent=agent, name=name
                 )
+        #: Where the window reads the tool servers' states, or no factory on a
+        #: hand-built window with no hub to ask.  **One short-lived client**, and
+        #: not a connection held open: the read is a management call, and the
+        #: bar it feeds is a courtesy rather than a capability.  The client is
+        #: made on the first read and closed with the window.
+        self._servers_factory = servers_client_factory
+        if servers_url and self._servers_factory is None:
+            self._servers_factory = lambda: MCPServersClient(servers_url)
+        self._servers: ServersClient | None = None
+        #: The last answer the hub gave, or `None` before the first read and
+        #: after one that failed.  **`None` draws nothing**: a bar showing
+        #: `0/0` would be a count this window does not have, and the hub always
+        #: has at least its own tools (`slife2.libs.turn.events.ToolsCounted`
+        #: states the same rule for the tool pair).
+        self._server_counts: ServerCounts | None = None
+        #: One read at a time.  A turn that ends while the previous read is
+        #: still on its way does not need a second one queued behind it.
+        self._reading_servers = False
         self._client: AgentClient | None = None
         self._window: WindowClient | None = None
         self._mesh: MeshClient | None = None
@@ -561,6 +583,10 @@ class SlifeApp(App[None]):
             )
         # Connecting can take a moment; a worker keeps the first paint prompt.
         self.run_worker(self._connect(), group="connect", exit_on_error=False)
+        # The server count needs the hub, not the agent, so it starts beside the
+        # connect rather than behind it: the bar can say what the tool servers
+        # are doing while the window is still opening its conversation.
+        self._start_servers_read()
 
     async def on_unmount(self) -> None:
         if self._control is not None:
@@ -578,6 +604,8 @@ class SlifeApp(App[None]):
             await self._window.close()
         if self._mesh is not None:
             await self._mesh.close()
+        if self._servers is not None:
+            await self._servers.close()
         if self._client is not None:
             await self._client.close()
 
@@ -774,6 +802,59 @@ class SlifeApp(App[None]):
             # under the prompt that triggered the connect.
             await self._restore()
         return self._connected
+
+    def _start_servers_read(self) -> None:
+        """Ask the hub what the tool servers are doing, unless one read is running.
+
+        **A read, not a subscription.**  It starts at mount and after every turn;
+        a read already in flight is the one this call wants, so a turn ending
+        while it runs does not queue a second behind it.  The only repetition
+        is `_read_servers`'s own: it settles while a server is still connecting
+        and stops when none is.
+        """
+        if self._servers_factory is None or self._reading_servers:
+            return
+        self._reading_servers = True
+        self.run_worker(self._read_servers(), group="servers", exit_on_error=False)
+
+    async def _read_servers(self) -> None:
+        """Read the tool servers' states, and settle while any is still connecting.
+
+        **A failure is an absent segment, not a bar full of red.**  The count is
+        a courtesy; a hub too slow to answer, or a window with no hub to ask,
+        leaves the bar saying nothing rather than claiming every server is down.
+        The next turn asks again, and a transport failure has already dropped
+        the client this read would otherwise reuse (`_MCPClient._call`).
+
+        **The first read is often taken while nineteen servers are still
+        starting**, so the bar would freeze on a true-at-the-time `2/23` until
+        the next turn ended.  While anything is still connecting the read
+        repeats on `pacing.status_poll`; the moment nothing is, it stops.  That
+        is a settle loop rather than a heartbeat: it exists because a cold start
+        is a period, and a bar that only updates on a turn is not a status.
+        """
+        try:
+            assert self._servers_factory is not None
+            if self._servers is None:
+                self._servers = self._servers_factory()
+            await self._servers.connect()
+            while True:
+                self._server_counts = await self._servers.counts()
+                if not self._running:
+                    break
+                self._refresh_status()
+                if not self._server_counts.connecting:
+                    break
+                await asyncio.sleep(_T.timeouts.pacing.status_poll)
+        except asyncio.CancelledError:
+            self._reading_servers = False
+            raise
+        except Exception as exc:  # noqa: BLE001 - a display is not worth a turn
+            logger.debug("the tool servers' status could not be read: %s", exc)
+            self._server_counts = None
+        self._reading_servers = False
+        if self._running:
+            self._refresh_status()
 
     async def _ensure_connected(self) -> None:
         """Connect if this window is not, and restore before returning either way.
@@ -1060,6 +1141,11 @@ class SlifeApp(App[None]):
                     if ticket in self._submissions:
                         self._finish_entry(ticket)
                     self._refresh_status()
+                    # The turn is the moment the tool set was last asked
+                    # about, so it is the moment the servers behind it may
+                    # have changed.  A read in flight is reused; nothing is
+                    # queued behind it.
+                    self._start_servers_read()
         finally:
             self._draining = False
             self._render_ticket = None
@@ -1791,4 +1877,5 @@ class SlifeApp(App[None]):
             thinking=self._thinking,
             vision=self._vision,
             tools=self._tool_counts,
+            servers=self._server_counts,
         )

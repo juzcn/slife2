@@ -2371,6 +2371,16 @@ to an agent with no window is refused by name (`NO_WINDOW`).
 - **The status bar's `tools` count is loaded/total**, both from the hub's answer
   to one ask. The window replaces both with the pair the last model call was
   built from.
+- **The status bar's `servers` count is ready/on over the operator's MCP/REST
+  sources only.** slife2's plugins and the jobs folder are machinery, and a
+  plugin that is down is already a failed turn. The count is read from the
+  hub's own `servers` tool (`fresh=False`) at start-up and after each turn,
+  repeated on `pacing.status_poll` while anything is still connecting and
+  stopping when nothing is — a settle loop, not a heartbeat. The denominator
+  leaves switched-off entries out; one failure is named and several are
+  counted, because the bar is a row rather than a table. A read that fails
+  draws nothing rather than `0/0`; the hub's tool stays synchronous for the
+  model, and only the display asks for the cheap answer.
 - **The status bar's context figure is the last model call's**, reported by
   `UsageReported` as each call ends and settled by `TurnFinished`. It follows a
   turn's calls rather than waiting for the turn to end, and it is never the

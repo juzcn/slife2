@@ -27,7 +27,7 @@ from fastmcp.exceptions import ToolError
 from textual.widgets import Static
 
 import slife2.helpers.timeouts as _T
-from slife2.clients.toolclient import FUNC_TOOL_UNLOAD, ToolCounts
+from slife2.clients.toolclient import FUNC_TOOL_UNLOAD, ServerCounts, ToolCounts
 from slife2.libs.plugin.vocabulary import NOTE, Handover
 from slife2.libs.turn.context import turn_failed_note
 from slife2.libs.turn.events import (
@@ -2894,6 +2894,135 @@ async def test_the_status_bar_shows_loaded_and_total_from_the_start() -> None:
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
         assert "tools 24/253" in status(app)
+
+
+class FakeServersClient:
+    """A :class:`~slife2.tui.client.ServersClient` that answers a scripted count.
+
+    More than one answer scripts a cold start: the first read may find servers
+    still connecting, and the next is the settled one.
+    """
+
+    def __init__(self, *answers: ServerCounts) -> None:
+        self.answers = list(answers)
+        self.reads = 0
+        self.closed = False
+
+    async def connect(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        self.closed = True
+
+    async def counts(self) -> ServerCounts:
+        self.reads += 1
+        return self.answers[min(self.reads - 1, len(self.answers) - 1)]
+
+
+async def test_the_status_bar_counts_the_servers_and_names_the_one_that_is_down() -> (
+    None
+):
+    """The fraction beside the tools, and the one name that makes it actionable.
+
+    The tools count says how much the catalogue holds; this says whether the
+    servers behind it answered.  One failure is named because a name is the
+    whole of what a person needs to go and look; several are counted because
+    the bar is a row, not a table.  A switched-off entry is out of the
+    denominator, and a window with nothing switched on says nothing at all.
+    """
+    app = make_app(answering("ok"))
+    async with app.run_test(size=SIZE):
+        bar = app.query_one(StatusBar)
+        bar.update_status(
+            connection="",
+            connected=True,
+            servers=ServerCounts(
+                ready=16,
+                total=19,
+                failed=1,
+                connecting=1,
+                off=1,
+                failed_names=("desk",),
+            ),
+        )
+        rendered = str(bar.content)
+        assert "servers 16/18" in rendered, rendered
+        assert f"{GLYPHS['failed']}desk" in rendered, rendered
+
+        bar.update_status(
+            connection="",
+            connected=True,
+            servers=ServerCounts(
+                ready=15,
+                total=19,
+                failed=2,
+                connecting=1,
+                off=1,
+                failed_names=("a", "b"),
+            ),
+        )
+        rendered = str(bar.content)
+        assert f"{GLYPHS['failed']}2" in rendered, rendered
+
+        bar.update_status(
+            connection="",
+            connected=True,
+            servers=ServerCounts(ready=0, total=2, failed=0, connecting=0, off=2),
+        )
+        assert "servers" not in str(bar.content), "nothing to say when all are off"
+
+
+async def test_the_window_reads_the_server_count_on_mount() -> None:
+    """The count is there before the first turn, from the hub's own answer.
+
+    The read is started with the connect rather than behind it — it needs the
+    hub, not the agent — and the client it used is closed with the window.  No
+    timer asks again: a turn's ending is the next ask, which is the freshness
+    the bar promises.
+    """
+    servers = FakeServersClient(
+        ServerCounts(ready=2, total=3, failed=0, connecting=0, off=1)
+    )
+    app = SlifeApp(
+        "http://test/mcp",
+        client_factory=lambda: FakeAgentClient(answering("ok")),
+        agent="jack",
+        servers_client_factory=lambda: servers,
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        assert await settled(pilot, lambda: "servers 2/2" in status(app)), status(app)
+
+    assert servers.reads == 1
+    assert servers.closed, "the window closes the read's client with itself"
+
+
+async def test_the_server_count_settles_while_servers_are_still_connecting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first count is a cold start's snapshot, not the final answer.
+
+    Nineteen external servers take seconds to connect, so a bar that read once
+    at mount froze on `2/23` until a turn ended.  While anything is still
+    connecting the read repeats; the moment the last one answers it stops —
+    this is a settle loop, not a heartbeat.
+    """
+    monkeypatch.setattr(_T.timeouts.pacing, "status_poll", 0.01)
+    servers = FakeServersClient(
+        ServerCounts(ready=2, total=3, failed=0, connecting=1, off=0),
+        ServerCounts(ready=3, total=3, failed=0, connecting=0, off=0),
+    )
+    app = SlifeApp(
+        "http://test/mcp",
+        client_factory=lambda: FakeAgentClient(answering("ok")),
+        agent="jack",
+        servers_client_factory=lambda: servers,
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        assert await settled(pilot, lambda: "servers 3/3" in status(app), tries=200), (
+            status(app)
+        )
+        assert servers.reads >= 2
+    assert servers.closed
 
 
 async def test_a_catalogue_count_from_a_turn_moves_the_bar() -> None:

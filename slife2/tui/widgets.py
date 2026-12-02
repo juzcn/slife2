@@ -53,7 +53,7 @@ from textual.message import Message as TextualMessage
 from textual.widget import Widget
 from textual.widgets import Static, TextArea
 
-from slife2.clients.toolclient import ToolCounts
+from slife2.clients.toolclient import ServerCounts, ToolCounts
 from slife2.libs.harness.async_tasks import CHANNEL as ASYNC_TOOL_CHANNEL
 from slife2.libs.harness.async_tasks import MARKER_PREFIX as ASYNC_CALL_MARKER
 from slife2.libs.harness.i18n import t
@@ -1990,6 +1990,7 @@ class StatusBar(Static):
         thinking: bool = False,
         vision: bool = False,
         tools: ToolCounts | None = None,
+        servers: ServerCounts | None = None,
         connected: bool = True,
         connecting: bool = False,
     ) -> None:
@@ -2032,6 +2033,30 @@ class StatusBar(Static):
         if tools is not None and tools.total:
             label = t("status_tools_loaded", loaded=tools.loaded, total=tools.total)
             parts.append(f"[{PALETTE['dim']}]{label}[/]")
+
+        # **The servers' fraction, beside the tools'.**  All the numbers are the
+        # hub's answers to one kind of question, and a window that shows how
+        # many tools exist but not whether the servers behind them are up
+        # leaves the commonest "why is my tool missing" unasked.  One down
+        # server is named; several are counted, because the bar is a row and
+        # not a table.  A switched-off entry is out of the denominator:
+        # somebody chose it, and counting it as unavailable would page them
+        # about their own switch.
+        if servers is not None and servers.wanted:
+            label = t("status_servers", ready=servers.ready, total=servers.wanted)
+            if servers.failed:
+                if len(servers.failed_names) == 1:
+                    label += f" {GLYPHS['failed']}{servers.failed_names[0]}"
+                else:
+                    label += f" {GLYPHS['failed']}{servers.failed}"
+                colour = PALETTE["red"]
+            elif servers.connecting:
+                colour = PALETTE["amber"]
+            else:
+                colour = PALETTE["dim"]
+            # A name is operator-written config, and Rich reads a `[` in one as
+            # markup — the same escape the agent and model names take above.
+            parts.append(f"[{colour}]{label.replace('[', '[[')}[/]")
 
         # What the model *is*, as opposed to what it is doing — which is why
         # these are dim words beside its name rather than coloured states:
