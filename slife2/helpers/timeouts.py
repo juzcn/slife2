@@ -423,11 +423,16 @@ class Pacing:
     #: `ready.connect_tools`, and this only decides how often a server already
     #: known to be down is re-dialled.  Without it every ask — a search, a
     #: `servers()`, an `mcp_list` — started a fresh cold `npx` against it.
-    #: Base small because a just-crashed child is often back by the next turn;
-    #: the cap keeps a dead entry from being retried every few seconds; jitter
-    #: keeps nineteen entries that failed together out of lockstep.
+    #: Base 15 rather than a couple of seconds: every status read is an ask
+    #: (`servers(fresh=False)` starts a background refresh, and a `list_sources`
+    #: begins an attempt), so a 2 s base let the window's own settle loop —
+    #: `pacing.status_poll` — re-dial a fast-failing entry on every tick.  A
+    #: *call* still forces one, so nothing waits this out to run a tool; the
+    #: pause only keeps listings from starting a cold `npx`/`uvx` every few
+    #: seconds.  The cap keeps a dead entry from being retried every minute;
+    #: jitter keeps nineteen entries that failed together out of lockstep.
     connect_retry: Retry = field(
-        default_factory=lambda: Retry(base=2.0, factor=2.0, cap=60.0, jitter=0.2)
+        default_factory=lambda: Retry(base=15.0, factor=2.0, cap=60.0, jitter=0.2)
     )
     #: How often the window re-reads the tool servers while one is still
     #: connecting.  **A settle cadence, not a heartbeat**: it stops the moment

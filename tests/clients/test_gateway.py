@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from fastmcp import FastMCP
+from fastmcp.client.transports import StdioTransport
 from mcp import MCPError
 
 import slife2.helpers.timeouts as _T
@@ -28,6 +29,7 @@ from slife2.clients.gateway import (
     mcp_config,
     proxied_name,
     sanitise,
+    transport_for,
 )
 from slife2.libs.host.config import ToolServerSettings, defer_secret
 
@@ -804,6 +806,22 @@ def test_the_legal_alphabet_is_ascii() -> None:
     assert sanitise("搜索") == "__"
     assert sanitise("café") == "caf_", "a letter outside ASCII is still outside"
     assert sanitise("read_file-2") == "read_file-2", "and the legal set survives"
+
+
+def test_a_stdio_child_is_stopped_with_its_session(tmp_path: Path) -> None:
+    """A kept child is a leaked install, and this is where thirteen came from.
+
+    FastMCP's `StdioTransport` defaults to `keep_alive=True`, which leaves the
+    subprocess running when the session closes so the same transport can be
+    re-entered.  Nothing here re-enters one: every connection builds its own
+    transport, so a connect that timed out at `ready.connect_tools` (a cold
+    `uvx`) left its install running and the retry began a second beside it.  The
+    choice is read off the transport `transport_for` builds, because that is the
+    one place it is made.
+    """
+    built = transport_for(settings(), cwd=str(tmp_path))
+    assert isinstance(built, StdioTransport)
+    assert built.keep_alive is False
 
 
 def test_the_config_document_carries_whichever_transport_the_entry_uses() -> None:

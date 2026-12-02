@@ -249,6 +249,16 @@ def transport_for(settings: ToolServerSettings, *, cwd: str) -> Any:
     child's own last words, which is the one thing `str(exc)` cannot carry for a
     process with no console (`Connection.fail` says the same).
 
+    **A child belongs to the session that started it.**  FastMCP defaults to
+    `keep_alive=True`, which leaves the subprocess running when the session
+    closes so the same transport can be re-entered.  Nothing here can: every
+    connection builds its own transport (`Connection._establish`), so a kept
+    child has no owner left to reuse it — a connect that times out at
+    `ready.connect_tools` (the cold `uvx`/`npx` case) left its install running,
+    and the retry began a second one beside it.  `keep_alive=False` makes the
+    session's close stop the child; a *re-list* is unaffected, because it reuses
+    the live client rather than closing it.
+
     HTTP keeps the document: its headers and URL are resolved here and it has no
     child to attribute anything to.
     """
@@ -262,6 +272,7 @@ def transport_for(settings: ToolServerSettings, *, cwd: str) -> Any:
         env=settings.resolved_env(),
         cwd=settings.cwd or cwd,
         log_file=log,
+        keep_alive=False,
     )
 
 
