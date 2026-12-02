@@ -945,6 +945,66 @@ ensure_uv
         assert option in called, called
 
 
+def test_ensure_uv_leaves_an_installed_uv_alone(tmp_path: Path) -> None:
+    """**The automatic update was a silent, unbounded network step.**
+
+    `uv self update` runs astral's installer, which downloads the release
+    tarball without a connect timeout: where that host stalls, the first
+    numbered step of the install sits quiet for minutes before anything is
+    attempted.  An installed uv already meets the requirement; updating it is
+    the operator's call, like the Python patch version.
+    """
+    bash = _bash()
+    if bash is None:
+        pytest.skip("bash is not available")
+    if sys.platform == "win32" and "system32" in Path(bash).as_posix().lower():
+        pytest.skip("WSL's bash cannot read the Windows paths this harness passes")
+    stub_bin = tmp_path / "stub-bin"
+    stub_bin.mkdir()
+    log = tmp_path / "uv.log"
+    _write_executable(
+        stub_bin / "uv",
+        """\
+#!/bin/sh
+printf '%s\\n' "$*" >> "$UV_LOG"
+""",
+    )
+    function_file = tmp_path / "function.sh"
+    function_file.write_text(
+        _shell_functions(SHELL.read_text(encoding="utf-8"), "ensure_uv"),
+        encoding="utf-8",
+    )
+    harness = tmp_path / "harness.sh"
+    harness.write_text(
+        """\
+set -u
+say() { :; }
+refresh_path() { :; }
+record_owned() { :; }
+die() { printf 'error: %s\\n' "$*" >&2; exit 2; }
+stage() { local message=$1; shift; "$@"; }
+. "$FUNCTION_FILE"
+ensure_uv
+""",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [bash, str(harness)],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "PATH": f"{stub_bin}:/usr/bin:/bin",
+            "FUNCTION_FILE": str(function_file),
+            "UV_LOG": str(log),
+        },
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not log.exists(), log.read_text(encoding="utf-8")
+
+
 def test_ensure_shell_path_reaches_the_users_next_shell(tmp_path: Path) -> None:
     """**`uv tool update-shell` skips the shell it exists for.**
 
@@ -1455,9 +1515,9 @@ def test_the_shell_installer_falls_back_for_a_uv_without_default(
 ) -> None:
     """**`--default` was preview-only in uv 0.7.**
 
-    A uv that predates the flag rejects the whole command, and `uv self update`
-    is allowed to fail quietly, so the installer must still put Python 3.13 in
-    place rather than dying on a flag it does not know.
+    A uv that predates the flag rejects the whole command, so the installer
+    must still put Python 3.13 in place rather than dying on a flag it does
+    not know.
     """
     bash = _bash()
     if bash is None:

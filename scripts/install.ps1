@@ -326,8 +326,12 @@ function Add-Owned([string]$Manager, [string]$Package, [string]$Tool) {
 
 function Ensure-Uv {
     Update-ProcessPath
+    # **An installed uv is the requirement; updating it is the operator's
+    # call.**  `uv self update` runs astral's installer, whose download has no
+    # connect timeout: where the release host stalls, this first step sits
+    # silent for minutes before the install has begun.  Installing is not
+    # upgrading, the same rule the Python patch version follows below.
     if (Get-Command uv -ErrorAction SilentlyContinue) {
-        [void](Invoke-Quiet { & uv self update } -Silent)
         return
     }
     Say '  installing uv'
