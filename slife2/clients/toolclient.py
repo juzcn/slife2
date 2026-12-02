@@ -217,7 +217,11 @@ class ServerCounts:
                     "the toolhub", "give each server a name, kind and state", row
                 )
             name, state, kind = row.get("name"), row.get("state"), row.get("kind")
-            if not all(isinstance(value, str) for value in (name, state, kind)):
+            if not (
+                isinstance(name, str)
+                and isinstance(state, str)
+                and isinstance(kind, str)
+            ):
                 raise unreadable(
                     "the toolhub", "give each server a name, kind and state", row
                 )
