@@ -36,7 +36,6 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.message import Message as TextualMessage
-from textual.screen import Screen
 from textual.widgets import Static
 from textual.worker import Worker
 
@@ -63,6 +62,7 @@ from slife2.libs.turn.watch import (
 from slife2.tui.client import WatchClient
 from slife2.tui.draw import draw
 from slife2.tui.restore import restore
+from slife2.tui.screen import SlifeScreen
 from slife2.tui.surface.panel import SurfacePanel
 from slife2.tui.widgets import ApprovalPrompt, ChatView, PlanView, task_bubble
 
@@ -85,7 +85,7 @@ class WatchFailed(TextualMessage):
         super().__init__()
 
 
-class WatchScreen(Screen[None]):
+class WatchScreen(SlifeScreen):
     """One conversation or task the window is not running, live, read-only.
 
     **Read-only is the design rather than a missing feature**: a subagent is

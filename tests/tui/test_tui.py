@@ -4129,6 +4129,77 @@ async def test_ctrl_c_copies_the_selection_in_the_prompt() -> None:
         assert prompt.text == "copy me"
 
 
+async def test_copying_from_a_blank_last_row_does_not_crash() -> None:
+    """A trailing newline renders a row that the text's own lines do not know.
+
+    `Selection.extract` splits the widget's text with `str.splitlines()`, which
+    drops the empty line a trailing newline renders as.  A selection starting
+    on that row then indexed past the extracted lines and raised `IndexError`
+    from the copy key, taking the window down (Textualize/textual#6708, open in
+    every release through 8.2.8).  The row holds none of that message's text, so
+    the copy skips the message and carries what the selection ran into.
+    """
+    app = make_app(answering("ok"))
+    async with app.run_test(size=SIZE) as pilot:
+        chat = app.query_one(ChatView)
+        chat.add_user("peer words\n", channel="peer_agent:slife2")
+        chat.add_user("second words")
+        await pilot.pause()
+        await pilot.pause()
+        first, second = list(chat.query(".user-message"))
+
+        # The first message's second row is the blank line its trailing newline
+        # renders; its content begins one cell in, past the bubble's padding.
+        # The drag ends on the message below, as a person's selection does.
+        await pilot.mouse_down(widget=first, offset=(1, 1))
+        await pilot.mouse_up(widget=second, offset=(99, 0))
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+
+        assert app.clipboard == str(second.content)
+        assert app.is_running
+
+
+async def test_copying_from_the_padding_of_a_wrapped_row_carries_its_tail() -> None:
+    """The left cell of a wrapped row is padding, and Textual records its row.
+
+    A click there lands before the content, so the content offset falls back to
+    the rendered row — `(0, 1)` — which is not a line of the text.  The copy
+    used to index the text with it and take the window down; the row's first
+    segment knows the source offset it began at, so the selection starts there
+    and the wrapped tail is copied instead of dropped.
+    """
+    footnote = (
+        '{"turn_id": 9, "channel": "peer_agent:slife2", '
+        '"begin": "2026-11-27 11:11", "end": "11:11"}'
+    )
+    app = make_app(answering("ok"))
+    # 126 characters (127 cells — the thumbs-up is wide) in a 120-column window:
+    # one source line that wraps, with a second rendered row to click.
+    async with app.run_test(size=(120, 30)) as pilot:
+        chat = app.query_one(ChatView)
+        chat.add_user(
+            "👍",
+            moment="2026-11-27T11:11:11",
+            footnote=footnote,
+            channel="peer_agent:slife2",
+        )
+        chat.add_user("second words")
+        await pilot.pause()
+        await pilot.pause()
+        first, second = list(chat.query(".user-message"))
+
+        await pilot.mouse_down(widget=first, offset=(0, 1))
+        await pilot.mouse_up(widget=second, offset=(99, 0))
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+
+        assert app.is_running
+        # The end of the first line, which only the wrapped row shows.
+        assert '"11:11"}' in app.clipboard
+        assert str(second.content) in app.clipboard
+
+
 async def test_a_selection_keeps_ctrl_c_off_a_running_turn() -> None:
     """The price of the key being copy first: the turn keeps running.
 

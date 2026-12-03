@@ -97,6 +97,7 @@ from slife2.tui.client import (
 )
 from slife2.tui.draw import draw
 from slife2.tui.restore import restore
+from slife2.tui.screen import SlifeScreen
 from slife2.tui.surface.panel import FallbackRenderer, SurfacePanel
 from slife2.tui.surface.registry import factory_for
 from slife2.tui.theme import css_variables, textual_theme
@@ -548,6 +549,13 @@ class SlifeApp(App[None]):
         #: applied rather than about a race.
         self._last_finished = 0
         self._context_tokens = 0
+
+    def get_default_screen(self) -> SlifeScreen:
+        """The window's screen, whose copy survives a blank last row.
+
+        See :class:`SlifeScreen` for the Textual bug this is here for.
+        """
+        return SlifeScreen(id="_default")
 
     def compose(self) -> ComposeResult:
         # The transcript signs its messages with the agent name, so a
