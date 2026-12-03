@@ -107,3 +107,21 @@ whether they want to try again; do not call the same surface unchanged.
 Only a turn with a watched terminal window can answer one. A WeChat, peer,
 scheduled, or subagent turn has nobody to draw it on; the call is refused, so
 use plain text there.
+
+## Recipes
+
+**Model settings.** A surface is the natural form for the `model_*` tools:
+`model_get` the entry, render a form prefilled from it (TextFields for
+`temperature`, `max_tokens`, `context_window`, `top_p`; CheckBoxes for
+`reasoning` and image input; optionally a ChoicePicker of `model_list` rows),
+then merge the action into the entry and call `model_set`. Offer
+`model_switch` if the user wants the conversation moved to it. A new provider
+also needs `api` and `base_url`, and its `api_key` is a `${VAR}` reference:
+**never collect the secret itself** — the submission is kept as the tool
+result. The same shape fits any tool with several arguments: read the tool's
+schema (or the current resource), prefill what is known, and pass the action
+on to the tool.
+
+**Confirmations with choices.** For a destructive or expensive call, a Button
+per outcome (`primary` for the safe one) plus a CheckBox the user must tick is
+clearer than a yes/no approval, and the action carries which choice was made.
