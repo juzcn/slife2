@@ -2492,9 +2492,23 @@ and the prompt stays reachable while the turn is parked. The strip is the
 scroller, so a long form scrolls inside it. **The renderer lays a surface out
 for a character grid rather than a page**: a field is one line with its label
 beside it, every control is one row, a Column spends no blank rows between its
-children, and a Card is a left rule rather than a box. A blocking surface must
-contain a reachable Button with `action.event`; the plugin refuses one the user
-could not submit, with a sentence the model corrects from.
+children, and a Card is a left rule rather than a box. The components map as:
+
+| A2UI | Terminal |
+|---|---|
+| Text | `Static`; `caption` is muted italic |
+| Row / Column | content-sized groups; `weight` shares a Row's width |
+| Card | a left rule |
+| Divider | `Rule`, on either axis |
+| Button | one-row compact button; label in brackets, `primary` on the accent, `borderless` an underlined link |
+| TextField | one-line `Input`; `longText` is a three-row `TextArea` with its label above |
+| CheckBox | `[ ]` / `[✓]` |
+| ChoicePicker | compact `Select`; `multipleSelection` is a column of checkboxes |
+| Slider | the renderer's one-row bar: arrows and Home/End move it, a click takes the value, `steps` snap it |
+
+A blocking surface must contain a reachable Button with `action.event`; the
+plugin refuses one the user could not submit, with a sentence the model
+corrects from.
 
 The window's **surface registry** dispatches on `kind`; `a2ui` is its first
 renderer. A2UI lives in three places: `libs/a2ui` (the terminal catalog and

@@ -14,12 +14,21 @@ and `HorizontalGroup` are; a Row child with a `weight` takes its fraction of
 the width.
 
 **The surface is laid out for a character grid, not for a page.**  A field is
-one line — its label beside it, not above it — and every control uses Textual's
-compact mode: one row, no border, focus shown by a tint.  A stack spends no
-blank rows between its children, and a `Card` is a left rule rather than a box:
-a box costs two rows before it holds anything, which a form of three fields
-cannot pay on a terminal.  The one exception is a multiple-selection group,
-whose label sits above its checkboxes because the label names the group.
+one line — its label beside it, not above it — and every control is one row:
+Textual's compact modes for the input, the checkbox and the button, and the
+renderer's own bar for the `Slider` (Textual has none), moved by the arrow keys,
+Home/End and a click.  The exceptions are `longText`, a three-row `TextArea`
+with its label above it, and a multiple-selection group, whose label sits above
+its checkboxes.  A stack spends no blank rows between its children, and a
+`Card` is a left rule rather than a box: a box costs two rows before it holds
+anything, which a form of three fields cannot pay on a terminal.
+
+**Typography is the terminal's.**  Body text is the ordinary colour, a caption
+is muted and italic, a field label is muted, a link is underlined amber, and
+the primary action is bold on the accent.  What the model wrote stays the
+characters it wrote: no text is parsed as Textual markup, and a Button's label
+is handed over as literal `Content` (Textual's own Button would read a string
+label as markup).
 
 Text is drawn as `rich.text.Text`, never as Textual markup: model-provided text
 is data, and a pair of brackets in it must not become a style.
@@ -27,10 +36,13 @@ is data, and a pair of brackets in it must not become a style.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
 from rich.text import Text as RichText
+from textual import events
+from textual.binding import Binding
 from textual.containers import HorizontalGroup, VerticalGroup
 from textual.content import Content
 from textual.widget import Widget
@@ -41,6 +53,7 @@ from textual.widgets import (
     Rule,
     Select,
     Static,
+    TextArea,
 )
 
 from slife2.libs.harness.i18n import t
@@ -115,6 +128,138 @@ class _CallbackSelect(Select):
 
     def on_select_changed(self, event: Select.Changed) -> None:
         self._callback(event)
+
+
+class _CallbackTextArea(TextArea):
+    def __init__(self, callback, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._callback = callback
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        self._callback(event)
+
+
+def _nice_unit(span: float) -> float:
+    """A step a person can count: 1, 2 or 5 times a power of ten."""
+    raw = span / 20.0
+    if raw <= 0:
+        return 1.0
+    power = 10 ** math.floor(math.log10(raw))
+    for multiple in (1, 2, 5, 10):
+        if raw <= multiple * power:
+            return multiple * power
+    return 10 * power
+
+
+class _Slider(Static, can_focus=True):
+    """A one-row terminal slider: a bar, a value, and the arrow keys.
+
+    Textual has no Slider widget, and a character grid has no thumb to drag:
+    the bar is the control.  Left/Right move by the catalog's `steps` (or a
+    twentieth of the range), Home/End go to the bounds, and a click on the bar
+    takes the value under the pointer.  `min`/`max` are real here — they clamp
+    and position — rather than a caption.
+    """
+
+    BINDINGS = [
+        Binding("left", "previous", "Lower", show=False),
+        Binding("right", "next", "Higher", show=False),
+        Binding("home", "lowest", "Minimum", show=False),
+        Binding("end", "highest", "Maximum", show=False),
+    ]
+
+    def __init__(
+        self,
+        value: Any,
+        minimum: Any,
+        maximum: Any,
+        steps: Any,
+        callback: Callable[[_Slider], None],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.minimum = float(minimum) if minimum is not None else 0.0
+        self.maximum = float(maximum) if maximum is not None else self.minimum + 1.0
+        if self.maximum <= self.minimum:
+            self.maximum = self.minimum + 1.0
+        span = self.maximum - self.minimum
+        self._steps = int(steps) if isinstance(steps, int) and steps >= 1 else 0
+        self._unit = span / self._steps if self._steps else _nice_unit(span)
+        initial = float(value) if value is not None else self.minimum
+        # A stepped slider's model value lives on the grid; a continuous one
+        # keeps the value it was given, even if it is not on an arrow's step.
+        self._value = self._quantize(initial) if self._steps else self._clamp(initial)
+        self._callback = callback
+
+    @property
+    def value(self) -> float:
+        return self._value
+
+    def set_value(self, value: float, *, notify: bool = True) -> None:
+        """Move to *value*, clamped and snapped; tell the model when asked."""
+        snapped = self._quantize(value)
+        if snapped == self._value:
+            return
+        self._value = snapped
+        self.refresh()
+        if notify:
+            self._callback(self)
+
+    # --- the bar -------------------------------------------------------------
+
+    def _clamp(self, value: float) -> float:
+        return min(max(value, self.minimum), self.maximum)
+
+    def _quantize(self, value: float) -> float:
+        value = self._clamp(value)
+        if self._steps:
+            unit = (self.maximum - self.minimum) / self._steps
+        else:
+            unit = self._unit
+        snapped = self.minimum + round((value - self.minimum) / unit) * unit
+        return round(self._clamp(snapped), 10)
+
+    def _shown(self) -> str:
+        if self._unit >= 1:
+            return str(int(round(self._value)))
+        digits = 1 if self._unit >= 0.1 else 2
+        return f"{self._value:.{digits}f}"
+
+    def _bar_width(self) -> int:
+        return max(1, (self.content_size.width or 40) - len(self._shown()) - 1)
+
+    def render(self) -> RichText:
+        shown = self._shown()
+        bar_width = self._bar_width()
+        span = self.maximum - self.minimum
+        filled = round((self._value - self.minimum) / span * bar_width)
+        filled = min(max(filled, 0), bar_width)
+        line = RichText()
+        line.append("█" * filled, style=PALETTE["amber"])
+        line.append("░" * (bar_width - filled), style=PALETTE["border-dim"])
+        line.append(" " + shown, style=PALETTE["text"])
+        return line
+
+    # --- the keys and the pointer -------------------------------------------
+
+    def action_previous(self) -> None:
+        self.set_value(self._value - self._unit)
+
+    def action_next(self) -> None:
+        self.set_value(self._value + self._unit)
+
+    def action_lowest(self) -> None:
+        self.set_value(self.minimum)
+
+    def action_highest(self) -> None:
+        self.set_value(self.maximum)
+
+    def on_click(self, event: events.Click) -> None:
+        bar_width = self._bar_width()
+        if not 0 <= event.x < bar_width:
+            return
+        fraction = event.x / max(bar_width - 1, 1)
+        self.set_value(self.minimum + fraction * (self.maximum - self.minimum))
 
 
 class A2uiRenderer:
@@ -249,7 +394,10 @@ class A2uiRenderer:
     def _text(self, props: dict[str, Any]) -> Static:
         value = props.get("text")
         caption = props.get("variant") == "caption"
-        style = PALETTE["muted"] if caption else PALETTE["text"]
+        # The terminal's typography is what says what a piece of text is: a
+        # caption is muted and italic, body text is the ordinary colour.  A
+        # model's own brackets and asterisks stay the characters it wrote.
+        style = f"italic {PALETTE['muted']}" if caption else PALETTE["text"]
         initial = self.state.resolve(value)
         widget = Static(
             RichText("" if initial is None else str(initial), style=style),
@@ -284,10 +432,21 @@ class A2uiRenderer:
         variant = props.get("variant") or "default"
         classes = "a2ui-button"
         if variant == "borderless":
+            # The catalog's borderless variant is a link, and a link is amber
+            # text; the other two are buttons and wear the terminal's brackets,
+            # because a one-row control with only a dark background reads as
+            # plain text.
             classes += " a2ui-borderless"
+            shown = label or t("surface_submit")
+        else:
+            shown = f"[ {label or t('surface_submit')} ]"
         button = _CallbackButton(
             pressed,
-            label=label or t("surface_submit"),
+            # **A literal `Content`, not a string.**  Textual's Button parses a
+            # str label as markup, so our brackets vanished (`[ Save ]` reads as
+            # a style tag) and a model's own `[bold]` would style the button.
+            # `Content(text)` is the literal form.
+            label=Content(shown),
             variant="primary" if variant == "primary" else "default",
             compact=True,
             classes=classes,
@@ -322,6 +481,8 @@ class A2uiRenderer:
         initial = self.state.resolve(value)
         placeholder = self.state.resolve(props.get("placeholder"))
         variant = props.get("variant") or "shortText"
+        if variant == "longText":
+            return self._long_text_field(label, value, initial, placeholder)
         guard = [False]
         #: **The user's own keystrokes must not be echoed back into the
         #: widget.**  `state.write` notifies the subscription synchronously,
@@ -363,6 +524,54 @@ class A2uiRenderer:
 
         self.state.bind(value, apply)
         return self._field_row(label, field)
+
+    def _long_text_field(
+        self, label: Any, value: Any, initial: Any, placeholder: Any
+    ) -> Widget:
+        """`longText` is a multi-line box, with its label above it.
+
+        An inline label column works for a one-line control; a paragraph needs
+        the width, so this is the one field that spends a row on its caption.
+        Enter inserts a newline and Tab leaves the box, which is what `longText`
+        is for.
+        """
+        guard = [False]
+        # The text field's echo rule (`_text_field`), for the area's content.
+        echo = [False]
+
+        def changed(event: TextArea.Changed) -> None:
+            if guard[0]:
+                return
+            echo[0] = True
+            try:
+                self.state.write(value, event.text_area.text)
+            finally:
+                echo[0] = False
+
+        area = _CallbackTextArea(
+            changed,
+            text="" if initial is None else str(initial),
+            placeholder="" if placeholder is None else str(placeholder),
+            tab_behavior="focus",
+            classes="a2ui-textarea",
+        )
+
+        def apply(resolved: Any) -> None:
+            if echo[0]:
+                return
+            text = "" if resolved is None else str(resolved)
+            if area.text == text:
+                return
+            guard[0] = True
+            area.text = text
+            guard[0] = False
+
+        self.state.bind(value, apply)
+        caption = Static(
+            RichText("" if label is None else str(label)),
+            classes="a2ui-label a2ui-legend",
+        )
+        return VerticalGroup(caption, area, classes="a2ui-field")
 
     def _check_box(self, props: dict[str, Any]) -> Widget:
         label = self.state.resolve(props.get("label"))
@@ -513,55 +722,51 @@ class A2uiRenderer:
         return self._field_row(label, picker)
 
     def _slider(self, props: dict[str, Any]) -> Widget:
-        # Textual 8.2.8 has no slider widget; a numeric field is the terminal's
-        # honest mapping of the same bound number.
+        """The catalog's Slider as the terminal's own control: a one-row bar.
+
+        Textual has no slider, and a character grid cannot drag a thumb, so
+        `_Slider` draws the bar, steps with the arrow keys and reads a click.
+        `min` (absent means 0), `max` and `steps` are the control's bounds and
+        grid rather than a caption.
+        """
         label = self.state.resolve(props.get("label"))
         value = props.get("value")
         initial = self.state.resolve(value)
-        minimum = props.get("min", 0)
-        maximum = props.get("max", "")
+        minimum = props.get("min")
+        if minimum is None:
+            minimum = 0
+        maximum = props.get("max")
+        steps = props.get("steps")
         caption = " ".join(
             part
             for part in (
                 "" if label is None else str(label),
-                f"({minimum}–{maximum})" if maximum != "" else "",
+                f"({minimum}–{maximum})" if maximum is not None else "",
             )
             if part
         )
-        guard = [False]
-        # The text field's echo rule (`_text_field`), for the numeric field.
         echo = [False]
 
-        def changed(event: Input.Changed) -> None:
-            if guard[0]:
-                return
-            try:
-                number = float(event.value)
-            except (TypeError, ValueError):
-                return
+        def changed(slider: _Slider) -> None:
             echo[0] = True
             try:
-                self.state.write(value, number)
+                self.state.write(value, slider.value)
             finally:
                 echo[0] = False
 
-        field = _CallbackInput(
+        slider = _Slider(
+            initial,
+            minimum,
+            maximum,
+            steps,
             changed,
-            value="" if initial is None else str(initial),
-            type="number",
-            compact=True,
-            classes="a2ui-input",
+            classes="a2ui-slider",
         )
 
         def apply(resolved: Any) -> None:
-            if echo[0]:
+            if echo[0] or resolved is None:
                 return
-            text = "" if resolved is None else str(resolved)
-            if field.value == text:
-                return
-            guard[0] = True
-            field.value = text
-            guard[0] = False
+            slider.set_value(float(resolved), notify=False)
 
         self.state.bind(value, apply)
-        return self._field_row(caption, field)
+        return self._field_row(caption, slider)

@@ -308,6 +308,31 @@ SurfacePanel .a2ui-input > .input--placeholder {
     color: $slife-dim;
 }
 
+/* The slider is the renderer's own one-row control (`_Slider`): a bar and the
+   number, moved by Left/Right/Home/End and by a click on the bar.  It has no
+   box; focus is the same tint as the other controls'. */
+SurfacePanel .a2ui-slider {
+    width: 1fr;
+    height: 1;
+    background: transparent;
+}
+SurfacePanel .a2ui-slider:focus {
+    background-tint: $slife-text 8%;
+}
+
+/* A long text field is the one control taller than a line. */
+SurfacePanel .a2ui-textarea {
+    height: 3;
+    padding: 0 1;
+    background: $slife-bg;
+    color: $slife-text;
+    border: none;
+    scrollbar-size: 0 0;
+}
+SurfacePanel .a2ui-textarea:focus {
+    background-tint: $slife-text 6%;
+}
+
 SurfacePanel SelectCurrent {
     background: $slife-bg;
     color: $slife-text;
@@ -341,9 +366,10 @@ SurfacePanel .a2ui-checkbox.-on > .toggle--button {
     background: transparent;
 }
 
-/* Buttons are one row: the background is the affordance, the primary one is
-   the accent, and the borderless variant is the link the catalog says it is.
-   `line-pad` is set to its default in the renderer (`Button` sets 1). */
+/* Buttons are one row: the renderer brackets a default or primary label so it
+   reads as a button rather than as text, the primary one is the accent, and
+   the borderless variant is the link the catalog says it is.  `line-pad` is
+   set to its default in the renderer (`Button` sets 1). */
 SurfacePanel .a2ui-button {
     height: 1;
     min-width: 0;
@@ -373,7 +399,7 @@ SurfacePanel .a2ui-button.a2ui-borderless {
     background: transparent;
     color: $slife-amber;
     border: none;
-    text-style: none;
+    text-style: underline;
 }
 SurfacePanel .a2ui-button.a2ui-borderless:hover {
     background: transparent;

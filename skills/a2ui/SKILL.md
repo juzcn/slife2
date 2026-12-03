@@ -27,7 +27,8 @@ A surface is one `createSurface` plus optional `updateComponents` /
 `Text`, `Row`, `Column`, `Card`, `Divider`, `Button`, `TextField`, `CheckBox`,
 `ChoicePicker`, `Slider`.
 
-- Layout with `Row`/`Column`; `Card` wraps one child in a border.
+- Layout with `Row`/`Column`; `Card` groups one child (the terminal draws a
+  left rule).
 - Every `TextField` needs a `label`; inputs bind `value` to `{"@path": "/field"}`.
 - A `Button` has `child` (a `Text` ID used as its label) and
   `action.event` — never `action.functionCall` in this build.

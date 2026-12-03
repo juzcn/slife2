@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from fakes import FakeAgentClient
 from textual.app import App
-from textual.widgets import Button
+from textual.widgets import Button, Input
 
 import slife2.tui.a2ui  # noqa: F401 - registers the A2UI renderer
 from slife2.libs.a2ui import terminal_catalog
@@ -297,6 +297,153 @@ def multi_default_wire() -> dict[str, Any]:
     }
 
 
+def slider_wire() -> dict[str, Any]:
+    """One slider, min 0 max 100, starting at 40."""
+    messages = [
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "slider",
+                "catalogId": CATALOG,
+                "dataModel": {"n": 40},
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Column",
+                        "children": ["n", "save"],
+                    },
+                    {
+                        "id": "n",
+                        "component": "Slider",
+                        "label": "Level",
+                        "min": 0,
+                        "max": 100,
+                        "value": {"@path": "/n"},
+                    },
+                    {
+                        "id": "save",
+                        "component": "Button",
+                        "child": "save_label",
+                        "action": {
+                            "event": {
+                                "name": "save",
+                                "context": {"n": {"@path": "/n"}},
+                            }
+                        },
+                    },
+                    {"id": "save_label", "component": "Text", "text": "Save"},
+                ],
+            },
+        }
+    ]
+    return {
+        "kind": "a2ui",
+        "version": "1.0",
+        "lifecycle": "blocking",
+        "title": "Slider",
+        "payload": {
+            "catalogId": CATALOG,
+            "surfaceId": "slider",
+            "messages": messages,
+        },
+    }
+
+
+def long_text_wire() -> dict[str, Any]:
+    messages = [
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "long",
+                "catalogId": CATALOG,
+                "dataModel": {"text": ""},
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Column",
+                        "children": ["text", "save"],
+                    },
+                    {
+                        "id": "text",
+                        "component": "TextField",
+                        "variant": "longText",
+                        "label": "Notes",
+                        "value": {"@path": "/text"},
+                    },
+                    {
+                        "id": "save",
+                        "component": "Button",
+                        "child": "save_label",
+                        "action": {
+                            "event": {
+                                "name": "save",
+                                "context": {"text": {"@path": "/text"}},
+                            }
+                        },
+                    },
+                    {"id": "save_label", "component": "Text", "text": "Save"},
+                ],
+            },
+        }
+    ]
+    return {
+        "kind": "a2ui",
+        "version": "1.0",
+        "lifecycle": "blocking",
+        "title": "Long",
+        "payload": {
+            "catalogId": CATALOG,
+            "surfaceId": "long",
+            "messages": messages,
+        },
+    }
+
+
+def text_wire() -> dict[str, Any]:
+    """A body line and a caption, for the terminal's typography."""
+    messages = [
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "text",
+                "catalogId": CATALOG,
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Column",
+                        "children": ["body", "caption", "save"],
+                    },
+                    {"id": "body", "component": "Text", "text": "Body"},
+                    {
+                        "id": "caption",
+                        "component": "Text",
+                        "text": "Caption",
+                        "variant": "caption",
+                    },
+                    {
+                        "id": "save",
+                        "component": "Button",
+                        "child": "save_label",
+                        "action": {"event": {"name": "save"}},
+                    },
+                    {"id": "save_label", "component": "Text", "text": "Save"},
+                ],
+            },
+        }
+    ]
+    return {
+        "kind": "a2ui",
+        "version": "1.0",
+        "lifecycle": "blocking",
+        "title": "Text",
+        "payload": {
+            "catalogId": CATALOG,
+            "surfaceId": "text",
+            "messages": messages,
+        },
+    }
+
+
 def all_components_wire() -> dict[str, Any]:
     components = [
         {
@@ -449,7 +596,9 @@ async def test_a_form_submits_the_value_the_user_typed() -> None:
         fields = list(app.query(Input))
         fields[0].value = "Ada Lovelace"
         await pilot.pause()
-        await pilot.click(list(app.query(Button))[0])
+        save = list(app.query(Button))[0]
+        assert str(save.label) == "[ Save ]", "a default button reads as one"
+        await pilot.click(save)
         await wait_for(pilot, lambda: app.result != "never", "the panel never closed")
 
     assert isinstance(app.result, dict)
@@ -554,15 +703,19 @@ async def test_every_component_renders_and_binds() -> None:
         boxes = list(app.query(Checkbox))
         assert len(boxes) == 3, "Agree, and one per multiple-selection option"
         assert len(list(app.query(Select))) == 1
-        assert len(list(app.query(Input))) == 2
+        assert len(list(app.query(Input))) == 1, "only the TextField is an Input"
+        slider = app.query_one(".a2ui-slider")
+        assert slider.value == 3.0
 
         boxes[0].value = True
         list(app.query(Select))[0].value = "2"
         boxes[2].value = True  # the Y option, initially unchecked
-        fields = list(app.query(Input))
-        fields[0].value = "7"
-        fields[1].value = "Bob"
+        app.query_one(Input).value = "Bob"
+        slider.focus()
         await pilot.pause()
+        await pilot.press("end")
+        await pilot.pause()
+        assert slider.value == 10.0
         await pilot.click(list(app.query(Button))[0])
         await wait_for(pilot, lambda: app.result != "never", "the panel never closed")
 
@@ -571,7 +724,7 @@ async def test_every_component_renders_and_binds() -> None:
         "agree": True,
         "pick": ["2"],
         "many": ["x", "y"],
-        "n": 7.0,
+        "n": 10.0,
         "name": "Bob",
     }
 
@@ -583,6 +736,9 @@ async def test_buttons_in_a_row_are_drawn_inside_it() -> None:
         await pilot.pause()
         buttons = list(app.query(Button))
         assert len(buttons) == 2
+        # A button wears brackets; the borderless variant is a link.
+        assert str(buttons[0].label).startswith("[ ")
+        assert str(buttons[1].label) == "Back"
         panel = app.query_one(SurfacePanel)
         assert panel.active
         for button in buttons:
@@ -648,6 +804,47 @@ async def test_a_checkbox_is_brackets_and_a_tick() -> None:
         box.value = True
         await pilot.pause()
         assert box.render().plain.startswith("[✓]")
+
+
+async def test_a_long_text_field_is_a_multiline_area() -> None:
+    """`longText` spends a row on its label and three on the box."""
+    app, client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app._ask_surface(surface_event(long_text_wire()))
+        await wait_for(
+            pilot, lambda: app._surface is not None, "the panel never opened"
+        )
+        from textual.widgets import TextArea
+
+        panel = app.query_one(SurfacePanel)
+        await wait_for(pilot, lambda: bool(panel.query(TextArea)), "no area")
+        area = panel.query_one(TextArea)
+        label = panel.query_one(".a2ui-legend")
+        assert label.region.y < area.region.y, "a long field's label is above it"
+        area.text = "line one\nline two"
+        await pilot.pause()
+        await pilot.click(app.query_one(Button))
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "the answer never arrived"
+        )
+
+    assert client.surface_answers[0][1]["context"] == {"text": "line one\nline two"}
+
+
+async def test_text_typography_follows_the_variant() -> None:
+    """A caption is muted and italic; body text is the ordinary colour."""
+    app = Host(text_wire())
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        caption = app.query_one(".a2ui-caption")
+        body = [
+            widget
+            for widget in app.query(".a2ui-text")
+            if "a2ui-caption" not in widget.classes
+        ][0]
+        assert "italic" in str(caption.content.style)
+        assert "italic" not in str(body.content.style)
 
 
 async def test_an_unknown_kind_falls_back_to_text() -> None:
@@ -773,6 +970,50 @@ async def test_the_surface_is_docked_above_the_prompt() -> None:
         await pilot.pause()
 
 
+async def test_a_slider_is_a_terminal_bar_with_keys_and_a_click() -> None:
+    """The slider is the renderer's own bar: keys own it, and a click sets it.
+
+    End and Home are the app's transcript bindings, but inside an active
+    surface they belong to its control; the test presses them and expects the
+    slider to move, not the transcript.
+    """
+    app, client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app._ask_surface(surface_event(slider_wire()))
+        await wait_for(
+            pilot, lambda: app._surface is not None, "the panel never opened"
+        )
+        await wait_for(
+            pilot, lambda: bool(list(app.query(".a2ui-slider"))), "no slider"
+        )
+        slider = app.query_one(".a2ui-slider")
+        await wait_for(pilot, lambda: slider.value == 40.0, "the default")
+
+        slider.focus()
+        await pilot.press("end")
+        await pilot.pause()
+        assert slider.value == 100.0, "End is the slider's, not the transcript's"
+        await pilot.press("left")
+        await pilot.pause()
+        assert slider.value == 95.0
+        await pilot.press("home")
+        await pilot.pause()
+        assert slider.value == 0.0
+
+        # A click on the bar's right edge takes the maximum.
+        await pilot.click(slider, offset=(slider.size.width - 3, 0))
+        await pilot.pause()
+        assert slider.value == 100.0
+
+        await pilot.click(list(app.query(Button))[0])
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "the answer never arrived"
+        )
+
+    assert client.surface_answers[0][1]["context"] == {"n": 100.0}
+
+
 async def test_a_tall_surface_scrolls_inside_the_panel() -> None:
     """The cap is a window: a long form does not push the conversation away."""
     app, _client = window()
@@ -787,6 +1028,31 @@ async def test_a_tall_surface_scrolls_inside_the_panel() -> None:
         assert panel.size.height <= 15, "the strip is capped at half the window"
         assert panel.virtual_size.height > panel.size.height
         assert panel.max_scroll_y > 0
+        app._dismiss_surface(answer=False)
+        await pilot.pause()
+
+
+async def test_the_surface_opens_with_the_keys_in_its_first_field() -> None:
+    """Typing lands in the surface's first field, not in the prompt.
+
+    The body mounts a frame after the panel shows; a focus pass that ran
+    before its children existed left the keys on the prompt, and the panel was
+    mouse-only until somebody clicked a field.
+    """
+    app, _client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app._ask_surface(surface_event())
+        await wait_for(
+            pilot,
+            lambda: isinstance(app.focused, Input),
+            "the first field never took the keys",
+        )
+        await pilot.press("J")
+        await pilot.pause()
+        # The field's initial value is selected on focus, so the first key
+        # replaces it — the point is that the key reached the surface's field.
+        assert app.query_one(Input).value == "J"
         app._dismiss_surface(answer=False)
         await pilot.pause()
 

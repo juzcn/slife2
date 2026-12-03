@@ -68,13 +68,14 @@ This is a terminal catalog. Use only these components: Text, Row, Column, Card,
 Divider, Button, TextField, CheckBox, ChoicePicker, Slider. There are no images,
 video, audio or icons.
 
-Layout with Row and Column; wrap a group in Card when a border helps. A Button's
-`child` is a Text component used as its label, and its `action` must be
-`{"event": {"name": ..., "context": ...}}` — no function calls. Bind inputs to
-the data model with `{"@path": "/field"}`, and give every TextField a `label`.
-Every surface must contain at least one Button with an action.event: it is how
-the user submits, and a surface without one is refused. The user's submission
-comes back as the tool result; a cancellation comes back as a cancellation.
+Layout with Row and Column; wrap a group in Card to set it apart (the terminal
+draws a left rule). A Button's `child` is a Text component used as its label,
+and its `action` must be `{"event": {"name": ..., "context": ...}}` — no
+function calls. Bind inputs to the data model with `{"@path": "/field"}`, and
+give every TextField a `label`. Every surface must contain at least one Button
+with an action.event: it is how the user submits, and a surface without one is
+refused. The user's submission comes back as the tool result; a cancellation
+comes back as a cancellation.
 """
 
 

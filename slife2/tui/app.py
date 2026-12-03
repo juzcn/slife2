@@ -1447,10 +1447,27 @@ class SlifeApp(App[None]):
         The two approval answers exist only while a call is waiting for one:
         with no prompt up they are disabled, and `y`/`n` reach the prompt as
         ordinary letters — the draft keeps every key it had before.
+
+        **Home and End belong to a surface's control while it has the keys.**
+        The app binds both as `priority` so the prompt's `TextArea` does not
+        keep them for the line ends; a surface's `Input`, `TextArea` or slider
+        is the same case one panel up, and the app's transcript scroll must not
+        eat the cursor keys it advertises.  With the focus outside the panel
+        the bindings stay the transcript's.
         """
         if action in ("approve_request", "deny_request"):
             return self._approval is not None and self._approval.pending
+        if action in ("scroll_home", "scroll_end") and self._surface_has_focus():
+            return False
         return super().check_action(action, parameters)
+
+    def _surface_has_focus(self) -> bool:
+        """Whether the keys are in an active surface's panel."""
+        panel = self._surface
+        focused = self.focused
+        if panel is None or not panel.active or focused is None:
+            return False
+        return focused is panel or panel in list(focused.ancestors)
 
     def action_approve_request(self) -> None:
         """Approve the waiting call — the row's `y`, wherever the focus is."""

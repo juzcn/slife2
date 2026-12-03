@@ -111,21 +111,39 @@ class SurfacePanel(VerticalScroll):
         """The renderer's callback: one Button's resolved action."""
         self.post_message(self.Submitted(self, action))
 
-    def _focus_first(self) -> None:
+    def _focus_first(self, attempt: int = 0) -> None:
         """Put the keys in the first thing that can take them.
 
         A form opens on its first field, and a confirmation on its button, so a
         person who pressed nothing yet can type or press `Enter` immediately.
         A surface with no focusable component focuses the panel, which keeps
         `Esc` and the wheel working without inventing a control.
+
+        **The body mounts a frame after `show`.**  A refresh can land before
+        its children exist, and then this finds nothing to focus — the keys
+        stay on the prompt and the panel is mouse-only until somebody clicks a
+        field.  The retry gives the mount its next frames; only a surface that
+        truly has no focusable component settles for the panel.
         """
-        if not self.is_mounted:
+        if not self.is_mounted or not self.active:
+            return
+        # Someone — the first attempt, or the person — already has the keys
+        # inside the panel: do not take them back.
+        focused = self.screen.focused
+        if (
+            focused is not None
+            and focused is not self
+            and self in list(focused.ancestors)
+        ):
             return
         for widget in self.query("*"):
             if widget.can_focus and widget.display and not widget.disabled:
                 widget.focus()
                 return
-        self.focus()
+        if attempt < 5:
+            self.call_after_refresh(self._focus_first, attempt + 1)
+        else:
+            self.focus()
 
     def _restore_focus(self) -> None:
         # **`is_mounted` is sticky.**  Textual does not clear it when a widget
