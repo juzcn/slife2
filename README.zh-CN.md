@@ -97,7 +97,7 @@ powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.c
 
 已经打开的 shell 会保留它启动时的 `PATH`；安装器最后几行会打印需要执行的 `source` 行，或者请打开一个新终端。
 
-只有当机器上没有 Python 3.13 时才会安装它；`uv python upgrade 3.13` 可将其升级到更新的补丁版本。安装器会把随附的 `skills/` 和 `jobs/` 放入数据目录，**覆盖同名文件**；你用其他名字添加的 skill 或 job 不受影响。`AGENTS.md` 同样会被覆盖——它是系统给模型的工具指南，不是供你编辑的文件。`slife2.yaml` **永不覆盖**：随附版本有变化时，会在它旁边写入 `slife2-default.yaml`，供你比较和合并。安装器要安装什么，读取的是**随附**的 `slife2.yaml`，绝不是你 home 里的文件：升级不会等待那次合并。
+只有当机器上没有 Python 3.13 时才会安装它；`uv python upgrade 3.13` 可将其升级到更新的补丁版本。安装器会把随附的 `skills/` 和 `jobs/` 放入数据目录，**覆盖同名文件**；你用其他名字添加的 skill 或 job 不受影响。`AGENTS.md` 同样会被覆盖——它是系统给模型的工具指南，不是供你编辑的文件。`slife2.yaml` 随版本更新：随附版本有变化时，你原来的文件会被更名为 `slife2-deprecated.yaml`，随附版本成为新的 `slife2.yaml`。安装器要安装什么，读取的是**随附**的 `slife2.yaml`，绝不是你 home 里的文件：升级不依赖你的修改。
 
 从源码检出目录运行时，就在那里运行安装器：
 
@@ -345,7 +345,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 文件是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录；文件无法加载时，启动会停止，并指出文件与错误。
 
-安装器可能在已有配置旁写入 `slife2-default.yaml` 作为参考。slife2 只读 `slife2.yaml`。
+升级带来变化的 `slife2.yaml` 时，安装器会把旧的更名为 `slife2-deprecated.yaml`，并装入随附的版本。slife2 只读 `slife2.yaml`。
 
 `AGENTS.md` 与配置并列，同样必需。它是模型对其工具的指南，包含在每个对话开头的 system prompt 中。它是系统的交付物，不是供人编辑的文件：重装会替换它，也不存在 `AGENTS-default.md`。你自己要追加的 prompt 内容，应放在 `agent.system_prompt` 点名的模板中。
 

@@ -504,8 +504,8 @@ the operator's document**: a person may read it, an edit is not supported, and a
 reinstall replaces it, with no `AGENTS-default.md` beside it. A home without one
 is refused where the prompt is rendered. A person's addition goes in a template
 named by `agent.system_prompt`. The installer takes its requirements from the
-shipped `slife2.yaml`, never the live one, which may lag a release and owes a
-hand merge; an upgrade must not wait on it.
+shipped `slife2.yaml`, never the live one, which may lag a release until the
+install replaces it; an upgrade must not depend on the home's file.
 
 `libs/host/configfile.py` is the single writer for edits made by plugins: a
 document edit under a cross-process lock, comments preserved, result handed to

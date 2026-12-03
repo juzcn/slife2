@@ -2,8 +2,9 @@
 
 These are static and helper-level checks: the shell parses, the PowerShell
 parses, the requirement helper covers everything the effective configuration
-names, and the config seeder never overwrites a live file.  Nothing here
-installs a package, elevates, or touches a real home.
+names, and the config seeder replaces a changed live file while keeping it as
+`slife2-deprecated.yaml`.  Nothing here installs a package, elevates, or
+touches a real home.
 """
 
 from __future__ import annotations
@@ -1441,7 +1442,7 @@ def test_seed_reports_where_the_shipped_configuration_went(tmp_path: Path) -> No
     `Invoke-Install` is called as `$code = Invoke-Install`, and an assignment
     captures everything a function writes to the success stream — a native
     process's stdout included.  The seed report was therefore invisible on
-    Windows: `slife2-default.yaml` appeared in the home with no message.
+    Windows: `slife2-deprecated.yaml` appeared in the home with no message.
     """
     if sys.platform != "win32":
         pytest.skip("the installer's PowerShell host is Windows")
@@ -1485,7 +1486,7 @@ def test_seed_reports_where_the_shipped_configuration_went(tmp_path: Path) -> No
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "slife2-default.yaml" in result.stdout, result.stdout + result.stderr
+    assert "slife2-deprecated.yaml" in result.stdout, result.stdout + result.stderr
     assert "CAPTURED=0" in result.stdout, result.stdout + result.stderr
 
 
@@ -2191,10 +2192,15 @@ def test_seed_creates_a_missing_live_file(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert (home / "slife2.yaml").read_text(encoding="utf-8") == "shipped: true\n"
-    assert not (home / "slife2-default.yaml").exists()
+    assert not (home / "slife2-deprecated.yaml").exists()
 
 
-def test_seed_never_overwrites_a_live_file(tmp_path: Path) -> None:
+def test_seed_replaces_a_changed_live_file_and_keeps_the_old_one(
+    tmp_path: Path,
+) -> None:
+    """**A changed shipped configuration is the live one.**  The home's old
+    file is not merged or left in place: it is renamed to
+    `slife2-deprecated.yaml`, and the shipped file takes its name."""
     source = tmp_path / "repo" / "slife2.yaml"
     source.parent.mkdir()
     source.write_text("shipped: true\n", encoding="utf-8")
@@ -2206,11 +2212,46 @@ def test_seed_never_overwrites_a_live_file(tmp_path: Path) -> None:
     result = _seed(source, home)
 
     assert result.returncode == 0, result.stderr
-    assert live.read_text(encoding="utf-8") == "mine: true\n"
-    assert (home / "slife2-default.yaml").read_text(
+    assert live.read_text(encoding="utf-8") == "shipped: true\n"
+    assert (home / "slife2-deprecated.yaml").read_text(
         encoding="utf-8"
-    ) == "shipped: true\n"
-    assert "left untouched" in result.stdout
+    ) == "mine: true\n"
+    assert "slife2-deprecated.yaml" in result.stdout
+
+
+def test_seed_replaces_the_previous_deprecated_copy(tmp_path: Path) -> None:
+    """Each upgrade keeps the configuration it replaced, not every one before."""
+    source = tmp_path / "repo" / "slife2.yaml"
+    source.parent.mkdir()
+    source.write_text("shipped: v2\n", encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "slife2.yaml").write_text("live: v1\n", encoding="utf-8")
+    (home / "slife2-deprecated.yaml").write_text("older: v0\n", encoding="utf-8")
+
+    result = _seed(source, home)
+
+    assert result.returncode == 0, result.stderr
+    assert (home / "slife2-deprecated.yaml").read_text(encoding="utf-8") == "live: v1\n"
+
+
+def test_seed_dry_run_says_the_live_configuration_would_be_replaced(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "repo" / "slife2.yaml"
+    source.parent.mkdir()
+    source.write_text("shipped: true\n", encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    live = home / "slife2.yaml"
+    live.write_text("mine: true\n", encoding="utf-8")
+
+    result = _seed(source, home, "--dry-run")
+
+    assert result.returncode == 0, result.stderr
+    assert "would rename" in result.stdout
+    assert live.read_text(encoding="utf-8") == "mine: true\n"
+    assert not (home / "slife2-deprecated.yaml").exists()
 
 
 def test_seed_overwrites_the_guide(tmp_path: Path) -> None:
@@ -2279,7 +2320,7 @@ def test_seed_does_nothing_in_a_checkout(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert "checkout detected" in result.stdout
-    assert not (home / "slife2-default.yaml").exists()
+    assert not (home / "slife2-deprecated.yaml").exists()
 
 
 def test_seed_dry_run_touches_nothing(tmp_path: Path) -> None:
@@ -2300,7 +2341,7 @@ def test_readmes_document_the_installer() -> None:
         text = (ROOT / name).read_text(encoding="utf-8")
         assert "install.sh" in text, name
         assert "install.ps1" in text, name
-        assert "slife2-default.yaml" in text, name
+        assert "slife2-deprecated.yaml" in text, name
 
 
 def test_seed_copies_the_bundled_skills_and_jobs_over_the_home(

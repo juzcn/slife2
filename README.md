@@ -123,10 +123,10 @@ moves it to a newer patch. The installer seeds the bundled `skills/` and `jobs/`
 into the data directory, **overwriting files of the same name**; a skill or job
 you added under another name stays untouched. `AGENTS.md` is overwritten too —
 it is the system's guide to the model's tools, not a file to edit. `slife2.yaml`
-is **never overwritten**: a changed shipped copy is written beside it as
-`slife2-default.yaml` for you to compare and merge. What the installer installs
-is read from the **shipped** `slife2.yaml`, never your home's file: an upgrade
-does not wait for that merge.
+follows the release: when the shipped copy changes, your current file is renamed
+to `slife2-deprecated.yaml` and the shipped one takes its place. What the
+installer installs is read from the **shipped** `slife2.yaml`, never your home's
+file: an upgrade does not depend on your edits.
 
 From a source checkout, run the installer there:
 
@@ -491,8 +491,9 @@ and one embedding provider under `embeddings:`. A missing file stops the start
 with a one-line error naming the directory searched; a file that cannot be loaded
 stops it naming the file and the mistake.
 
-The installer may write `slife2-default.yaml` beside an existing configuration as
-a reference. slife2 reads only `slife2.yaml`.
+When an upgrade brings a changed `slife2.yaml`, the installer renames the old
+one to `slife2-deprecated.yaml` and installs the shipped one. slife2 reads only
+`slife2.yaml`.
 
 `AGENTS.md` sits beside the configuration and is required as well. It is the
 model's guide to its tools, included in the system prompt every conversation

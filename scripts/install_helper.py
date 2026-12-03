@@ -2,11 +2,11 @@
 
 `seed` puts the shipped configuration, the model's guide (`AGENTS.md`) and the
 bundled `skills/` and `jobs/` where slife2 will read them, with **two update
-rules**: `slife2.yaml` is the operator's document and is never overwritten — a
-changed shipped copy is written beside it as `slife2-default.yaml` — while
-`AGENTS.md`, `skills/` and `jobs/` are the system's delivery and a reinstall
-replaces them.  `AGENTS.md` is the model's guide: a person may read it in the
-home, but editing it is not supported and there is no reference copy to merge.
+rules**: `slife2.yaml` follows the release — a changed shipped copy replaces
+the live one, which is renamed to `slife2-deprecated.yaml` — while `AGENTS.md`,
+`skills/` and `jobs/` are the system's delivery and a reinstall replaces them.
+`AGENTS.md` is the model's guide: a person may read it in the home, but editing
+it is not supported and there is no reference copy to merge.
 `require` reads the *shipped* configuration with the project's own loader
 and prints every external program it names, with the place that names it — and,
 for a `cli:` entry, the line that installs it.  The home's `slife2.yaml` is the
@@ -36,9 +36,9 @@ import sys
 from pathlib import Path
 
 CONFIG_NAME = "slife2.yaml"
-#: The reference copy written when the live configuration already exists.  A
+#: Where the live configuration is kept when the shipped one replaces it.  A
 #: name slife2 never reads: `find_config_path` looks for `slife2.yaml` only.
-REFERENCE_NAME = "slife2-default.yaml"
+DEPRECATED_NAME = "slife2-deprecated.yaml"
 
 #: The model's guide to its tools, delivered beside the configuration.  The
 #: name is `slife2.libs.host.paths.AGENTS_DOC`, repeated because `seed` is
@@ -63,21 +63,22 @@ def _seed_file(
     home: Path,
     *,
     name: str,
-    reference_name: str,
+    deprecated_name: str,
     label: str,
     dry_run: bool,
 ) -> int:
-    """Place the shipped *name* in *home*, or a reference copy of it.
+    """Place the shipped *name* in *home*, keeping the replaced file beside it.
 
-    **The live file is never overwritten.**  A checkout's own file is already
-    the live one, so seeding it beside itself is a no-op; any other home gets
-    the shipped file under its own name when it has none, and under
-    *reference_name* when it has one.  The second name is a reference for a
-    person to compare and merge, not something slife2 reads.
+    **The shipped file wins.**  A checkout's own file is already the live one,
+    so seeding it beside itself is a no-op; any other home gets the shipped
+    file under its own name when it has none, and when it has a differing one,
+    that file is renamed to *deprecated_name* and the shipped file takes its
+    place.  The deprecated name is one slife2 never reads: it keeps the old
+    configuration for the person to consult.
 
-    The configuration is the one document seeded this way: it is the operator's
-    file, so it is never overwritten — the shipped copy is advice, and the live
-    file is theirs.
+    The new file is staged beside the live one first, so a failed write leaves
+    the home with a configuration either way: the live file when the rename has
+    not happened yet, the deprecated copy once it has.
     """
     if not source.is_file():
         _warn(
@@ -91,7 +92,7 @@ def _seed_file(
         source = source.resolve()
         home = home.resolve()
         live = home / name
-        reference = home / reference_name
+        deprecated = home / deprecated_name
         if source.parent == home:
             _say(
                 f"{label}: checkout detected; {live} is the live file; nothing to seed."
@@ -110,17 +111,23 @@ def _seed_file(
         if live.read_bytes() == shipped:
             _say(f"{label}: {live} already matches the shipped {name}.")
             return 0
-        if reference.is_file() and reference.read_bytes() == shipped:
-            _say(f"{label}: {reference} already matches the shipped {name}.")
-            return 0
         if dry_run:
-            _say(f"{label}: would write the shipped {name} to {reference}.")
+            _say(
+                f"{label}: would rename {live} to {deprecated} and install the "
+                f"shipped {name}."
+            )
             return 0
-        home.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, reference)
+        staged = home / f".{name}.new"
+        try:
+            shutil.copyfile(source, staged)
+            live.replace(deprecated)
+            staged.replace(live)
+        finally:
+            if staged.exists():
+                staged.unlink()
         _say(
-            f"{label}: {live} already exists and was left untouched. The shipped "
-            f"{name} is at {reference}; compare and merge by hand."
+            f"{label}: replaced {live} with the shipped {name}; the previous "
+            f"file is at {deprecated}."
         )
         return 0
     except OSError as exc:
@@ -259,18 +266,18 @@ def seed(source: Path, home: Path, dry_run: bool) -> int:
     """Place the shipped documents, and the bundled skills and jobs.
 
     One step, the same source root, and **two update rules in it**: `slife2.yaml`
-    is the operator's document — the live file is never overwritten, and a
-    changed shipped one is written beside it as a reference — while `AGENTS.md`,
-    `skills/` and `jobs/` are the system's delivery and are copied over the home
-    with files of the same name replaced.  A checkout whose home is the checkout
-    itself is a no-op for all of them; a home pointed elsewhere from a checkout
-    gets the same seeding as an installed one.
+    follows the release — the shipped copy replaces a differing live one, which
+    is renamed to `slife2-deprecated.yaml` — while `AGENTS.md`, `skills/` and
+    `jobs/` are the system's delivery and are copied over the home with files of
+    the same name replaced.  A checkout whose home is the checkout itself is a
+    no-op for all of them; a home pointed elsewhere from a checkout gets the
+    same seeding as an installed one.
     """
     code = _seed_file(
         source,
         home,
         name=CONFIG_NAME,
-        reference_name=REFERENCE_NAME,
+        deprecated_name=DEPRECATED_NAME,
         label="config",
         dry_run=dry_run,
     )
@@ -390,12 +397,12 @@ def require(source: Path, home: Path) -> int:
 
     **The shipped configuration, not the home's.**  The installer installs what
     the release it is placing needs, so it reads the `slife2.yaml` in *source* —
-    the same file `seed` places.  The home's file belongs to the server: it may
-    still be the last release's, and a change to it is compared and merged by
-    hand.  Reading it here made an upgrade depend on that merge — and, when the
-    new build refused an old key, stopped installing anything at all.  The home
-    is still where `skills/` comes from: the bundled ones are seeded there, and
-    a person's own skill is installed with them.
+    the same file `seed` places.  The home's file belongs to the server: before
+    `seed` runs it may still be the last release's, and the operator may have
+    edited it.  Reading it here made an upgrade depend on the home's file being
+    current — and, when the new build refused an old key, stopped installing
+    anything at all.  The home is still where `skills/` comes from: the bundled
+    ones are seeded there, and a person's own skill is installed with them.
 
     **The third column is the `cli:` entry's `install:` line**, and only when
     every origin naming the program is a `cli:` entry.  Those entries are the
