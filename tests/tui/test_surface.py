@@ -23,7 +23,7 @@ from slife2.libs.turn.events import SurfaceRequested
 from slife2.tui.app import SlifeApp
 from slife2.tui.surface.panel import FallbackRenderer, SurfacePanel
 from slife2.tui.surface.registry import factory_for
-from slife2.tui.widgets import HistoryInput
+from slife2.tui.widgets import HistoryInput, PlanView, QuestionStrip
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -186,6 +186,117 @@ def long_wire() -> dict[str, Any]:
     }
 
 
+def scalar_choice_wire() -> dict[str, Any]:
+    """A single choice whose data model holds a scalar, not a string list."""
+    messages = [
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "one",
+                "catalogId": CATALOG,
+                "dataModel": {"one": "a"},
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Column",
+                        "children": ["one", "save"],
+                    },
+                    {
+                        "id": "one",
+                        "component": "ChoicePicker",
+                        "label": "One",
+                        "variant": "mutuallyExclusive",
+                        "value": {"@path": "/one"},
+                        "options": [
+                            {"label": "A", "value": "a"},
+                            {"label": "B", "value": "b"},
+                        ],
+                    },
+                    {
+                        "id": "save",
+                        "component": "Button",
+                        "child": "save_label",
+                        "action": {
+                            "event": {
+                                "name": "save",
+                                "context": {"one": {"@path": "/one"}},
+                            }
+                        },
+                    },
+                    {"id": "save_label", "component": "Text", "text": "Save"},
+                ],
+            },
+        }
+    ]
+    return {
+        "kind": "a2ui",
+        "version": "1.0",
+        "lifecycle": "blocking",
+        "title": "One",
+        "payload": {
+            "catalogId": CATALOG,
+            "surfaceId": "one",
+            "messages": messages,
+        },
+    }
+
+
+def multi_default_wire() -> dict[str, Any]:
+    """A multiple-selection picker whose data model starts with `b` chosen."""
+    messages = [
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "multi",
+                "catalogId": CATALOG,
+                "dataModel": {"many": ["b"]},
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Column",
+                        "children": ["multi", "save"],
+                    },
+                    {
+                        "id": "multi",
+                        "component": "ChoicePicker",
+                        "label": "Options",
+                        "variant": "multipleSelection",
+                        "value": {"@path": "/many"},
+                        "options": [
+                            {"label": "A", "value": "a"},
+                            {"label": "B", "value": "b"},
+                            {"label": "C", "value": "c"},
+                        ],
+                    },
+                    {
+                        "id": "save",
+                        "component": "Button",
+                        "child": "save_label",
+                        "action": {
+                            "event": {
+                                "name": "save",
+                                "context": {"many": {"@path": "/many"}},
+                            }
+                        },
+                    },
+                    {"id": "save_label", "component": "Text", "text": "Save"},
+                ],
+            },
+        }
+    ]
+    return {
+        "kind": "a2ui",
+        "version": "1.0",
+        "lifecycle": "blocking",
+        "title": "Multi",
+        "payload": {
+            "catalogId": CATALOG,
+            "surfaceId": "multi",
+            "messages": messages,
+        },
+    }
+
+
 def all_components_wire() -> dict[str, Any]:
     components = [
         {
@@ -344,6 +455,80 @@ async def test_a_form_submits_the_value_the_user_typed() -> None:
     assert isinstance(app.result, dict)
     assert app.result["name"] == "saveProfile"
     assert app.result["context"] == {"name": "Ada Lovelace"}
+
+
+async def test_a_multiple_choice_keeps_its_default_when_untouched() -> None:
+    """The data model's initial list is drawn and submitted as it stands.
+
+    A surface that arrives with `many: ["b"]` opens with B checked, and a
+    submit that changes nothing returns the same list — the value the model
+    put in the data model, not an empty list the renderer wrote over it.
+    """
+    app = Host(multi_default_wire())
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        from textual.widgets import Checkbox
+
+        boxes = list(app.query(Checkbox))
+        assert [(str(box.label).strip(), box.value) for box in boxes] == [
+            ("A", False),
+            ("B", True),
+            ("C", False),
+        ]
+        await pilot.click(list(app.query(Button))[0])
+        await wait_for(pilot, lambda: app.result != "never", "the panel never closed")
+
+    assert isinstance(app.result, dict)
+    assert app.result["context"] == {"many": ["b"]}
+
+
+async def test_fast_typing_does_not_echo_forever() -> None:
+    """Two keystrokes in flight must not fight the data model's echo.
+
+    A `Changed` write notifies the binding; applying the notification back to
+    the `Input` sets its value, which posts another `Changed`.  With more than
+    one keystroke queued the echoes crossed and the window spun forever
+    (`_text_field`'s `echo` flag is the fix).  Here the three changes are made
+    in one turn, as a fast typist produces them.
+    """
+    app = Host(form_wire())
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        from textual.widgets import Input
+
+        field = list(app.query(Input))[0]
+        for value in ("J", "Ju", "Jun"):
+            field.value = value
+        for _ in range(5):
+            await pilot.pause()
+        await pilot.click(list(app.query(Button))[0])
+        await wait_for(pilot, lambda: app.result != "never", "the panel never closed")
+
+    assert isinstance(app.result, dict)
+    assert app.result["context"] == {"name": "Jun"}
+
+
+async def test_a_single_choice_with_a_scalar_default_is_shown_and_kept() -> None:
+    """A model that wrote one string sees it selected, and gets a string back.
+
+    The catalog's `value` is a string list, but the model sometimes writes a
+    scalar.  The picker shows it, and a change keeps the shape: touching the
+    control must not turn a scalar into a list mid-surface.
+    """
+    app = Host(scalar_choice_wire())
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        from textual.widgets import Select
+
+        select = app.query_one(Select)
+        assert select.value == "a", "the scalar default is selected"
+        select.value = "b"
+        await pilot.pause()
+        await pilot.click(list(app.query(Button))[0])
+        await wait_for(pilot, lambda: app.result != "never", "the panel never closed")
+
+    assert isinstance(app.result, dict)
+    assert app.result["context"] == {"one": "b"}
 
 
 async def test_escape_cancels_with_nothing() -> None:
@@ -556,6 +741,7 @@ async def test_the_surface_is_docked_above_the_prompt() -> None:
         await pilot.pause()
         # The window is the only screen; a modal would have pushed a second.
         assert len(app.screen_stack) == 1
+        app.query_one(PlanView).set_plan([{"text": "one step", "status": "active"}])
         app._ask_surface(surface_event())
         await wait_for(
             pilot, lambda: app._surface is not None, "the panel never opened"
@@ -566,9 +752,12 @@ async def test_the_surface_is_docked_above_the_prompt() -> None:
             pilot, lambda: panel.region.height > 0, "the panel never laid out"
         )
         prompt = app.query_one(HistoryInput)
+        plan = app.query_one(PlanView)
         assert panel.display
-        assert panel.region.y + panel.region.height <= prompt.region.y
-        # And the prompt is still there, below it.
+        # The strips take their own rows in order: surface, plan, prompt.
+        assert panel.region.y + panel.region.height <= plan.region.y
+        assert plan.region.y + plan.region.height <= prompt.region.y
+        # And the prompt is still there, below them.
         assert prompt.region.height > 0
         # **A field is one line**: label beside it, no box, one row.  A web
         # form would spend a title row, a label row and three input rows.
@@ -602,17 +791,77 @@ async def test_a_tall_surface_scrolls_inside_the_panel() -> None:
         await pilot.pause()
 
 
-async def test_ctrl_o_is_refused_while_a_surface_is_open() -> None:
-    app, _client = window()
+async def test_ctrl_s_and_ctrl_o_are_refused_while_a_surface_is_open() -> None:
+    app, client = window()
+    client.models_answer = [
+        {
+            "ref": "local/big",
+            "provider": "local",
+            "model": "big",
+            "name": "Big",
+            "marks": [],
+            "context_window": 100_000,
+            "max_tokens": 0,
+        }
+    ]
     async with app.run_test(size=(100, 40)) as pilot:
         await pilot.pause()
         app._ask_surface(surface_event())
         await wait_for(
             pilot, lambda: app._surface is not None, "the panel never opened"
         )
+        # Both keys are refused synchronously, before any worker starts.
+        app.action_switch_model()
+        assert app._switching is False
         app.action_watch()
-        await pilot.pause()
         assert app._choosing is False
+        await pilot.pause()
+        assert not list(app.query("ModelPicker"))
         assert not list(app.query("ConversationPicker"))
         app._dismiss_surface(answer=False)
         await pilot.pause()
+
+
+async def test_a_surface_opening_over_a_picker_takes_the_keys() -> None:
+    """A picker that was open when the surface arrived closes, and the surface
+    keeps the focus its first control was given."""
+    app, client = window()
+    client.models_answer = [
+        {
+            "ref": "local/big",
+            "provider": "local",
+            "model": "big",
+            "name": "Big",
+            "marks": [],
+            "context_window": 100_000,
+            "max_tokens": 0,
+        }
+    ]
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app.action_switch_model()
+        await wait_for(pilot, lambda: bool(list(app.query("ModelPicker"))), "no picker")
+        strip = app.query_one(QuestionStrip)
+        assert strip.display
+
+        app._ask_surface(surface_event())
+        await wait_for(
+            pilot, lambda: app._surface is not None, "the panel never opened"
+        )
+        await wait_for(
+            pilot,
+            lambda: not strip.display and not list(app.query("ModelPicker")),
+            "the picker did not close",
+        )
+        panel = app._surface
+        assert panel is not None
+        focused = app.focused
+        assert focused is not None
+        assert panel in list(focused.ancestors), "the surface lost the keys"
+
+        app._dismiss_surface(answer=False)
+        await wait_for(
+            pilot,
+            lambda: app.focused is app.query_one(HistoryInput),
+            "the prompt did not take the keys back",
+        )

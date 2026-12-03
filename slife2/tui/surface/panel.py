@@ -128,17 +128,22 @@ class SurfacePanel(VerticalScroll):
         self.focus()
 
     def _restore_focus(self) -> None:
+        # **`is_mounted` is sticky.**  Textual does not clear it when a widget
+        # is removed, so a picker that was focused when the surface opened and
+        # closed on the blur still answers `True` here — and focusing it does
+        # nothing, leaving the keys wherever the removal dropped them.
+        # `parent` is the live answer: a removed widget has none.
         previous = self._previous_focus
         self._previous_focus = None
-        if previous is not None and previous.is_mounted:
+        if previous is not None and previous.parent is not None:
             previous.focus()
             return
         prompt = self.screen.query_one_optional(HistoryInput)
-        if prompt is not None and prompt.is_mounted:
+        if prompt is not None and prompt.parent is not None:
             prompt.focus()
         else:
             transcript = self.screen.query_one_optional(ChatView)
-            if transcript is not None and transcript.is_mounted:
+            if transcript is not None and transcript.parent is not None:
                 transcript.focus()
 
     def on_unmount(self) -> None:

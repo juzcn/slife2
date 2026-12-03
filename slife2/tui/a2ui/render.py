@@ -323,11 +323,23 @@ class A2uiRenderer:
         placeholder = self.state.resolve(props.get("placeholder"))
         variant = props.get("variant") or "shortText"
         guard = [False]
+        #: **The user's own keystrokes must not be echoed back into the
+        #: widget.**  `state.write` notifies the subscription synchronously,
+        #: and applying that notification to the `Input` would set its value
+        #: again — which posts another `Changed`, which writes again.  Two
+        #: keystrokes in flight (`J`, then `Ju`) make the echoes cross and the
+        #: window spins forever; the flag says "this notification is the echo
+        #: of the value already on screen".
+        echo = [False]
 
         def changed(event: Input.Changed) -> None:
             if guard[0]:
                 return
-            self.state.write(value, event.value)
+            echo[0] = True
+            try:
+                self.state.write(value, event.value)
+            finally:
+                echo[0] = False
 
         field = _CallbackInput(
             changed,
@@ -340,8 +352,13 @@ class A2uiRenderer:
         )
 
         def apply(resolved: Any) -> None:
+            if echo[0]:
+                return
+            text = "" if resolved is None else str(resolved)
+            if field.value == text:
+                return
             guard[0] = True
-            field.value = "" if resolved is None else str(resolved)
+            field.value = text
             guard[0] = False
 
         self.state.bind(value, apply)
@@ -352,11 +369,17 @@ class A2uiRenderer:
         value = props.get("value")
         initial = self.state.resolve(value)
         guard = [False]
+        # The text field's echo rule, for the same reason (`_text_field`).
+        echo = [False]
 
         def changed(event: Checkbox.Changed) -> None:
             if guard[0]:
                 return
-            self.state.write(value, bool(event.value))
+            echo[0] = True
+            try:
+                self.state.write(value, bool(event.value))
+            finally:
+                echo[0] = False
 
         box = _CallbackCheckbox(
             changed,
@@ -367,8 +390,13 @@ class A2uiRenderer:
         )
 
         def apply(resolved: Any) -> None:
+            if echo[0]:
+                return
+            wanted = bool(resolved)
+            if box.value == wanted:
+                return
             guard[0] = True
-            box.value = bool(resolved)
+            box.value = wanted
             guard[0] = False
 
         self.state.bind(value, apply)
@@ -387,10 +415,15 @@ class A2uiRenderer:
             if isinstance(value, str):
                 pairs.append(("" if option_label is None else str(option_label), value))
         value = props.get("value")
-        selected = self.state.resolve(value)
-        selected = (
-            [str(item) for item in selected] if isinstance(selected, list) else []
-        )
+        resolved = self.state.resolve(value)
+        if isinstance(resolved, str):
+            # The catalog's `value` is a string list, but a model that writes
+            # one string still gets it shown rather than silently unselected.
+            selected = [resolved]
+        elif isinstance(resolved, list):
+            selected = [str(item) for item in resolved]
+        else:
+            selected = []
         variant = props.get("variant") or "mutuallyExclusive"
 
         if variant == "multipleSelection":
@@ -401,18 +434,25 @@ class A2uiRenderer:
             values = [option_value for _, option_value in pairs]
             boxes: list[_CallbackCheckbox] = []
             guard = [False]
+            # The text field's echo rule (`_text_field`): a toggle's own write
+            # must not come back and set the checkboxes under the user.
+            echo = [False]
 
             def box_changed(_: Checkbox.Changed) -> None:
                 if guard[0]:
                     return
-                self.state.write(
-                    value,
-                    [
-                        item
-                        for item, box in zip(values, boxes, strict=False)
-                        if box.value
-                    ],
-                )
+                echo[0] = True
+                try:
+                    self.state.write(
+                        value,
+                        [
+                            item
+                            for item, box in zip(values, boxes, strict=False)
+                            if box.value
+                        ],
+                    )
+                finally:
+                    echo[0] = False
 
             for option_label, option_value in pairs:
                 boxes.append(
@@ -427,14 +467,20 @@ class A2uiRenderer:
             picker: Widget = VerticalGroup(*boxes, classes="a2ui-choices")
 
             def apply(resolved: Any) -> None:
+                if echo[0]:
+                    return
+                if isinstance(resolved, list):
+                    chosen = {str(item) for item in resolved}
+                elif isinstance(resolved, str):
+                    chosen = {resolved}
+                else:
+                    chosen = set()
+                wanted = [option_value in chosen for option_value in values]
+                if [box.value for box in boxes] == wanted:
+                    return
                 guard[0] = True
-                chosen = (
-                    {str(item) for item in resolved}
-                    if isinstance(resolved, list)
-                    else set()
-                )
-                for option_value, box in zip(values, boxes, strict=False):
-                    box.value = option_value in chosen
+                for box, state in zip(boxes, wanted, strict=False):
+                    box.value = state
                 guard[0] = False
 
             self.state.bind(value, apply)
@@ -446,7 +492,15 @@ class A2uiRenderer:
 
         def select_changed(event: Select.Changed) -> None:
             chosen = event.value
-            self.state.write(value, [] if chosen is Select.NULL else [str(chosen)])
+            # **Write back the shape the model used.**  A single choice bound
+            # to a scalar stays a scalar; one bound to a list stays a list.
+            # Otherwise a surface whose data model wrote `"vanilla"` would start
+            # returning a list the moment somebody touched the picker.
+            current = self.state.resolve(value)
+            if isinstance(current, str):
+                self.state.write(value, "" if chosen is Select.NULL else str(chosen))
+            else:
+                self.state.write(value, [] if chosen is Select.NULL else [str(chosen)])
 
         picker = _CallbackSelect(
             select_changed,
@@ -475,6 +529,8 @@ class A2uiRenderer:
             if part
         )
         guard = [False]
+        # The text field's echo rule (`_text_field`), for the numeric field.
+        echo = [False]
 
         def changed(event: Input.Changed) -> None:
             if guard[0]:
@@ -483,7 +539,11 @@ class A2uiRenderer:
                 number = float(event.value)
             except (TypeError, ValueError):
                 return
-            self.state.write(value, number)
+            echo[0] = True
+            try:
+                self.state.write(value, number)
+            finally:
+                echo[0] = False
 
         field = _CallbackInput(
             changed,
@@ -494,8 +554,13 @@ class A2uiRenderer:
         )
 
         def apply(resolved: Any) -> None:
+            if echo[0]:
+                return
+            text = "" if resolved is None else str(resolved)
+            if field.value == text:
+                return
             guard[0] = True
-            field.value = "" if resolved is None else str(resolved)
+            field.value = text
             guard[0] = False
 
         self.state.bind(value, apply)

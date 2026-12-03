@@ -1553,8 +1553,11 @@ class SlifeApp(App[None]):
 
         **The prompt takes the focus back whether or not anything was chosen**:
         the picker had it while it asked, and what the person did before the key
-        was type.  A cancelled worker (the window closing) leaves no record —
-        nothing was decided.
+        was type.  The one exception is a surface that opened while the picker
+        asked: mounting it focuses its first control, which is also what
+        cancels the picker (its blur), so the newer question keeps the keys.
+        A cancelled worker (the window closing) leaves no record — nothing was
+        decided.
         """
         strip = self.query_one(QuestionStrip)
         strip.display = True
@@ -1568,7 +1571,13 @@ class SlifeApp(App[None]):
         finally:
             await picker.remove()
             strip.display = False
-            self.query_one(HistoryInput).focus()
+            # **A surface that opened while this question was up owns the
+            # keys.**  Mounting the surface focuses its first control, and that
+            # blur is what cancels this picker; pulling the focus back to the
+            # prompt here would take the surface's first field away the moment
+            # it arrived.
+            if self._surface is None or not self._surface.active:
+                self.query_one(HistoryInput).focus()
         return choice
 
     async def _switch_model(self) -> None:
