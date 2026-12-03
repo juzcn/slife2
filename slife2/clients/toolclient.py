@@ -63,6 +63,7 @@ from slife2.libs.turn.tools import (
     CATALOGUE_STARTING,
     CatalogueAnswer,
     Tool,
+    ToolAnswer,
     ToolFailed,
 )
 from slife2.libs.turn.tools import (
@@ -588,7 +589,7 @@ def _proxy(client: Client, name: str, conversation_id: tuple[str, str] | None = 
     """
     meta = conversation_meta(*conversation_id) if conversation_id else None
 
-    async def run(arguments: dict[str, Any]) -> str:
+    async def run(arguments: dict[str, Any]) -> str | ToolAnswer:
         payload = tool_payload(
             await client.call_tool(
                 CALL_TOOL, {"name": name, "arguments": arguments}, meta=meta
@@ -600,7 +601,7 @@ def _proxy(client: Client, name: str, conversation_id: tuple[str, str] | None = 
         # mismatch, and treating it as the `ok` false below would render that as
         # `ToolFailed` — "the tool said no" — which is the opposite of what this
         # half of the hop deliberately says when the *list* comes back wrong.
-        # The contract is `{"text": str, "ok": bool}`.
+        # The contract is `{"text": str, "ok": bool}`, plus an optional surface.
         if "text" not in payload or "ok" not in payload:
             raise unreadable("the toolhub", "answer a call", payload)
         text = str(payload.get("text") or "")
@@ -609,6 +610,17 @@ def _proxy(client: Client, name: str, conversation_id: tuple[str, str] | None = 
             # produces text, so the only way to say "this one failed" without
             # the transcript calling it a success is to fail.
             raise ToolFailed(text or f"{name} failed without saying why")
+        surface = payload.get("surface")
+        if isinstance(surface, dict):
+            # The out-of-band half of a tool's answer: the loop decides whether
+            # it blocks, and the window's registry reads its kind.  This hop
+            # carries it; it does not interpret it.
+            return ToolAnswer(
+                text=text,
+                ok=True,
+                surface=surface,
+                blocking=bool(payload.get("blocking")),
+            )
         return text
 
     return run

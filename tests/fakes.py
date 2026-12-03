@@ -196,6 +196,11 @@ class FakeAgentClient:
         #: What `answer_approval` was called with, in order — the half of the
         #: `_approve` handshake that leaves the window (`slife2.tui.app`).
         self.answers: list[tuple[str, bool]] = []
+        #: What `answer_surface` was called with, in order — the blocking
+        #: surface's half of the same handshake.
+        self.surface_answers: list[
+            tuple[str, dict[str, Any] | None, bool]
+        ] = []
         #: What `models` answers with — the rows `model_list` returns, as the
         #: agent server reads the config.  Empty is the real answer for a config
         #: that names no model.
@@ -241,6 +246,18 @@ class FakeAgentClient:
         if not self.connected:
             raise ConnectionError("not connected")
         self.answers.append((call_id, approved))
+        return ""
+
+    async def answer_surface(
+        self,
+        call_id: str,
+        action: dict[str, Any] | None,
+        cancelled: bool = False,
+    ) -> str:
+        """Answer the way the server does: empty when a waiting turn took it."""
+        if not self.connected:
+            raise ConnectionError("not connected")
+        self.surface_answers.append((call_id, action, cancelled))
         return ""
 
     async def models(self) -> list[dict[str, Any]]:

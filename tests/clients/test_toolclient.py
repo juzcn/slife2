@@ -37,7 +37,7 @@ from slife2.libs.host.config import Config, ToolServerSettings, default_config
 from slife2.libs.host.paths import DATA_ENV_VAR
 from slife2.libs.plugin.protocol import UnreadableAnswer
 from slife2.libs.turn.messages import ToolCall
-from slife2.libs.turn.tools import ToolRegistry
+from slife2.libs.turn.tools import ToolAnswer, ToolRegistry
 from slife2.plugins.context.server import build_server as build_context
 from slife2.plugins.toolhub.server import build_server as build_hub
 from tests.fakes import StubEmbedder, plugin_transports
@@ -734,3 +734,35 @@ def test_a_server_row_this_build_cannot_read_is_refused() -> None:
         ServerCounts.from_rows([{"name": "serper", "state": "ready"}])
     with pytest.raises(UnreadableAnswer):
         ServerCounts.from_rows(["serper"])
+
+
+@pytest.mark.asyncio
+async def test_a_tool_result_carries_its_surface_to_the_registry() -> None:
+    """The hub's `surface` and `blocking` are the out-of-band half of a call.
+
+    `execute` keeps its two-value contract; `execute_answer` is where the loop
+    reads the surface it will hand to the window.
+    """
+
+    class Surfaced(FakeHub):
+        async def call_tool(self, name: str, arguments: Any = None, **_: Any) -> Any:
+            if name == CALL_TOOL:
+                self.calls.append((name, arguments or {}))
+                return answer(
+                    {
+                        "text": "shown",
+                        "ok": True,
+                        "surface": {"kind": "test", "payload": {"x": 1}},
+                        "blocking": True,
+                    }
+                )
+            return await super().call_tool(name, arguments)
+
+    registry = ToolRegistry(await remote_tools(Surfaced()))
+    whole = await registry.execute_answer(ToolCall(id="c1", name="fake__echo"))
+    text, ok = await registry.execute(ToolCall(id="c2", name="fake__echo"))
+
+    assert isinstance(whole, ToolAnswer)
+    assert whole.surface == {"kind": "test", "payload": {"x": 1}}
+    assert whole.blocking is True
+    assert (text, ok) == ("shown", True)

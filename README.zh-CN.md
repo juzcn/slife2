@@ -13,6 +13,7 @@
 - [快速开始](#快速开始)
 - [命令行接口](#命令行接口)
 - [使用终端界面](#使用终端界面)
+- [交互式界面（A2UI）](#交互式界面a2ui)
 - [配置](#配置)
 - [能力](#能力)
 - [数据位置](#数据位置)
@@ -325,6 +326,16 @@ What is wrong with this layout? D:\shots\screenshot.png
 模型会为它调用 `attach_image`。没有特殊语法。一次调用可以接受本地路径、`http(s)` URL 或 `data:` URI，也可以一次接受多个。无法读取的来源会在回答中被点名，但不会让其余部分失败。URL 会交给 provider，由它去抓取。
 
 只有当模型条目在 `input` 下列出 `image` 时，图片才可用。实时对话携带像素；轮次日志保留句子、工具调用与回答，以及指向文件柜副本的 `[Image:…]` 引用。之后的轮次会用引用的 key 或图片的 URL 调用 `attach_image`。provider 拒绝某张图片时会丢弃它并说明；那一轮的行是 note-only。
+
+## 交互式界面（A2UI）
+
+模型可以通过 `ui_catalog` 和 `ui_surface` 在终端里展示一张交互式界面：确认卡、短表单或选择器。界面由 A2UI 的声明式 JSON 描述，终端用原生控件绘制；用户提交后，动作作为工具结果回到模型。
+
+- **catalog**：`a2ui.catalog` 默认 `terminal`，即随附的
+  `https://slife2.local/a2ui/terminal/catalog.json`；也可以指向一个自定义 JSON 文档。支持的组件是 Text、Row、Column、Card、Divider、Button、TextField、CheckBox、ChoicePicker、Slider。
+- **谁能看到**：只有正在显示该对话的终端窗口（watched turn）能展示。WeChat、peer、计划任务和 subagent 的轮次没有窗口可画，会拒绝这次调用。
+- **生命周期**：工具调用会等待用户提交；提交后返回用户的 `action`，按 Esc 取消后返回 `The user cancelled the surface.`。surface 是临时的，重启后只保留对话里的工具调用和结果。
+- **限制**：没有图片、视频、音频或图标；v1 只支持 `action.event`，不支持 `action.functionCall`。
 
 ## 配置
 

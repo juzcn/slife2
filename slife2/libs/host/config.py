@@ -728,6 +728,20 @@ PLUGINS: tuple[Plugin, ...] = (
         probe="attach",
         port=24005,
     ),
+    # A2UI surfaces: the catalog family and the `ui_surface`/`ui_catalog`
+    # tools.  A plugin because a model-facing tool needs a server to be served
+    # from, and because it owns the `a2ui:` section and the catalog document —
+    # the same argument `skills-server` and `job-server` are plugins by.  It
+    # holds no credential and no connection: `a2ui-core` is a library.
+    # It identifies itself by `ui_catalog`, which works before any surface has
+    # been asked for and is the contract the model reads first.
+    Plugin(
+        key="a2ui",
+        module="slife2.plugins.a2ui.server",
+        name="slife2-a2ui",
+        probe="ui_catalog",
+        port=24043,
+    ),
     # The model's tools, and the only process that decides what they are.  It
     # holds no credential and no connection to anybody's server: every plugin
     # above is asked for a tool list and for the sources it holds, and the two
@@ -871,6 +885,7 @@ MEDIA_SERVER_NAME = plugin("media").name
 FILE_TUNNEL_SERVER_NAME = plugin("file-tunnel").name
 AGENT_TASK_SERVER_NAME = plugin("agent-task").name
 SCHEDULE_SERVER_NAME = plugin("schedule").name
+A2UI_SERVER_NAME = plugin("a2ui").name
 A2A_SERVER_NAME = plugin(REMOTE.plugin_key).name
 
 #: The plugins that are not model backends, and so have a name of their own
@@ -1744,6 +1759,30 @@ class ToolLoadSettings:
     autoload: tuple[str, ...] = REQUIRED_AUTOLOAD
 
 
+@dataclass(frozen=True)
+class A2uiSettings:
+    """The `a2ui:` section — the catalog family the terminal renderer draws.
+
+    **A family, not a component table in code.**  `catalog` names the shipped
+    terminal catalog or a JSON document the operator wrote; `max_bytes` bounds
+    one surface before it rides a progress notification.  The plugin validates
+    against it and the TUI renderer draws it, so the model and the screen agree
+    on one universe.
+
+    The catalog is a *data* file rather than a list of names here for the same
+    reason `skills/` and `jobs/` are folders: an operator can add a domain
+    catalog without editing this project.  A custom catalog may name only the
+    components the Textual renderer implements; `libs/a2ui/load_catalog`
+    refuses the rest.
+    """
+
+    #: `terminal`, or a path to a JSON catalog document.
+    catalog: str = "terminal"
+    #: One surface's encoded size, in bytes.  The default is the same bound
+    #: `libs/a2ui.validate_surface` uses when the section is absent.
+    max_bytes: int = 32_768
+
+
 #: How much of one tool result a model is handed, **in UTF-8 bytes**.  One
 #: number for both sides: the harness spends it on the head it carries for a
 #: result too large for the conversation, and the tools that hand text back —
@@ -2286,6 +2325,11 @@ class Config:
     #: number, because two would let a reader return more than the truncation
     #: removed.
     tool_result: ToolResultSettings = field(default_factory=ToolResultSettings)
+    #: The A2UI catalog family, from `a2ui:`.  Read by `slife2-a2ui`, which
+    #: owns the catalog and the `ui_surface`/`ui_catalog` tools, and by the TUI
+    #: renderer, which loads the same document.  v1 ships the `terminal`
+    #: catalog; a path names a custom one.
+    a2ui: A2uiSettings = field(default_factory=A2uiSettings)
     #: The endpoints vectors come from, and which one is in use.  Its own
     #: section rather than entries under `providers:`, for the reason
     #: `EmbeddingProviderSettings` gives.
@@ -2826,6 +2870,7 @@ _TOP_LEVEL_KEYS = (
     "context",
     "tool_load",
     "tool_result",
+    "a2ui",
     "mcp",
     "rest-api",
     "cli",
@@ -2961,6 +3006,7 @@ def _assemble(
         context=_context(raw.get("context"), base.context),
         tool_load=_tool_load(raw.get("tool_load"), base.tool_load),
         tool_result=_tool_result(raw.get("tool_result"), base.tool_result),
+        a2ui=_a2ui(raw.get("a2ui"), base.a2ui),
         embeddings=_embeddings(raw.get("embeddings")),
         media=_media(raw.get("media"), base.media),
         file_tunnel=_file_tunnel(raw.get("file-tunnel"), base.file_tunnel),
@@ -3327,6 +3373,28 @@ _TOOL_RESULT_FIELDS: tuple[Field, ...] = (
 def _tool_result(raw: Any, base: ToolResultSettings) -> ToolResultSettings:
     """The `tool_result:` section, defaulted."""
     return parse_section(raw, "tool_result", base, _TOOL_RESULT_FIELDS)
+
+
+def _a2ui(raw: Any, base: A2uiSettings) -> A2uiSettings:
+    """The `a2ui:` section, defaulted — a catalog name/path and a size bound."""
+    return parse_section(raw, "a2ui", base, _A2UI_FIELDS)
+
+
+_A2UI_FIELDS: tuple[Field, ...] = (
+    Field("catalog", read_text),
+    Field(
+        "max_bytes",
+        read_int,
+        # A surface below a kilobyte cannot hold a form's labels and a button;
+        # the bound exists to keep a surface off an unbounded notification, not
+        # to make a useful one impossible.
+        check=bound(
+            lambda size: size >= 1024,
+            "{value} is smaller than a usable surface — set at least 1024, "
+            "or leave the section out",
+        ),
+    ),
+)
 
 
 def _media(raw: Any, base: MediaSettings) -> MediaSettings:
@@ -4160,6 +4228,7 @@ def _model_settings(cfg: ModelConfig) -> ModelSettings:
 
 
 __all__ = [
+    "A2UI_SERVER_NAME",
     "AGENT_SERVER_NAME",
     "AGENT_TASK_SERVER_NAME",
     "API_BACKENDS",
@@ -4183,6 +4252,7 @@ __all__ = [
     "WECHAT_SERVER_NAME",
     "AgentSettings",
     "AgentTaskSettings",
+    "A2uiSettings",
     "CliToolSettings",
     "Config",
     "ConfigError",

@@ -47,6 +47,10 @@ dependencies = [
     # read it degrades to the script measure.
     "tiktoken>=0.14.0",
     "griffelib>=2.0.0",
+    # The A2UI client-side core: catalogs, message processing, data binding,
+    # and validation.  0.7.1 is the exact release the terminal catalog and the
+    # Python API are written against; the 0.7.x line has had breaking changes.
+    "a2ui-core==0.7.1",
     # The job authoring loop's checks; nothing imports them.
     "ruff>=0.16.10",
     "pyright>=1.1.414",
@@ -76,6 +80,7 @@ slife2-jobs = "slife2.plugins.jobs.server:main"
 slife2-mcp-tools = "slife2.plugins.mcp_tools.server:main"
 slife2-restapi-tools = "slife2.plugins.restapi.server:main"
 slife2-toolhub = "slife2.plugins.toolhub.server:main"
+slife2-a2ui = "slife2.plugins.a2ui.server:main"
 slife2-wechat = "slife2.plugins.wechat.server:main"
 slife2-cabinet = "slife2.plugins.cabinet.server:main"
 slife2-media = "slife2.plugins.media.server:main"

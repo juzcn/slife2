@@ -128,6 +128,23 @@ from slife2.libs.turn.messages import ToolCall, ToolSpec
 
 logger = logging.getLogger(__name__)
 
+
+@dataclass(frozen=True)
+class ToolAnswer:
+    """One tool's answer: the model's text, whether it failed, and a surface.
+
+    `surface` is opaque to the loop; `blocking` says the call must wait for the
+    user's action.  A tool that produces neither returns `ToolAnswer(text, ok)`
+    and behaves exactly as before — which is what keeps the surface contract an
+    addition rather than a second result path.
+    """
+
+    text: str
+    ok: bool = True
+    surface: dict[str, Any] | None = None
+    blocking: bool = False
+
+
 #: How a tool is implemented: arguments in, and **the answer** out — text, or an
 #: object this layer says as JSON (`as_tool_text`).  An object rather than text
 #: serialised at the tool is the convention for everything the model reads, and
@@ -138,7 +155,9 @@ logger = logging.getLogger(__name__)
 #: A refusal is raised (`ToolFailed`), because a call that did not do what was
 #: asked is a *failure* the transcript and the window both branch on, and text
 #: returned as if it were an answer is a success they would have to un-believe.
-ToolFunc = Callable[[dict[str, Any]], Awaitable[str | dict[str, Any]]]
+ToolFunc = Callable[
+    [dict[str, Any]], Awaitable[str | dict[str, Any] | ToolAnswer]
+]
 
 #: What the catalogue says about a name a request did not carry.
 #:
@@ -731,6 +750,15 @@ class ToolRegistry:
     async def execute(self, call: ToolCall) -> tuple[str, bool]:
         """Run a call, returning `(result_text, ok)`.
 
+        The two-value form every caller before the surface contract used; the
+        whole answer, surface included, is `execute_answer`.
+        """
+        answer = await self.execute_answer(call)
+        return answer.text, answer.ok
+
+    async def execute_answer(self, call: ToolCall) -> ToolAnswer:
+        """Run a call, returning `(result_text, ok)`.
+
         Never raises a *tool* failure.  An unknown name, bad arguments, or a
         tool that throws all come back as `ok=False` with a message a model can
         act on.  The one exception is a harness failure — `UnreadableAnswer`
@@ -754,14 +782,18 @@ class ToolRegistry:
         """
         tool = self._tools.get(call.name)
         if tool is None:
-            return await self._unknown(call)
+            text, ok = await self._unknown(call)
+            return ToolAnswer(text, ok)
 
         if call.error is not None:
             logger.info("tool call %s was not dispatched: %s", call.name, call.error)
-            return f"Error: {call.error}", False
+            return ToolAnswer(f"Error: {call.error}", False)
 
         try:
-            return as_tool_text(await tool.run(call.arguments)), True
+            result = await tool.run(call.arguments)
+            if isinstance(result, ToolAnswer):
+                return result
+            return ToolAnswer(as_tool_text(result), True)
         except ToolFailed as exc:
             # **INFO, because this is the model's answer and not a fault.**  A
             # refused tool — an unknown name, a missing file, a bad argument —
@@ -771,7 +803,7 @@ class ToolRegistry:
             # discount them by hand.  The failure still reaches the model as
             # text, and this line is the trace of it.
             logger.info("tool %s failed: %s", call.name, exc)
-            return f"Error: {exc}", False
+            return ToolAnswer(f"Error: {exc}", False)
         except Exception as exc:  # noqa: BLE001 - a tool failure is a message, never an exception
             # **A harness failure is not a tool failure.**  `unreadable` is the
             # distinct type a hub from another build raises; handing it to the
@@ -790,7 +822,7 @@ class ToolRegistry:
             # name, and the log is the only place the frame it came from is
             # written down.
             logger.warning("tool %s raised: %s", call.name, exc, exc_info=exc)
-            return f"Error: {type(exc).__name__}: {exc}", False
+            return ToolAnswer(f"Error: {type(exc).__name__}: {exc}", False)
 
     async def _unknown(self, call: ToolCall) -> tuple[str, bool]:
         """The sentence for a call outside the request's list, and `ok=False`.

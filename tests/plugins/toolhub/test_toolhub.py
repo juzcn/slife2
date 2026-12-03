@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import ToolResult
 from mcp import MCPError
 
 import slife2.helpers.timeouts as _T
@@ -4199,3 +4200,37 @@ async def test_an_unknown_tool_says_whether_it_is_a_typo_or_absent() -> None:
     assert "nothing close is in the catalogue" in far_reason
     assert direct["ok"] is False
     assert "did you mean" in direct["text"] and "skill_use" in direct["text"]
+
+
+@pytest.mark.asyncio
+async def test_a_surface_rides_beside_the_text() -> None:
+    """The hub carries the out-of-band half without reading its kind.
+
+    A plugin's tool result has a text block and a `meta` surface; `call_tool`
+    returns both, because the agent's loop and the window's registry need the
+    surface and the model needs the text.
+    """
+    server = FastMCP("surface-server")
+
+    @server.tool(meta=FOR_THE_MODEL)
+    def show() -> ToolResult:
+        return ToolResult(
+            content="shown",
+            meta={
+                "slife2/surface": {"kind": "test", "payload": {"x": 1}},
+                "slife2/blocking": True,
+            },
+        )
+
+    async with Client(
+        hub_for(
+            connected={"cli-server": lambda _settings: server},
+            autoload=("show",),
+        )
+    ) as hub:
+        answer = await call(hub, "show")
+
+    assert answer["text"] == "shown"
+    assert answer["ok"] is True
+    assert answer["surface"] == {"kind": "test", "payload": {"x": 1}}
+    assert answer["blocking"] is True

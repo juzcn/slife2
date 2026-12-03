@@ -1401,6 +1401,8 @@ class TurnRuntime:
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
         max_iterations: int,
         approve: Callable[[ToolCall], Awaitable[bool]] | None = None,
+        surface: Callable[[ToolCall, dict[str, Any]], Awaitable[tuple[str, bool]]]
+        | None = None,
         deliver: Deliver | None = None,
         compress: Compress | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
@@ -1428,6 +1430,7 @@ class TurnRuntime:
             max_iterations=max_iterations,
             refresh=refresh,
             approve=approve,
+            surface=surface,
             deliver=deliver,
             compress=compress,
             present=present,

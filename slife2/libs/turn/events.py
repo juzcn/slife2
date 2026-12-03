@@ -160,6 +160,23 @@ class ToolApprovalRequested:
 
 
 @dataclass(frozen=True)
+class SurfaceRequested:
+    """A tool produced a blocking surface, and a window must show it.
+
+    The surface itself is opaque to this module: `kind`, `lifecycle`, and
+    `payload` are the renderer's contract, and `libs/turn` never imports one.
+    **The answer does not travel on this stream** — like an approval, it arrives
+    as a separate call (`answer_surface`), because the progress channel runs one
+    way.  It is emitted only where somebody can answer; an unattended turn
+    refuses the call instead of parking on a future no client saw.
+    """
+
+    call_id: str
+    name: str
+    surface: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class ToolCallFinished:
     """A tool ran.  `ok` is False when the tool reported an error.
 
@@ -232,6 +249,7 @@ TurnEvent = (
     | ThinkingDelta
     | ToolCallStarted
     | ToolApprovalRequested
+    | SurfaceRequested
     | ToolCallFinished
     | MessageCutIn
     | TurnFinished
@@ -346,6 +364,13 @@ def encode(event: TurnEvent) -> str:
                 "id": call_id,
                 "name": name,
                 **({"args": arguments} if arguments else {}),
+            }
+        case SurfaceRequested(call_id=call_id, name=name, surface=surface):
+            payload = {
+                "t": "surface",
+                "id": call_id,
+                "name": name,
+                "s": surface,
             }
         case ToolCallFinished(
             call_id, name, ok, result_preview, result_chars, elapsed_ms
@@ -484,6 +509,15 @@ def decode(message: str) -> TurnEvent | None:
                 call_id=payload["id"],
                 name=payload["name"],
                 arguments=arguments,
+            )
+        case "surface" if _strings_ok(payload, "id", "name"):
+            surface = payload.get("s")
+            if not isinstance(surface, dict):
+                return None
+            return SurfaceRequested(
+                call_id=payload["id"],
+                name=payload["name"],
+                surface=surface,
             )
         case "tool_end" if (
             _strings_ok(payload, "id", "name", "d")

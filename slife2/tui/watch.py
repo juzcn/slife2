@@ -43,6 +43,7 @@ from textual.worker import Worker
 from slife2.libs.harness.i18n import t
 from slife2.libs.turn.events import (
     MessageCutIn,
+    SurfaceRequested,
     TextDelta,
     ThinkingDelta,
     ToolApprovalRequested,
@@ -271,6 +272,10 @@ class WatchScreen(Screen[None]):
                 # A watched turn runs unattended (`watched=False`), so the loop
                 # emits none.  Drawing nothing is the right answer for one that
                 # arrived anyway: the person watching cannot answer it.
+                return
+            case SurfaceRequested():
+                # The same rule as an approval.  A watcher is read-only; a
+                # surface it cannot answer is not drawn.
                 return
             case ToolsCounted() | UsageReported():
                 # The window's status bar is the only reader of these, and this

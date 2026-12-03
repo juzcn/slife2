@@ -18,6 +18,7 @@ from slife2.libs.turn.events import (
     NULL_OBSERVER,
     PREVIEW_CHARS,
     MessageCutIn,
+    SurfaceRequested,
     TextDelta,
     ToolCallFinished,
     ToolCallStarted,
@@ -63,6 +64,14 @@ EVENTS = [
     # than a guessed id.
     MessageCutIn(text="and another thing", channel="tui", receipt="7"),
     MessageCutIn(text="from a peer", channel="peer_agent:jill", receipt=""),
+    # A blocking surface, opaque to the core: kind and payload are the
+    # renderer's, and the event only carries them.  Non-ASCII inside it pins
+    # the same ASCII rule as the text deltas above.
+    SurfaceRequested(
+        call_id="c1",
+        name="ui_surface",
+        surface={"kind": "a2ui", "payload": {"title": "你好", "messages": []}},
+    ),
     ToolCallFinished(
         call_id="c1",
         name="calc",

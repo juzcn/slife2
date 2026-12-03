@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine, ItemsView, Iterator
@@ -92,6 +93,7 @@ from slife2.libs.turn.context import (
     without_lead,
 )
 from slife2.libs.turn.events import (
+    SurfaceRequested,
     ToolApprovalRequested,
     ToolsCounted,
     TurnEvent,
@@ -761,6 +763,8 @@ class AgentCore:
         deliver: Deliver | None = None,
         compressor: Compressor | None = None,
         observer: TurnObserver | None = None,
+        surface: Callable[[ToolCall, dict[str, Any]], Awaitable[tuple[str, bool]]]
+        | None = None,
     ) -> AgentLoop:
         """The agent loop for a conversation, bound to that conversation.
 
@@ -782,6 +786,7 @@ class AgentCore:
             # is the rule the model follows too.
             max_iterations=loop.max_iterations,
             approve=approve,
+            surface=surface,
             deliver=deliver,
             # Built here rather than handed in, because the conversation's key
             # is what names the cabinet the dump goes into.  None when the
@@ -1383,6 +1388,66 @@ class AgentCore:
             finally:
                 loop.approvals.pop(call.id, None)
 
+        async def ask_surface(
+            call: ToolCall, surface: dict[str, Any]
+        ) -> tuple[str, bool]:
+            """Show one blocking surface on the turn's stream, and wait.
+
+            **The same handshake as `ask`**, one layer up: the surface rides a
+            progress event (it is opaque here — `kind`/`payload` are the
+            renderer's), the answer arrives on a separate call
+            (`answer_surface`), and the future lives in `loop.surfaces` because
+            the waiting turn holds the conversation lock.  The surface's own
+            validation and drawing are the plugin's and the window's; this is
+            only the wait.
+            """
+            future: asyncio.Future[dict[str, Any] | None] = (
+                asyncio.get_running_loop().create_future()
+            )
+            loop.surfaces[call.id] = future
+            try:
+                if not await emit(
+                    observer,
+                    SurfaceRequested(call.id, call.name, surface),
+                ):
+                    logger.error(
+                        "the surface for %s (%s) could not be written to the "
+                        "progress stream — the call is refused",
+                        call.id,
+                        call.name,
+                    )
+                    return (
+                        "Error: the surface could not be shown; no window "
+                        "received it.",
+                        False,
+                    )
+                action = await asyncio.wait_for(
+                    future, timeout=_T.timeouts.deliver.surface
+                )
+            except TimeoutError:
+                logger.error(
+                    "the surface for %s (%s) was not answered in %.0f seconds "
+                    "— the call is refused",
+                    call.id,
+                    call.name,
+                    _T.timeouts.deliver.surface,
+                )
+                return (
+                    f"Error: the surface was not answered in "
+                    f"{_T.timeouts.deliver.surface:.0f} seconds.",
+                    False,
+                )
+            finally:
+                loop.surfaces.pop(call.id, None)
+            if action is None:
+                return "The user cancelled the surface.", True
+            return (
+                json.dumps(
+                    {"action": action}, ensure_ascii=True, separators=(",", ":")
+                ),
+                True,
+            )
+
         async def deliver(text: str, channel: str) -> bool:
             """Hand a finished background call's result back to this conversation.
 
@@ -1455,6 +1520,10 @@ class AgentCore:
                 # So the tool list's size reaches the display on this turn's own
                 # stream, each time the list is re-read before a model call.
                 observer,
+                # A surface waits only where somebody can see and answer it —
+                # the same rule as `_approve`, and for the same reason: an
+                # unattended turn must not park on a window that is not there.
+                surface=ask_surface if item.watched else None,
             )
             # **The running loop, for the one tool that reads its bill.**  A
             # `_turn_compact` call is answered with the last measured call, which
@@ -2827,6 +2896,57 @@ class AgentCore:
         )
         return {"answered": True, "text": ""}
 
+    async def answer_surface(
+        self,
+        agent: str,
+        call_id: str,
+        action: dict[str, Any] | None = None,
+        cancelled: bool = False,
+        subagent: str = "",
+    ) -> dict[str, Any]:
+        """Answer one blocking surface, and say whether anything was waiting.
+
+        The exact shape of `answer_approval`, one layer up: a separate call
+        because the turn's progress channel runs one way, and **not behind the
+        conversation lock** because the waiting turn holds it.  `action` is the
+        renderer's resolved action — this server does not read it — and
+        `cancelled` is the user dismissing the surface, which the model reads as
+        a cancellation rather than a failure.
+
+        **Nothing waiting is an answer and not an error**, for `answer_approval`'s
+        reason: a surface overtaken by a cancelled turn or answered twice is a
+        race, and the client that lost it should stop rather than see a failure.
+
+        Args:
+            agent: The conversation the waiting turn belongs to.
+            call_id: The id from the `SurfaceRequested` that was drawn.
+            action: The submitted action, as the renderer resolved it.
+            cancelled: True when the user dismissed the surface.
+            subagent: The other half of the conversation's key.
+
+        Returns:
+            `answered` — whether a waiting turn took this answer — and `text`,
+            which is what to tell the reader when it did not.
+        """
+        loop = self.conversations.get(conversation_key(agent, subagent))
+        waiting = loop.surfaces.get(call_id) if loop is not None else None
+        if waiting is None or waiting.done():
+            return {
+                "answered": False,
+                "text": (
+                    f"Nothing is waiting for a surface answer about {call_id!r}: "
+                    f"the call already ran, or that turn has ended."
+                ),
+            }
+        waiting.set_result(None if cancelled else (action or {}))
+        logger.info(
+            "surface answered=%s call=%s %s",
+            not cancelled,
+            call_id,
+            describe((agent, subagent)),
+        )
+        return {"answered": True, "text": ""}
+
     def register_tools(self, mcp: FastMCP) -> None:
         """Serve the conversation surface and the tools an agent calls on it."""
         for tool in (
@@ -2862,6 +2982,7 @@ class AgentCore:
                 self.cancel_background_call, name=CANCEL_ASYNC, meta=FOR_THE_MODEL
             ),
             FunctionTool.from_function(self.answer_approval),
+            FunctionTool.from_function(self.answer_surface),
             FunctionTool.from_function(self.send_message),
             FunctionTool.from_function(self.transcript, name=TRANSCRIPT),
             FunctionTool.from_function(self.watch),

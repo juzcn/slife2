@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from dataclasses import dataclass, field
+from typing import Any
 
 from slife2.libs.turn.loop import AgentLoop, TurnResult
 from slife2.libs.turn.messages import Message, Usage
@@ -372,3 +373,11 @@ class Loop:
     #: of a loop's state that is read and written while its lock is held, and
     #: that is why it is a dict of futures rather than a queue.
     approvals: dict[str, asyncio.Future[bool]] = field(default_factory=dict)
+    #: The blocking surfaces this conversation is holding for an answer, by
+    #: call id — the same shape and the same lock rule as `approvals`: the
+    #: answer arrives on `answer_surface`, a different call from the one the
+    #: waiting turn is holding.  The value is the submitted action, or `None`
+    #: for a cancellation.
+    surfaces: dict[str, asyncio.Future[dict[str, Any] | None]] = field(
+        default_factory=dict
+    )

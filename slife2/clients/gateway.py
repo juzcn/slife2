@@ -86,6 +86,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 from fastmcp import Client
@@ -99,6 +100,7 @@ from slife2.clients.toolclient import SEPARATOR
 from slife2.libs.host.config import ToolServerSettings
 from slife2.libs.host.runtime import entry_log_path, truncate_if_huge
 from slife2.libs.plugin.audience import with_home
+from slife2.libs.plugin.vocabulary import BLOCKING_META_KEY, SURFACE_META_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -375,6 +377,32 @@ class Watching(MessageHandler):
     async def on_tool_list_changed(self, message: Any) -> None:
         logger.debug("the peer says its tool list changed: %s", message)
         self._changed()
+
+
+@dataclass(frozen=True)
+class CallAnswer:
+    """One tool call's answer, including the optional surface it produced.
+
+    `surface` and `blocking` are the out-of-band half of the result: the model's
+    text is the tool's own answer, while a surface rides beside it for the
+    window's registry.  The gateway reads the two `ToolResult.meta` keys and
+    nothing else about the payload — a surface kind is the renderer's business.
+    """
+
+    text: str
+    ok: bool
+    surface: dict[str, Any] | None = None
+    blocking: bool = False
+
+
+def _surface_of(meta: Any) -> tuple[dict[str, Any] | None, bool]:
+    """The surface (if any) a tool result's meta carries, and its blocking flag."""
+    if not isinstance(meta, dict):
+        return None, False
+    surface = meta.get(SURFACE_META_KEY)
+    if not isinstance(surface, dict):
+        return None, False
+    return surface, bool(meta.get(BLOCKING_META_KEY))
 
 
 class Connection:
@@ -849,6 +877,26 @@ class Connection:
         if not await self.ready():
             return f"{self.settings.name} is not connected: {self._error}", False
 
+        answer = await self.call_result(tool, arguments, meta)
+        return answer.text, answer.ok
+
+    async def call_result(
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        meta: dict[str, Any] | None = None,
+    ) -> CallAnswer:
+        """Run one tool, returning the surface half as well as `(text, ok)`.
+
+        The link and retry rules are `call`'s; this is the same call with the
+        `ToolResult.meta` surface kept rather than dropped.  A caller that only
+        wants the model's text calls `call` and gets the pair.
+        """
+        if not await self.ready():
+            return CallAnswer(
+                f"{self.settings.name} is not connected: {self._error}", False
+            )
+
         result = await self._call_once(tool, arguments, meta)
         if result is not None:
             return result
@@ -858,10 +906,14 @@ class Connection:
         logger.info("%s: reconnecting and calling %s", self.settings.name, tool)
         await self.disconnect()
         if not await self.ready():
-            return f"{self.settings.name} is not connected: {self._error}", False
+            return CallAnswer(
+                f"{self.settings.name} is not connected: {self._error}", False
+            )
         result = await self._call_once(tool, arguments, meta)
         if result is None:
-            return f"{self.settings.name} is not connected: {self._error}", False
+            return CallAnswer(
+                f"{self.settings.name} is not connected: {self._error}", False
+            )
         return result
 
     async def _call_once(
@@ -869,7 +921,7 @@ class Connection:
         tool: str,
         arguments: dict[str, Any],
         meta: dict[str, Any] | None = None,
-    ) -> tuple[str, bool] | None:
+    ) -> CallAnswer | None:
         """One attempt.  `None` means there was no client to make it with.
 
         **`None` is a claim about this process, and never about the far end.**  A
@@ -937,11 +989,14 @@ class Connection:
                 logger.warning(
                     "%s: calling %s failed: %s", self.settings.name, tool, exc
                 )
-            return (
+            return CallAnswer(
                 f"{self.settings.name}: {tool} failed: {type(exc).__name__}: {exc}",
                 False,
             )
-        return flatten(result.content), not result.is_error
+        surface, blocking = _surface_of(getattr(result, "meta", None))
+        return CallAnswer(
+            flatten(result.content), not result.is_error, surface, blocking
+        )
 
     async def close(self) -> None:
         if self._attempt is not None:
@@ -952,6 +1007,7 @@ class Connection:
 
 
 __all__ = [
+    "CallAnswer",
     "ClientFactory",
     "Connection",
     "Watching",

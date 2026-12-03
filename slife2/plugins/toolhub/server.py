@@ -197,6 +197,7 @@ from fastmcp.exceptions import ToolError
 import slife2.helpers.timeouts as _T
 from slife2.clients.embedder import EmbedderConnection
 from slife2.clients.gateway import (
+    CallAnswer,
     ClientFactory,
     Connection,
     mcp_config,
@@ -1007,7 +1008,9 @@ class Catalogue:
         self._stores.clear()
 
 
-def _unpacked(text: str, ok: bool) -> tuple[str, bool]:
+def _unpacked(
+    text: str, ok: bool
+) -> tuple[str, bool, dict[str, Any] | None, bool]:
     """A delegated call's answer, unpacked into the shape this call returns.
 
     A plugin reports a call the way the hub does — `text` and `ok` — and MCP
@@ -1015,16 +1018,25 @@ def _unpacked(text: str, ok: bool) -> tuple[str, bool]:
     what keeps a delegated call indistinguishable from a direct one to every
     caller above this line, and a plugin that answered with something else is
     reported as the failure it is rather than passed on as text nobody can read.
+
+    `surface` and `blocking` are optional additions from a declared source; a
+    plugin that does not produce surfaces simply omits them.
     """
     if not ok:
-        return text, False
+        return text, False, None, False
     try:
         answer = json.loads(text)
     except ValueError:
-        return f"the plugin answered with something that is not a result: {text}", False
+        return f"the plugin answered with something that is not a result: {text}", False, None, False
     if not isinstance(answer, dict) or "text" not in answer:
-        return f"the plugin answered without a result: {text}", False
-    return str(answer.get("text") or ""), bool(answer.get("ok"))
+        return f"the plugin answered without a result: {text}", False, None, False
+    surface = answer.get("surface")
+    return (
+        str(answer.get("text") or ""),
+        bool(answer.get("ok")),
+        surface if isinstance(surface, dict) else None,
+        bool(answer.get("blocking")),
+    )
 
 
 #: What a source that has never been counted says where its counts go.
@@ -1475,6 +1487,19 @@ class Upstream:
     ) -> tuple[str, bool]:
         """Run one of this server's tools.  See `slife2.clients.gateway.Connection`."""
         return await self._connection.call(tool, arguments, meta)
+
+    async def call_result(
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        meta: dict[str, Any] | None = None,
+    ) -> CallAnswer:
+        """Run one tool, keeping the surface half of its answer.
+
+        The hub's `call_tool` returns the surface (when there is one) beside
+        `text/ok`; the core carries it as opaque JSON and never reads its kind.
+        """
+        return await self._connection.call_result(tool, arguments, meta)
 
     async def fetch(self) -> list[Any] | None:
         """The round trip alone: what this plugin says it holds.
@@ -3623,12 +3648,14 @@ def build_server(
             }
 
         remote = str(row.get("remote_name") or name)
+        surface: dict[str, Any] | None = None
+        blocking = False
         if source in declarations().holders:
             # **Declared, so somebody else holds the link.**  The hub owns the
             # set and not the connection: what it knows is which plugin to ask,
             # and the far end's own name for the tool travels with the call,
             # because the plugin is not the one that named it.
-            text, ok = _unpacked(
+            text, ok, surface, blocking = _unpacked(
                 *await upstream.call(
                     CALL_SOURCE,
                     {"source": source, "tool": remote, "arguments": arguments},
@@ -3636,7 +3663,9 @@ def build_server(
                 )
             )
         else:
-            text, ok = await upstream.call(remote, arguments, forwarded)
+            answer = await upstream.call_result(remote, arguments, forwarded)
+            text, ok = answer.text, answer.ok
+            surface, blocking = answer.surface, answer.blocking
         # Recency, for the budget — **and this is where it is learned**.  The hub
         # calls the tools, so the stamp belongs beside the call rather than on a
         # notification from the loop, which would be a second mechanism for a fact
@@ -3650,7 +3679,14 @@ def build_server(
         # a detached write could land after the trim and cost the model the tool
         # it had just been using.
         await catalogue.touch(name)
-        return {"text": text, "ok": ok}
+        answer = {"text": text, "ok": ok}
+        if surface is not None:
+            # **The out-of-band half.**  The model's text is the tool's own
+            # answer; a surface rides beside it for the window's registry, and
+            # this process never reads its kind.
+            answer["surface"] = surface
+            answer["blocking"] = blocking
+        return answer
 
     async def unknown_tool(name: str) -> str:
         """Why a name resolves to nothing, and whether it was a typo.

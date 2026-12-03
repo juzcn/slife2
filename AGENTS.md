@@ -44,6 +44,15 @@ The shipped `slife2.yaml` configures these:
 - **Skills** (`skill:<name>`): baidu-search, browser-harness,
   browser-harness-headless, job-coding.
 
+## Interactive surfaces
+
+`ui_catalog` names the terminal A2UI catalog; `ui_surface` shows one
+confirmation, short form, or choice and **waits** for the user's submission. Its
+tool result is the submitted action (or `The user cancelled the surface.`). Read
+the `a2ui` skill for the message shape and examples. Only a turn with a watched
+TUI window can show one, so do not use it on WeChat, peer, scheduled, or
+subagent turns, and do not pass `_async`.
+
 ## Harness tools
 
 `_`-prefixed. The system invokes them automatically; you may call them yourself.

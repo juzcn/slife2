@@ -446,6 +446,7 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
         "_context_rebuild",
         "_turn_compact",
         "answer_approval",
+        "answer_surface",
         "attach_image",
         "cancel_async",
         "check_async",

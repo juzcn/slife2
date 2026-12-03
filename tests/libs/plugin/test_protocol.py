@@ -215,6 +215,43 @@ async def test_a_resolved_secret_is_masked_from_a_tool_result() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_surface_keeps_its_own_text_while_the_rest_is_masked() -> None:
+    """A surface is UI data, not a credential.
+
+    A form field named `token` is the user's value; scanning it would show them
+    a mask and submit the mask.  The surface key is opaque to the masker; every
+    other meta value is masked exactly as before.
+    """
+    from slife2.libs.host import secrets
+
+    secrets.reset()
+    secrets.register("sk-live-123456")
+    try:
+        mcp: FastMCP = house_server("slife2-test")
+
+        @mcp.tool
+        async def shows() -> ToolResult:
+            return ToolResult(
+                content="shown",
+                meta={
+                    "slife2/surface": {
+                        "kind": "a2ui",
+                        "payload": {"token": "sk-live-123456"},
+                    },
+                    "other": {"token": "sk-live-123456"},
+                },
+            )
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("shows", {})
+    finally:
+        secrets.reset()
+
+    assert result.meta["slife2/surface"]["payload"]["token"] == "sk-live-123456"
+    assert "***" in result.meta["other"]["token"]
+
+
+@pytest.mark.asyncio
 async def test_a_resolved_secret_is_masked_from_a_tool_description() -> None:
     """A description is prompt text too, not only a result."""
     from slife2.libs.host import secrets

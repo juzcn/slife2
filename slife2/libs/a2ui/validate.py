@@ -1,0 +1,162 @@
+"""Validate one `ui_surface` call against the terminal catalog.
+
+The plugin's half of A2UI: the model writes A2UI messages, this module says
+whether the renderer can draw them, and returns the envelope the core carries.
+The validation is `a2ui-core`'s; this module only adds slife2's rules — one
+surface per call, the terminal's catalog, `action.event` only, and a size bound.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from a2ui.core.exceptions import A2uiError
+from a2ui.core.processing.message_processor import (
+    MessageProcessor,
+    MessageProcessorOptions,
+)
+from a2ui.core.validation import STRICT_VALIDATION
+
+from .envelope import SurfaceEnvelope
+
+#: The default bound, before `a2ui.max_bytes` overrides it.  The surface rides
+#: a progress notification, whose own hops set no size ceiling; ASCII encoding
+#: inflates non-ASCII text, so this is measured on the encoded form.
+DEFAULT_MAX_BYTES = 32_768
+
+#: The one lifecycle this build implements.
+BLOCKING = "blocking"
+
+
+def surface_error_text(error: Any) -> str:
+    """One `a2ui-core` error, as the sentence the model corrects from."""
+    if isinstance(error, dict):
+        body = error.get("error")
+        if isinstance(body, dict):
+            code = body.get("code")
+            message = body.get("message")
+            path = body.get("path")
+            parts = [str(part) for part in (code, message, path) if part]
+            if parts:
+                return ": ".join(parts)
+        return json.dumps(error, ensure_ascii=False, separators=(",", ":"))
+    return str(error)
+
+
+def _components(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every component the messages create or update, for the action check."""
+    found: list[dict[str, Any]] = []
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        for key in ("createSurface", "updateComponents"):
+            body = message.get(key)
+            if not isinstance(body, dict):
+                continue
+            entries = body.get("components")
+            if isinstance(entries, list):
+                found.extend(entry for entry in entries if isinstance(entry, dict))
+    return found
+
+
+def validate_surface(
+    messages: Any,
+    catalog: Any,
+    *,
+    title: str = "",
+    max_bytes: int = DEFAULT_MAX_BYTES,
+) -> tuple[SurfaceEnvelope | None, list[str]]:
+    """Validate one surface call and return its envelope, or the reasons not.
+
+    **A call is one surface.**  The blocking lifecycle has one question per tool
+    call, so exactly one `createSurface` is required; updates to the same
+    surface may follow it in the same call.  Cross-call updates are a persistent
+    surface (v2), not something a blocking tool holds state for.
+
+    Returns `(envelope, [])` on success and `(None, reasons)` on refusal.  The
+    reasons are model-facing text: the model is expected to correct and retry.
+    """
+    if not isinstance(messages, list) or not messages:
+        return None, ["messages: expected a non-empty list of A2UI messages"]
+
+    creates = [
+        message
+        for message in messages
+        if isinstance(message, dict) and isinstance(message.get("createSurface"), dict)
+    ]
+    if len(creates) != 1:
+        return None, [
+            "messages: expected exactly one createSurface (one surface per "
+            f"ui_surface call); found {len(creates)}"
+        ]
+
+    for index, message in enumerate(messages):
+        if not isinstance(message, dict):
+            return None, [f"messages[{index}]: expected a mapping"]
+        if message.get("version") != "1.0":
+            return None, [
+                f"messages[{index}].version: expected \"1.0\" "
+                f"(got {message.get('version')!r})"
+            ]
+
+    surface = creates[0]["createSurface"]
+    surface_id = surface.get("surfaceId")
+    if not isinstance(surface_id, str) or not surface_id:
+        return None, ["createSurface.surfaceId: expected a non-empty string"]
+    catalog_id = surface.get("catalogId")
+    if catalog_id != catalog.catalog_id:
+        return None, [
+            "createSurface.catalogId: expected "
+            f"{catalog.catalog_id!r} (got {catalog_id!r}); call `ui_catalog` "
+            "for the terminal catalog"
+        ]
+
+    for component in _components(messages):
+        action = component.get("action")
+        if isinstance(action, dict) and "functionCall" in action:
+            return None, [
+                f"component {component.get('id')!r}: action.functionCall is "
+                "not supported; use action.event"
+            ]
+
+    encoded = json.dumps(messages, ensure_ascii=True, separators=(",", ":"))
+    size = len(encoded.encode("utf-8"))
+    if size > max_bytes:
+        return None, [
+            f"messages: {size} bytes is over the surface bound of {max_bytes}; "
+            "use fewer/shorter components or a smaller form"
+        ]
+
+    processor = MessageProcessor(
+        catalogs=[catalog],
+        options=MessageProcessorOptions(
+            validation_config=STRICT_VALIDATION,
+            report_errors_only=True,
+        ),
+    )
+    try:
+        errors = processor.process_messages_with_errors(messages)
+    except A2uiError as exc:
+        return None, [str(exc)]
+    if errors:
+        return None, [surface_error_text(error) for error in errors]
+
+    if processor.model.get_surface(surface_id) is None:
+        return None, [
+            f"createSurface.surfaceId {surface_id!r}: the processor did not "
+            "create the surface"
+        ]
+
+    envelope = SurfaceEnvelope(
+        kind="a2ui",
+        version="1.0",
+        lifecycle=BLOCKING,
+        payload={
+            "catalogId": catalog.catalog_id,
+            "surfaceId": surface_id,
+            "messages": messages,
+        },
+        title=(title or "").strip()[:120],
+    )
+    return envelope, []

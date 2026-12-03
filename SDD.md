@@ -240,6 +240,7 @@ Each plugin has one job:
 | `mcp-tools`, `restapi-tools` | Outward connections for `mcp:` and `rest-api:` |
 | `skills-server`, `cli-server` | Playbooks and the command registry |
 | `job-server` | The home's Python functions as tools |
+| `a2ui` | The A2UI catalog and the `ui_surface` tool |
 | `cabinet`, `media` | Documents and dumps; images, video, speech, transcription |
 | `file-tunnel`, `wechat` | A public file URL; one WeChat login per agent |
 | `agent-task`, `schedule` | Background turns; timers and the run ledger |
@@ -2469,6 +2470,37 @@ attributed to one injected prompt. The TUI road therefore asks through a task's
 named delivered message, and the A2A road's `task_response` is the per-request
 completion.
 
+### 10.6 Surfaces
+
+A **surface** is an interactive screen a tool produces and the window draws. The
+core carries it as an opaque envelope — `kind`, `version`, `lifecycle`,
+`payload` — plus a `blocking` flag; it never imports a renderer or reads the
+kind. A tool returns it out of band in `ToolResult.meta` (`slife2/surface` and
+`slife2/blocking`), and the gateway, hub, and tool client forward the pair
+without interpreting it.
+
+A **blocking** surface (v1) is approval-shaped. The loop hands the envelope to
+the injected surface callback; the agent server emits `SurfaceRequested` on the
+turn's progress stream and parks on `Loop.surfaces[call.id]`; the window answers
+with `answer_surface`, and the submitted action becomes the tool result. The
+callback exists only for a `watched` turn, so an unattended channel refuses the
+call rather than parking on a window that is not there.
+
+The window's **surface registry** dispatches on `kind`; `a2ui` is its first
+renderer. A2UI lives in three places: `libs/a2ui` (the terminal catalog and
+validation), `plugins/a2ui` (`ui_catalog`, `ui_surface`, and the `a2ui:` family),
+and `tui/a2ui` (catalog components as Textual widgets). The core imports none of
+them. The catalog is a family, not a constant: `a2ui.catalog` names the shipped
+terminal catalog or a JSON document; the plugin and the renderer load the same
+one, and a catalog naming a component the terminal cannot draw is refused. The
+supported components are Text, Row, Column, Card, Divider, Button, TextField,
+CheckBox, ChoicePicker, and Slider; media are out.
+
+A surface is **ephemeral**: the turn record keeps the tool call and its result,
+there is no `turns.db` field, and no screen is replayed. The envelope's
+`lifecycle` is the extension point for persistent surfaces, whose action is a
+user message rather than an answer call.
+
 ## 11. Configuration and environment
 
 ### 11.1 Configuration file
@@ -2486,6 +2518,7 @@ One `slife2.yaml` inside a home. Its sections are the system's vocabulary:
 | `context:` | The context plugin |
 | `tool_load:` | The tool hub |
 | `tool_result:` | The harness, the cabinet's readers and `dump_read`/`dump_grep`, and the agent-task turn's cut |
+| `a2ui:` | `slife2-a2ui`, and the terminal renderer |
 | `mcp:` | `slife2-mcp-tools`, and the tool hub for its source names |
 | `rest-api:` | `slife2-restapi-tools`, and the tool hub for its source names |
 | `cli:` | `slife2-cli` |

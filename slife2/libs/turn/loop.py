@@ -45,6 +45,7 @@ from slife2.libs.turn.tools import (
     HARNESS_PREFIX,
     INTERRUPTED,
     Meta,
+    ToolAnswer,
     ToolRegistry,
     bind_timeout,
     is_harness,
@@ -206,6 +207,8 @@ class AgentLoop:
         max_iterations: int = 0,
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
         approve: Callable[[ToolCall], Awaitable[bool]] | None = None,
+        surface: Callable[[ToolCall, dict[str, Any]], Awaitable[tuple[str, bool]]]
+        | None = None,
         deliver: Deliver | None = None,
         compress: Compress | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
@@ -230,6 +233,14 @@ class AgentLoop:
         #: than refused, which is the safe direction: refusing would turn "nobody
         #: is here to say yes" into a tool the model can never use.
         self._approve = approve
+        #: How a blocking surface is shown and answered, or None when nobody
+        #: can see one.  **The same shape as `approve`**: the loop is pure over
+        #: the message list and does not know which conversation it runs or
+        #: whether a window is showing it — the server does, and it passes None
+        #: for an unattended turn.  The callback emits the surface on the turn's
+        #: progress stream and returns the user's action (or a cancellation)
+        #: as `(text, ok)`; the loop never reads the surface's `kind`.
+        self._surface = surface
         #: Where a background call's result goes when it is ready, or None for a
         #: loop nobody's conversation is behind.  **It is handed in for the same
         #: reason `approve` is**: the loop is a pure function over a message list
@@ -866,10 +877,27 @@ class AgentLoop:
         # not have shown one whatever it did with it.
         started = time.monotonic()
         if meta.background:
-            text, ok = await self._background(dispatch, bound)
+            answer = await self._background(dispatch, bound)
         else:
-            text, ok = await self._foreground(dispatch, bound)
+            answer = await self._foreground(dispatch, bound)
+        # **The clock stops before the user is asked.**  A surface's wait is
+        # the person's time, not the tool's; the panel says how long the call
+        # took, and a form somebody read for a minute is not a slow tool.
         elapsed_ms = int((time.monotonic() - started) * 1000)
+        if answer.surface is not None and answer.blocking:
+            if self._surface is None:
+                # **No window is not a silent drop.**  An unattended channel
+                # cannot answer a surface; refusing says so to the model rather
+                # than letting it believe the user saw one.
+                answer = ToolAnswer(
+                    "Error: this turn has no window that can show a surface; "
+                    "ask the user to open the TUI.",
+                    False,
+                )
+            else:
+                text, ok = await self._surface(call, answer.surface)
+                answer = ToolAnswer(text, ok)
+        text, ok = answer.text, answer.ok
         # Recorded before the event, because the event can be cancelled: the
         # call has returned, and the interruption's repair reads this.
         answered.append((text, ok))
@@ -928,7 +956,7 @@ class AgentLoop:
 
     async def _foreground(
         self, dispatch: ToolCall, bound: float | None
-    ) -> tuple[str, bool]:
+    ) -> ToolAnswer:
         """Run a call this turn is waiting on, or say it took too long.
 
         `bound` is None for every call nobody asked about, and that is the
@@ -940,19 +968,19 @@ class AgentLoop:
         method's to write and cannot be a tool's).
         """
         if bound is None:
-            return await self._tools.execute(dispatch)
+            return await self._tools.execute_answer(dispatch)
         try:
             async with asyncio.timeout(bound):
-                return await self._tools.execute(dispatch)
+                return await self._tools.execute_answer(dispatch)
         except TimeoutError:
             logger.warning("tool_timeout name=%s timeout=%s", dispatch.name, bound)
-            return timed_out(dispatch.name, bound), False
+            return ToolAnswer(timed_out(dispatch.name, bound), False)
 
     async def _background(
         self,
         dispatch: ToolCall,
         bound: float | None,
-    ) -> tuple[str, bool]:
+    ) -> ToolAnswer:
         """Hand a call to the background, and answer the id the model polls.
 
         **The bound applies only when the model asked for one.**  Backgrounding
@@ -1000,13 +1028,15 @@ class AgentLoop:
         # and the marker is what a screen and a reader of the transcript pair
         # this call's two halves by.
         return (
-            started(
-                task_id,
-                dispatch.id,
-                dispatch.name,
-                delivered=self._deliver is not None,
-            ),
-            True,
+            ToolAnswer(
+                started(
+                    task_id,
+                    dispatch.id,
+                    dispatch.name,
+                    delivered=self._deliver is not None,
+                ),
+                True,
+            )
         )
 
     async def _timed(self, dispatch: ToolCall, bound: float | None) -> tuple[str, bool]:

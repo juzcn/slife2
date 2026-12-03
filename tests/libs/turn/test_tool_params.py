@@ -37,6 +37,7 @@ from slife2.libs.turn.loop import DENIED, AgentLoop
 from slife2.libs.turn.messages import Message, StreamChatResult, ToolCall, ToolSpec
 from slife2.libs.turn.tools import (
     Tool,
+    ToolAnswer,
     ToolFailed,
     ToolRegistry,
     bind_timeout,
@@ -776,6 +777,55 @@ async def test_a_loop_with_nobody_to_ask_runs_the_call() -> None:
     await one(call, [a_tool("sensitive", sensitive)]).run_turn(messages, "hi")
 
     assert tool_message(messages) == "did it"
+
+
+# ── a blocking surface ───────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_blocking_surface_is_shown_and_its_answer_is_the_tool_result() -> None:
+    """The tool produces the surface; the loop hands it to the window's callback.
+
+    The callback is the whole of the wait — the agent server emits the event and
+    parks on its future — so this is the core's half: the surface reaches the
+    callback, and the action the callback returns is what the model reads.
+    """
+    shown: list[dict[str, Any]] = []
+
+    async def surface_tool(_arguments: dict[str, Any]) -> ToolAnswer:
+        return ToolAnswer("shown", True, {"kind": "test", "payload": {}}, True)
+
+    async def show(_call: ToolCall, surface: dict[str, Any]):
+        shown.append(surface)
+        return '{"action": {"name": "ok"}}', True
+
+    messages: list[Message] = []
+    observer = ListObserver()
+    await one(
+        ToolCall(id="1", name="surface", arguments={}),
+        [a_tool("surface", surface_tool)],
+        surface=show,
+    ).run_turn(messages, "hi", observer)
+
+    assert shown == [{"kind": "test", "payload": {}}]
+    assert tool_message(messages) == '{"action": {"name": "ok"}}'
+    assert len([e for e in observer.events if isinstance(e, ToolCallFinished)]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_blocking_surface_with_nobody_to_show_it_is_refused() -> None:
+    """An unattended turn must not believe the user saw a surface."""
+
+    async def surface_tool(_arguments: dict[str, Any]) -> ToolAnswer:
+        return ToolAnswer("shown", True, {"kind": "test"}, True)
+
+    messages: list[Message] = []
+    await one(
+        ToolCall(id="1", name="surface", arguments={}),
+        [a_tool("surface", surface_tool)],
+    ).run_turn(messages, "hi")
+
+    assert "no window" in tool_message(messages)
 
 
 # ── the two tools, and the marker they share ──────────────────────────────────

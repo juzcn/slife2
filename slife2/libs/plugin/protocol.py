@@ -133,6 +133,7 @@ from slife2.libs.plugin.audience import (
     with_home,
     with_turn,
 )
+from slife2.libs.plugin.vocabulary import SURFACE_META_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -430,8 +431,24 @@ def _masked_result(result: Any) -> Any:
         updates["structured_content"] = masked_obj(structured)
     meta = getattr(result, "meta", None)
     if meta is not None:
-        updates["meta"] = masked_obj(meta)
+        updates["meta"] = _masked_meta(meta)
     return result.model_copy(update=updates) if updates else result
+
+
+def _masked_meta(meta: Any) -> Any:
+    """Mask a result's meta, except an opaque surface envelope.
+
+    **A surface is UI data, not a credential.**  Scanning it would rewrite a
+    form field named `token` or `key` — the user would type a value, read a mask,
+    and submit the placeholder.  The key is ours; the value is the renderer's,
+    and the tool that produced it is trusted exactly as its content is.
+    """
+    if not isinstance(meta, dict):
+        return masked_obj(meta)
+    return {
+        key: value if key == SURFACE_META_KEY else masked_obj(value)
+        for key, value in meta.items()
+    }
 
 
 def _masked_tool(tool: Any) -> Any:

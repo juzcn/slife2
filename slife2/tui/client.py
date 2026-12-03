@@ -242,6 +242,22 @@ class AgentClient(Protocol):
         """
         ...
 
+    async def answer_surface(
+        self,
+        call_id: str,
+        action: dict[str, Any] | None,
+        cancelled: bool = False,
+    ) -> str:
+        """Answer the blocking surface a turn is waiting on.
+
+        The same handshake and the same race semantics as `answer_approval`: the
+        request arrives as a progress event (`SurfaceRequested`), the answer is
+        this call, and an empty sentence means a waiting turn took it.  `action`
+        is the renderer's resolved action; `cancelled` is the user dismissing
+        the surface.
+        """
+        ...
+
 
 class WatchClient(Protocol):
     """A screen's view of one conversation it is not running.
@@ -652,6 +668,31 @@ class MCPAgentClient(_MCPClient):
         text = payload.get("text") if isinstance(payload, dict) else None
         if not isinstance(text, str):
             raise _unreadable("answer the approval", payload)
+        return text
+
+    async def answer_surface(
+        self,
+        call_id: str,
+        action: dict[str, Any] | None,
+        cancelled: bool = False,
+    ) -> str:
+        """Answer one blocking surface.  See `AgentClient.answer_surface`."""
+        result = await self._call_tool(
+            "answer_surface",
+            {
+                "agent": self._agent,
+                "subagent": self._subagent,
+                "call_id": call_id,
+                "action": action,
+                "cancelled": cancelled,
+            },
+        )
+        # The empty sentence is a real answer, exactly as it is for an approval;
+        # a payload without `text` is a different build rather than that empty.
+        payload = result.data
+        text = payload.get("text") if isinstance(payload, dict) else None
+        if not isinstance(text, str):
+            raise _unreadable("answer the surface", payload)
         return text
 
     async def watch(self, on_item: Callable[[WatchItem], None]) -> None:

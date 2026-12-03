@@ -1,0 +1,105 @@
+---
+name: a2ui
+description: Show an interactive A2UI surface (a confirmation, a short form, or a choice) in the user's terminal. Use when a question needs more than yes/no or structured input, then act on the submitted action.
+---
+
+# A2UI surfaces
+
+A2UI is a declarative UI: you send JSON describing components, the terminal
+draws them with native widgets, and the user's submission comes back as the
+tool result. Read `ui_catalog` first — it is the exact catalog this window
+draws, and a component outside it is refused.
+
+## The two tools
+
+- `ui_catalog()` — the catalog ID, components, functions, and instructions.
+- `ui_surface(messages, title="")` — show one surface and **wait**. The call
+  returns the user's action, or the sentence `The user cancelled the surface.`
+  Do not pass `_async`; a surface needs the window that called it.
+
+A surface is one `createSurface` plus optional `updateComponents` /
+`updateDataModel` in the same call. The `catalogId` must be the one
+`ui_catalog` returned (the shipped terminal catalog is
+`https://slife2.local/a2ui/terminal/catalog.json`).
+
+## Components
+
+`Text`, `Row`, `Column`, `Card`, `Divider`, `Button`, `TextField`, `CheckBox`,
+`ChoicePicker`, `Slider`.
+
+- Layout with `Row`/`Column`; `Card` wraps one child in a border.
+- Every `TextField` needs a `label`; inputs bind `value` to `{"@path": "/field"}`.
+- A `Button` has `child` (a `Text` ID used as its label) and
+  `action.event` — never `action.functionCall` in this build.
+- `ChoicePicker` values are string lists (`variant` `mutuallyExclusive` or
+  `multipleSelection`); `Slider` is a number.
+- No images, video, audio, or icons.
+
+## Example: a confirmation
+
+```json
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "confirm",
+      "catalogId": "https://slife2.local/a2ui/terminal/catalog.json",
+      "dataModel": {},
+      "components": [
+        {"id": "root", "component": "Column", "children": ["message", "ok"]},
+        {"id": "message", "component": "Text", "text": "Delete 3 files?"},
+        {
+          "id": "ok",
+          "component": "Button",
+          "child": "ok_label",
+          "action": {"event": {"name": "confirm", "context": {"files": 3}}}
+        },
+        {"id": "ok_label", "component": "Text", "text": "Delete"}
+      ]
+    }
+  }
+]
+```
+
+The tool result is the renderer's action:
+
+```json
+{"action": {"name": "confirm", "surfaceId": "confirm", "sourceComponentId": "ok", "timestamp": "...", "context": {"files": 3}}}
+```
+
+## Example: a short form
+
+```json
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "profile",
+      "catalogId": "https://slife2.local/a2ui/terminal/catalog.json",
+      "dataModel": {"name": "Ada"},
+      "components": [
+        {"id": "root", "component": "Column", "children": ["title", "name", "save"]},
+        {"id": "title", "component": "Text", "text": "Edit profile"},
+        {"id": "name", "component": "TextField", "label": "Name", "value": {"@path": "/name"}},
+        {
+          "id": "save",
+          "component": "Button",
+          "child": "save_label",
+          "action": {"event": {"name": "saveProfile", "context": {"name": {"@path": "/name"}}}}
+        },
+        {"id": "save_label", "component": "Text", "text": "Save"}
+      ]
+    }
+  }
+]
+```
+
+## After the answer
+
+The action's `context` is what the user chose. Continue the turn with it — read
+the value, call another tool, or reply. If the user cancelled, say so and ask
+whether they want to try again; do not call the same surface unchanged.
+
+Only a turn with a watched terminal window can answer one. A WeChat, peer,
+scheduled, or subagent turn has nobody to draw it on; the call is refused, so
+use plain text there.

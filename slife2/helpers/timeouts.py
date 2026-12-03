@@ -327,6 +327,11 @@ class Deliver:
     #: a turn parked for ever on a future no client will set is the one ending
     #: worse than a denial, and the client learns the call did not run.
     approval: float = 600.0
+    #: How long a turn waits for the person to submit a blocking surface.  The
+    #: route is `SurfaceRequested` out and an `answer_surface` call back — the
+    #: same shape as `approval` and the same argument for a generous bound: a
+    #: form is read and filled before it is submitted.
+    surface: float = 600.0
 
 
 @dataclass

@@ -278,3 +278,18 @@ TRANSCRIPT = "transcript"
 #: rename on one side would silently stop the other applying annotations — the
 #: call still answers `captured`, and the save writes nothing.
 TURN_SUMMARIZE = "turn_summarize"
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Surfaces (`a2ui`, and any future producer)
+# ═══════════════════════════════════════════════════════════════════════
+
+#: The `ToolResult.meta` key carrying one surface envelope.  A plugin writes
+#: it; the gateway, hub, and tool client carry it as opaque JSON; the window's
+#: surface registry reads its `kind`.  The core never imports a renderer.
+SURFACE_META_KEY = "slife2/surface"
+
+#: Whether the call that produced the surface waits for the user's action.
+#: A separate boolean rather than a field of the envelope, because the core's
+#: decision to park the loop is about the *call*, not about the payload's kind.
+BLOCKING_META_KEY = "slife2/blocking"

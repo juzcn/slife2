@@ -19,6 +19,7 @@ a reader does belongs in the design document.
 - [Quick start](#quick-start)
 - [Command-line interface](#command-line-interface)
 - [Using the terminal UI](#using-the-terminal-ui)
+- [Interactive surfaces (A2UI)](#interactive-surfaces-a2ui)
 - [Configuration](#configuration)
 - [Capabilities](#capabilities)
 - [Data locations](#data-locations)
@@ -453,6 +454,26 @@ tool call and answer, and an `[Image:…]` reference to a cabinet copy. A later
 turn calls `attach_image` with the reference's key or the image's URL. A
 provider that refuses an image drops it and says so; that turn's row is
 note-only.
+
+## Interactive surfaces (A2UI)
+
+The model can show a confirmation, a short form, or a choice in the terminal
+with `ui_catalog` and `ui_surface`. The screen is described by declarative A2UI
+JSON and drawn with native terminal widgets; the user's submission returns to
+the model as the tool result.
+
+- **Catalog**: `a2ui.catalog` defaults to `terminal`, the shipped
+  `https://slife2.local/a2ui/terminal/catalog.json`; a path names a custom JSON
+  document. The supported components are Text, Row, Column, Card, Divider,
+  Button, TextField, CheckBox, ChoicePicker, and Slider.
+- **Who can see it**: only the terminal window showing the conversation
+  (`watched` turn). A WeChat, peer, scheduled, or subagent turn has no window to
+  draw on and the call is refused.
+- **Lifetime**: the tool call waits for the user's submission and returns their
+  `action`; `Esc` returns `The user cancelled the surface.` The surface is
+  ephemeral — a restart keeps the tool call and its result, not an open screen.
+- **Limits**: no images, video, audio, or icons; v1 supports `action.event`, not
+  `action.functionCall`.
 
 ## Configuration
 
