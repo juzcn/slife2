@@ -1008,9 +1008,7 @@ class Catalogue:
         self._stores.clear()
 
 
-def _unpacked(
-    text: str, ok: bool
-) -> tuple[str, bool, dict[str, Any] | None, bool]:
+def _unpacked(text: str, ok: bool) -> tuple[str, bool, dict[str, Any] | None, bool]:
     """A delegated call's answer, unpacked into the shape this call returns.
 
     A plugin reports a call the way the hub does — `text` and `ok` — and MCP
@@ -1027,7 +1025,12 @@ def _unpacked(
     try:
         answer = json.loads(text)
     except ValueError:
-        return f"the plugin answered with something that is not a result: {text}", False, None, False
+        return (
+            f"the plugin answered with something that is not a result: {text}",
+            False,
+            None,
+            False,
+        )
     if not isinstance(answer, dict) or "text" not in answer:
         return f"the plugin answered without a result: {text}", False, None, False
     surface = answer.get("surface")

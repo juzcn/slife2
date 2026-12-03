@@ -21,9 +21,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
 def core_with(future: asyncio.Future[dict | None]) -> SimpleNamespace:
     loop = SimpleNamespace(surfaces={"call-1": future})
-    return SimpleNamespace(
-        conversations={conversation_key("jack", ""): loop}
-    )
+    return SimpleNamespace(conversations={conversation_key("jack", ""): loop})
 
 
 async def test_an_action_is_taken_and_resolved() -> None:

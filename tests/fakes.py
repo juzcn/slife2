@@ -198,9 +198,7 @@ class FakeAgentClient:
         self.answers: list[tuple[str, bool]] = []
         #: What `answer_surface` was called with, in order — the blocking
         #: surface's half of the same handshake.
-        self.surface_answers: list[
-            tuple[str, dict[str, Any] | None, bool]
-        ] = []
+        self.surface_answers: list[tuple[str, dict[str, Any] | None, bool]] = []
         #: What `models` answers with — the rows `model_list` returns, as the
         #: agent server reads the config.  Empty is the real answer for a config
         #: that names no model.

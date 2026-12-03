@@ -1417,8 +1417,7 @@ class AgentCore:
                         call.name,
                     )
                     return (
-                        "Error: the surface could not be shown; no window "
-                        "received it.",
+                        "Error: the surface could not be shown; no window received it.",
                         False,
                     )
                 action = await asyncio.wait_for(

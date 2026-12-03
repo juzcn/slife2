@@ -954,9 +954,7 @@ class AgentLoop:
             return text
         return await self._compress(call, text)
 
-    async def _foreground(
-        self, dispatch: ToolCall, bound: float | None
-    ) -> ToolAnswer:
+    async def _foreground(self, dispatch: ToolCall, bound: float | None) -> ToolAnswer:
         """Run a call this turn is waiting on, or say it took too long.
 
         `bound` is None for every call nobody asked about, and that is the
@@ -1027,16 +1025,14 @@ class AgentLoop:
         # (`slife2.libs.harness.async_tasks.started`): the sentence is what the model acts on,
         # and the marker is what a screen and a reader of the transcript pair
         # this call's two halves by.
-        return (
-            ToolAnswer(
-                started(
-                    task_id,
-                    dispatch.id,
-                    dispatch.name,
-                    delivered=self._deliver is not None,
-                ),
-                True,
-            )
+        return ToolAnswer(
+            started(
+                task_id,
+                dispatch.id,
+                dispatch.name,
+                delivered=self._deliver is not None,
+            ),
+            True,
         )
 
     async def _timed(self, dispatch: ToolCall, bound: float | None) -> tuple[str, bool]:

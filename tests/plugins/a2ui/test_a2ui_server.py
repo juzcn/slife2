@@ -21,7 +21,11 @@ def _form():
                 "catalogId": TERMINAL_CATALOG_ID,
                 "dataModel": {"name": "Ada"},
                 "components": [
-                    {"id": "root", "component": "Column", "children": ["field", "save"]},
+                    {
+                        "id": "root",
+                        "component": "Column",
+                        "children": ["field", "save"],
+                    },
                     {
                         "id": "field",
                         "component": "TextField",

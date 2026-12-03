@@ -155,9 +155,7 @@ class ToolAnswer:
 #: A refusal is raised (`ToolFailed`), because a call that did not do what was
 #: asked is a *failure* the transcript and the window both branch on, and text
 #: returned as if it were an answer is a success they would have to un-believe.
-ToolFunc = Callable[
-    [dict[str, Any]], Awaitable[str | dict[str, Any] | ToolAnswer]
-]
+ToolFunc = Callable[[dict[str, Any]], Awaitable[str | dict[str, Any] | ToolAnswer]]
 
 #: What the catalogue says about a name a request did not carry.
 #:

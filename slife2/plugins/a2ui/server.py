@@ -74,9 +74,7 @@ def build_server(
         return catalog_summary(load_catalog(current().a2ui.catalog))
 
     @mcp.tool(name="ui_surface", meta=FOR_THE_MODEL)
-    async def ui_surface(
-        messages: list[dict[str, Any]], title: str = ""
-    ) -> ToolResult:
+    async def ui_surface(messages: list[dict[str, Any]], title: str = "") -> ToolResult:
         """Show one interactive A2UI screen and wait for the user's answer.
 
         `messages` are A2UI v1.0 messages with exactly one `createSurface` whose
@@ -113,8 +111,7 @@ def build_server(
         logger.info("surface shown id=%s", surface_id)
         return ToolResult(
             content=(
-                f"Showing surface {surface_id!r}; waiting for the user's "
-                "submission."
+                f"Showing surface {surface_id!r}; waiting for the user's submission."
             ),
             meta={
                 SURFACE_META_KEY: envelope.to_wire(),
