@@ -280,7 +280,7 @@ SurfacePanel .a2ui-label {
     color: $slife-muted;
 }
 SurfacePanel .a2ui-field-label {
-    width: 14;
+    width: 16;
     height: 1;
     text-wrap: nowrap;
     text-overflow: ellipsis;

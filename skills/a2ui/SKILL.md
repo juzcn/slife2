@@ -115,12 +115,16 @@ use plain text there.
 `temperature`, `max_tokens`, `context_window`, `top_p`; CheckBoxes for
 `reasoning` and image input; optionally a ChoicePicker of `model_list` rows),
 then merge the action into the entry and call `model_set`. Offer
-`model_switch` if the user wants the conversation moved to it. A new provider
-also needs `api` and `base_url`, and its `api_key` is a `${VAR}` reference:
-**never collect the secret itself** — the submission is kept as the tool
-result. The same shape fits any tool with several arguments: read the tool's
-schema (or the current resource), prefill what is known, and pass the action
-on to the tool.
+`model_switch` if the user wants the conversation moved to it. The
+conversions are the model's: a TextField's value is a **string even for
+`variant: "number"`**, so cast `temperature`/`top_p` to float and
+`max_tokens`/`context_window` to int; the image box becomes the `input` list
+(`["text"]` plus `"image"` when ticked), and `provider`/`compat`/`model.model`
+stay as `model_get` returned them. A new provider also needs `api` and
+`base_url`, and its `api_key` is a `${VAR}` reference: **never collect the
+secret itself** — the submission is kept as the tool result. The same shape
+fits any tool with several arguments: read the tool's schema (or the current
+resource), prefill what is known, and pass the action on to the tool.
 
 **Confirmations with choices.** For a destructive or expensive call, a Button
 per outcome (`primary` for the safe one) plus a CheckBox the user must tick is
