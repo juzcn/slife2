@@ -225,6 +225,167 @@ QuestionStrip {
     scrollbar-background: $slife-bg;
 }
 
+/* ── The surface panel ──────────────────────────────────────────────────── */
+
+/* A blocking surface is a question with a body: it waits where the pickers
+   wait, in the fixed strip above the plan, so the conversation it asks about
+   stays readable and the prompt stays a keypress away.  Unlike a picker it can
+   hold a form, so it has a cap of its own — taller than that and the body
+   scrolls inside the panel instead of pushing the transcript off the screen.
+   The border carries the title and the keys hint, so no row is spent on
+   chrome.  Hidden while no surface is open. */
+SurfacePanel {
+    height: auto;
+    max-height: 50%;
+    margin: 0 1;
+    padding: 1 1 0 1;
+    display: none;
+    background: $slife-panel;
+    border: round $slife-border;
+    border-title-color: $slife-text;
+    border-title-style: bold;
+    border-subtitle-color: $slife-dim;
+    scrollbar-size: 1 2;
+    scrollbar-color: $slife-border-dim;
+    scrollbar-background: $slife-panel;
+}
+
+/* Lit while it has the keys — the pickers' rule.  A dim edge after a keystroke
+   went to the prompt means "answer me, the keyboard is elsewhere", not
+   "finished". */
+SurfacePanel:focus-within {
+    border: round $slife-amber;
+}
+
+/* The body's rhythm: one gap after each element in a Column or Row, and the
+   last one gives its gap back so the panel's padding is the bottom edge. */
+SurfacePanel .a2ui-stack-item {
+    margin: 0 0 1 0;
+}
+SurfacePanel .a2ui-stack-item:last-child {
+    margin-bottom: 0;
+}
+SurfacePanel .a2ui-row-item {
+    margin: 0 1 0 0;
+}
+SurfacePanel .a2ui-row-item:last-child {
+    margin-right: 0;
+}
+
+SurfacePanel .a2ui-label {
+    height: auto;
+    padding: 0 1;
+    color: $slife-muted;
+}
+
+/* Fields wear the prompt's dark inset rather than Textual's raised surface:
+   the panel is one card, and a control reads as a hole in it. */
+SurfacePanel .a2ui-input {
+    height: 3;
+    padding: 0 1;
+    background: $slife-bg;
+    color: $slife-text;
+    border: tall $slife-border;
+}
+SurfacePanel .a2ui-input:focus {
+    border: tall $slife-amber;
+    background: $slife-bg;
+}
+SurfacePanel .a2ui-input > .input--placeholder {
+    color: $slife-dim;
+}
+
+/* Select and SelectionList are Textual's boxed controls; they get the input's
+   inset and edge so a ChoicePicker reads as the same kind of control as a
+   TextField. */
+SurfacePanel SelectCurrent {
+    padding: 0 1;
+    background: $slife-bg;
+    color: $slife-text;
+    border: tall $slife-border;
+}
+SurfacePanel Select:focus > SelectCurrent {
+    border: tall $slife-amber;
+}
+SurfacePanel .a2ui-list {
+    height: auto;
+    max-height: 10;
+    padding: 0 1;
+    background: $slife-bg;
+    border: solid $slife-border;
+}
+SurfacePanel .a2ui-list:focus {
+    border: solid $slife-amber;
+}
+SurfacePanel Checkbox {
+    background: $slife-bg;
+    color: $slife-text;
+    border: tall $slife-border;
+}
+SurfacePanel Checkbox:focus {
+    border: tall $slife-amber;
+}
+
+/* Buttons: the border is the affordance, the primary one is the accent, and
+   the borderless variant is the link the catalog says it is. */
+SurfacePanel .a2ui-button {
+    min-width: 8;
+    background: $slife-bg;
+    color: $slife-text;
+    border: tall $slife-border;
+}
+SurfacePanel .a2ui-button:hover {
+    background: $slife-panel;
+    border: tall $slife-amber;
+}
+SurfacePanel .a2ui-button:focus {
+    border: tall $slife-amber;
+    text-style: bold;
+}
+SurfacePanel .a2ui-button.-primary {
+    background: $slife-amber;
+    color: $slife-bg;
+    border: tall $slife-amber;
+    text-style: bold;
+}
+SurfacePanel .a2ui-button.-primary:hover {
+    background: $slife-amber-bold;
+    border: tall $slife-amber-bold;
+}
+SurfacePanel .a2ui-button.-primary:focus {
+    background: $slife-amber-bold;
+    border: tall $slife-amber-bold;
+}
+SurfacePanel .a2ui-button.a2ui-borderless {
+    min-width: 0;
+    background: transparent;
+    color: $slife-amber;
+    border: none;
+    text-style: none;
+}
+SurfacePanel .a2ui-button.a2ui-borderless:hover {
+    background: transparent;
+    color: $slife-amber-bold;
+    text-style: underline;
+}
+
+SurfacePanel .a2ui-card {
+    height: auto;
+    padding: 1 1;
+    background: $slife-bg;
+    border: round $slife-border;
+}
+SurfacePanel .a2ui-divider {
+    color: $slife-border;
+}
+
+/* A vertical Rule wants a height to fill.  The Row's own height is the answer
+   — it is as tall as its tallest child — not the panel's viewport, which a
+   `1fr` would take and stretch the row into. */
+SurfacePanel .a2ui-divider.-vertical {
+    height: 100%;
+}
+
 /* ── The plan strip ─────────────────────────────────────────────────────── */
 
 /* Current state, not history: it sits between the transcript and the prompt and

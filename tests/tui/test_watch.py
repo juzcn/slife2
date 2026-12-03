@@ -24,6 +24,7 @@ from slife2.libs.turn.events import (
 )
 from slife2.libs.turn.messages import Message, Usage
 from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
+from slife2.tui.surface.panel import SurfacePanel
 from slife2.tui.watch import WatchScreen
 from slife2.tui.widgets import ChatView, HistoryInput, PlanView
 
@@ -326,3 +327,61 @@ async def test_a_stream_that_does_not_open_with_history_is_said_so() -> None:
 
         await pilot.press("escape")
         await pilot.pause()
+
+
+class _SurfaceRenderer:
+    """The smallest renderer the panel accepts — a question with no controls."""
+
+    def __init__(self) -> None:
+        self.disposed = False
+
+    def render(self, submit) -> Static:
+        return Static("Ship it?")
+
+    def dispose(self) -> None:
+        self.disposed = True
+
+
+class _WatchHost(App):
+    """A host that answers a cancelled surface the way the window does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cancelled = False
+
+    def on_surface_panel_cancelled(self, message: SurfacePanel.Cancelled) -> None:
+        self.cancelled = True
+        message.panel.close()
+
+
+@pytest.mark.asyncio
+async def test_escape_cancels_a_surface_before_it_closes_the_watch() -> None:
+    """A question drawn on the watch screen owns Esc, as an approval does.
+
+    The window's own turn can ask a surface while somebody is watching a
+    subagent; the app mounts it on this screen so it is not hidden, and the
+    first Esc answers the question.  The second Esc leaves the watch.
+    """
+    watch = FakeWatchClient((Snapshot([]),))
+    app = _WatchHost()
+    async with app.run_test(size=SIZE) as pilot:
+        app.push_screen(WatchScreen("scout", lambda: watch))
+        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await pilot.pause()
+
+        panel = app.screen.query_one(SurfacePanel)
+        renderer = _SurfaceRenderer()
+        panel.show("Question", renderer)
+        await pilot.pause()
+        assert panel.active
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.cancelled is True, "the surface took the key, not the screen"
+        assert panel.active is False
+        assert renderer.disposed is True
+        assert len(app.screen_stack) == 2, "the watch is still up"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert len(app.screen_stack) == 1, "the next escape leaves the watch"

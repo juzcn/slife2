@@ -15,6 +15,8 @@ ever becomes another colour, `slife-amber` in the CSS is the only rename.
 
 from __future__ import annotations
 
+from textual.theme import Theme
+
 #: The glyphs moved to the shared vocabulary once two *daemons* began composing
 #: a line the window draws: a plugin must not import the terminal package for a
 #: mark (`slife2.libs.harness.glyphs`).  Re-exported here — the explicit alias is
@@ -50,3 +52,31 @@ PALETTE: dict[str, str] = {
 def css_variables() -> dict[str, str]:
     """The palette as Textual CSS variables, for the stylesheet."""
     return {f"slife-{name}": value for name, value in PALETTE.items()}
+
+
+def textual_theme() -> Theme:
+    """The palette as a Textual theme, for the stock widgets the window draws.
+
+    The window's own stylesheet speaks `$slife-*`, but a surface's Input, Select,
+    Button and Checkbox are Textual's widgets: their default CSS reads the
+    *theme* variables (`$surface`, `$primary`, `$border`, ...), not ours.  A
+    theme built from :data:`PALETTE` is what makes those widgets look like this
+    window rather than like a framework demo, and it keeps the derived shades
+    and focus colours consistent with the accents used everywhere else.
+
+    The theme is registered and selected by `SlifeApp`; nothing else in the
+    window reads the theme, because every other widget is drawn by `app.tcss`.
+    """
+    return Theme(
+        name="slife",
+        primary=PALETTE["amber"],
+        secondary=PALETTE["muted"],
+        warning=PALETTE["amber"],
+        error=PALETTE["red"],
+        success=PALETTE["green"],
+        accent=PALETTE["amber-bold"],
+        foreground=PALETTE["text"],
+        background=PALETTE["bg"],
+        surface=PALETTE["bg"],
+        dark=True,
+    )

@@ -1,1 +1,1 @@
-"""The window's generic surface layer: registry, screen, and text fallback."""
+"""The window's generic surface layer: registry, docked panel, text fallback."""

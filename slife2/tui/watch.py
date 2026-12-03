@@ -63,6 +63,7 @@ from slife2.libs.turn.watch import (
 from slife2.tui.client import WatchClient
 from slife2.tui.draw import draw
 from slife2.tui.restore import restore
+from slife2.tui.surface.panel import SurfacePanel
 from slife2.tui.widgets import ApprovalPrompt, ChatView, PlanView, task_bubble
 
 logger = logging.getLogger(__name__)
@@ -148,6 +149,11 @@ class WatchScreen(Screen[None]):
         # The task's description, as the block the person is watching.  Hidden
         # until a `TaskBrief` arrives; a subagent watch never shows it.
         yield Static("", id="watch-brief")
+        # **And the surface strip, above the plan like the window's own.**  A
+        # surface can arrive while this screen is in front, and the app mounts
+        # it here so the question is not hidden under the watch; `Esc` on this
+        # screen cancels it before it closes the watch (`action_close_watch`).
+        yield SurfacePanel()
         # The strip the window has, under the header: the watched conversation's
         # plan is part of what somebody looking over its shoulder can see, and
         # the snapshot carries it for the same reason it carries the history.
@@ -320,9 +326,17 @@ class WatchScreen(Screen[None]):
         turn waiting on a row that went away with the screen — the re-home
         (`slife2.tui.app._rehome_approval`) keeps the question, but the key
         meant to answer it, not to move it.
+
+        **A surface panel on this screen is the same case**, one question
+        larger: `Esc` cancels it (the model reads a cancellation), and the next
+        `Esc` closes the watch.
         """
         for prompt in self.query(ApprovalPrompt):
             if prompt.pending:
                 prompt.action_deny()
+                return
+        for panel in self.query(SurfacePanel):
+            if panel.active:
+                panel.action_cancel()
                 return
         self.dismiss(None)

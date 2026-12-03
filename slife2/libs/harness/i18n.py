@@ -382,6 +382,27 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "cancel",
         "zh": "取消",
     },
+    # ── the surface panel (`slife2.tui.surface.panel`) ───────────────────
+    # The panel's footer, drawn in its border subtitle.  The key names stay as
+    # they are; only the actions after them are words.
+    "surface_hint": {
+        "en": "Esc cancels  ·  Tab moves focus",
+        "zh": "Esc 取消  ·  Tab 切换焦点",
+    },
+    # A surface the model gave no title for is still named by the interface,
+    # with the kind the registry dispatched on.  `a2ui` is a proper name and
+    # stays as it is; `{kind}` is the envelope's, not this table's.
+    "surface_untitled": {
+        "en": "{kind} surface",
+        "zh": "{kind} 界面",
+    },
+    # The label a Button falls back to when the model's label component is
+    # empty.  The catalog requires a label child; this is what a broken one
+    # reads as rather than a blank button.
+    "surface_submit": {
+        "en": "Submit",
+        "zh": "提交",
+    },
     # ── the conversation picker (`slife2.tui.widgets.ConversationPicker`) ─
     "conversation_picker_title": {
         "en": "Watch a subagent or agent task",

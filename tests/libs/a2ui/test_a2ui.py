@@ -115,6 +115,28 @@ def test_an_unsupported_component_is_refused() -> None:
     assert any("Image" in error for error in errors)
 
 
+def test_a_surface_without_a_submit_button_is_refused() -> None:
+    """A blocking surface the user cannot answer is refused, not drawn dead."""
+    messages = [
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "info",
+                "catalogId": TERMINAL_CATALOG_ID,
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["title"]},
+                    {"id": "title", "component": "Text", "text": "Nothing to press"},
+                ],
+            },
+        }
+    ]
+
+    envelope, errors = validate_surface(messages, terminal_catalog())
+
+    assert envelope is None
+    assert any("no Button" in error for error in errors)
+
+
 def test_a_function_call_action_is_refused() -> None:
     messages = _form()
     components = messages[0]["createSurface"]["components"]
@@ -134,9 +156,7 @@ def test_the_catalog_id_must_match() -> None:
 
 
 def test_a_surface_over_the_size_bound_is_refused() -> None:
-    envelope, errors = validate_surface(
-        _form(), terminal_catalog(), max_bytes=200
-    )
+    envelope, errors = validate_surface(_form(), terminal_catalog(), max_bytes=200)
 
     assert envelope is None
     assert any("over the surface bound" in error for error in errors)

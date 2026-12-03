@@ -97,9 +97,9 @@ from slife2.tui.client import (
 )
 from slife2.tui.draw import draw
 from slife2.tui.restore import restore
+from slife2.tui.surface.panel import FallbackRenderer, SurfacePanel
 from slife2.tui.surface.registry import factory_for
-from slife2.tui.surface.screen import FallbackRenderer, SurfaceScreen
-from slife2.tui.theme import css_variables
+from slife2.tui.theme import css_variables, textual_theme
 from slife2.tui.watch import WatchScreen
 from slife2.tui.widgets import (
     WINDOW_CHANNEL,
@@ -333,6 +333,13 @@ class SlifeApp(App[None]):
         # `App.__init__` takes no title, so it is assigned after the fact; the
         # attribute is reactive and the header picks it up.
         super().__init__()
+        # **The stock widgets wear the window's palette.**  A surface's Inputs,
+        # Selects and Buttons are Textual's own widgets, and their default CSS
+        # reads the theme rather than `app.tcss`; registering the palette as a
+        # theme is what keeps them from looking like a framework demo inside
+        # the window (`slife2.tui.theme.textual_theme`).
+        self.register_theme(textual_theme())
+        self.theme = "slife"
         # The agent's name is the window title.  The window changes nothing else:
         # there is no per-agent port, process or config, because the servers are
         # shared infrastructure and an identity is not a piece of topology.  (The
@@ -387,11 +394,12 @@ class SlifeApp(App[None]):
             tuple[str, dict[str, Any], asyncio.Future[bool]] | None
         ) = None
         #: The blocking surface on screen, if one is.  Like `_approval`, the
-        #: turn is parked on its answer; unlike it, the surface is a modal
-        #: screen rather than a row, and its submit dismisses with an action.
-        self._surface_screen: SurfaceScreen | None = None
-        #: The tool call id the surface screen is answering, kept beside it so
-        #: the dismissal callback knows which future to resolve.
+        #: turn is parked on its answer; unlike it, the surface is a panel above
+        #: the plan strip rather than a row in the transcript, and its submit
+        #: ends the question with an action.
+        self._surface: SurfacePanel | None = None
+        #: The tool call id the surface panel is answering, kept beside it so
+        #: the submit or cancellation knows which future to resolve.
         self._surface_call_id: str | None = None
         #: Set while a cancelled or failed turn's queued events are being
         #: flushed.  The turn is gone, so an approval among them has nobody left
@@ -550,6 +558,11 @@ class SlifeApp(App[None]):
         # stays the strip directly above the prompt.  Hidden until a question
         # opens (`QuestionStrip`).
         yield QuestionStrip(id="question-strip")
+        # A blocking surface is a question with a body, so it waits here too:
+        # the fixed strip directly above the plan, never over the window.  The
+        # transcript and the prompt stay readable while it asks.  Hidden until
+        # one arrives (`SurfacePanel`).
+        yield SurfacePanel()
         # The plan sits between the question and the prompt: it is current
         # state rather than history, so it stays put while the transcript
         # scrolls.  Hidden until there is a plan (`PlanView`).
@@ -1345,7 +1358,7 @@ class SlifeApp(App[None]):
             # that the turn had already moved on.
             if self._approval is not None and self._approval.pending:
                 self._approval.action_deny()
-            # A surface whose turn ended is settled the same way: the screen is
+            # A surface whose turn ended is settled the same way: the panel is
             # closed without a new answer, because the turn it would answer has
             # already moved on (or is gone).
             self._dismiss_surface(answer=False)
@@ -1407,18 +1420,22 @@ class SlifeApp(App[None]):
     def action_cancel(self) -> None:
         """Refuse the call that is being asked about, or stop the running turn.
 
-        **A pending approval owns escape, wherever the focus is.**  The row has
-        its own `escape` binding while it is focused, but every printable key
-        moves focus to the prompt, and there the key used to fall through to
-        this action and cancel the whole turn — a person answering the one call
-        the model asked about, and losing the work around it.  Refusing the call
-        is the smaller answer, and it is the one Esc means beside a question.
+        **A pending question owns escape, wherever the focus is.**  The row and
+        the surface panel have their own `escape` bindings while focused, but
+        every printable key moves focus to the prompt, and there the key used to
+        fall through to this action and cancel the whole turn — a person
+        answering the one call the model asked about, and losing the work around
+        it.  Refusing the call is the smaller answer, and it is the one Esc
+        means beside a question.
 
         With nothing being asked, this is the turn interrupt and nothing else,
         which is the point: escape is never a way out of the app.  That is what
         makes it the interrupt to offer while something is selected, where
         ctrl+c is busy deciding whether to copy.
         """
+        if self._surface is not None and self._surface.active:
+            self._surface.action_cancel()
+            return
         if self._approval is not None and self._approval.pending:
             self._approval.action_deny()
             return
@@ -1492,7 +1509,11 @@ class SlifeApp(App[None]):
         implementation of "switch the model" and one answer as to whether it
         worked.
         """
-        if self._switching or self._choosing or self._surface_screen is not None:
+        if (
+            self._switching
+            or self._choosing
+            or (self._surface is not None and self._surface.active)
+        ):
             # **One question at a time, and it is the user's to finish.**  A
             # second key would steal the focus from the open picker, whose blur
             # cancels it: the first question gone without an answer.  The next
@@ -1629,7 +1650,11 @@ class SlifeApp(App[None]):
         choice there would block the pump that has to deliver the `Enter` that
         resolves the picker.  A worker does both.
         """
-        if self._choosing or self._switching or self._surface_screen is not None:
+        if (
+            self._choosing
+            or self._switching
+            or (self._surface is not None and self._surface.active)
+        ):
             # See `action_switch_model`: one question at a time, until the
             # person picks or presses `Esc`.
             return
@@ -1857,12 +1882,15 @@ class SlifeApp(App[None]):
     # --- surfaces ------------------------------------------------------------
 
     def _ask_surface(self, event: SurfaceRequested) -> None:
-        """Push the modal for one blocking surface.
+        """Show one blocking surface in the fixed strip above the plan.
 
         The registry decides who draws it: A2UI is one `kind`, and a build
         without a renderer for another kind shows its payload as text rather
-        than dropping it.  The screen's dismissal is this app's callback, so
-        the answer is sent off the message pump exactly like an approval's.
+        than dropping it.  The panel is the one on the screen in front — a
+        watch screen, like the window, has a strip — so a surface that arrives
+        while somebody is watching is drawn where it can be answered.  The
+        submit and the cancellation are the app's, so the answer is sent off
+        the message pump exactly like an approval's.
         """
         # Register the A2UI renderer on first use: importing it loads
         # `a2ui-core`, and a window that never sees a surface should not pay for
@@ -1876,11 +1904,9 @@ class SlifeApp(App[None]):
         try:
             envelope = SurfaceEnvelope.from_wire(event.surface)
         except ValueError as exc:
-            self._transcript.add_note(
-                f"A surface from the model was unreadable: {exc}"
-            )
+            self._transcript.add_note(f"A surface from the model was unreadable: {exc}")
             self._surface_call_id = event.call_id
-            self._surface_done(None)
+            self._finish_surface(None)
             return
         factory = factory_for(envelope.kind)
         try:
@@ -1893,16 +1919,32 @@ class SlifeApp(App[None]):
             renderer = FallbackRenderer(
                 envelope.kind, {"error": str(exc), **envelope.payload}
             )
+        panel = self.screen.query_one(SurfacePanel)
         self._surface_call_id = event.call_id
-        screen = SurfaceScreen(envelope.kind, envelope.title, renderer)
-        self._surface_screen = screen
-        self.push_screen(screen, self._surface_done)
+        self._surface = panel
+        panel.show(
+            envelope.title or t("surface_untitled", kind=envelope.kind), renderer
+        )
 
-    def _surface_done(self, action: dict[str, Any] | None) -> None:
-        """The screen closed: send its action (or cancellation) to the turn."""
+    def on_surface_panel_submitted(self, message: SurfacePanel.Submitted) -> None:
+        """A Button on the surface resolved an action: that is the answer."""
+        if message.panel is not self._surface:
+            return
+        self._finish_surface(message.action)
+
+    def on_surface_panel_cancelled(self, message: SurfacePanel.Cancelled) -> None:
+        """The person left the surface without an answer — a cancellation."""
+        if message.panel is not self._surface:
+            return
+        self._finish_surface(None)
+
+    def _finish_surface(self, action: dict[str, Any] | None) -> None:
+        """Close the panel and send its action (or cancellation) to the turn."""
+        panel, self._surface = self._surface, None
         call_id = self._surface_call_id
         self._surface_call_id = None
-        self._surface_screen = None
+        if panel is not None:
+            panel.close()
         if call_id is None:
             return
         self.run_worker(
@@ -1926,27 +1968,26 @@ class SlifeApp(App[None]):
                 f"surface answer was not delivered: {exc}", ends_turn=False
             )
             return
-        # A sentence means nobody was waiting: the turn ended while the screen
+        # A sentence means nobody was waiting: the turn ended while the panel
         # was up.  Said rather than dropped, for `_finish_approval`'s reason.
         if answer:
             self._transcript.add_note(answer)
 
     def _dismiss_surface(self, *, answer: bool) -> None:
-        """Close an open surface screen.
+        """Close an open surface panel.
 
         `answer=False` is a turn that ended, failed, or was cancelled: it owns
-        no waiting surface any more, so the screen is closed without calling
+        no waiting surface any more, so the panel is closed without calling
         `answer_surface` — a race that would only write a note about a call
-        nobody is waiting on.  The screen's own dismissal still cleans up its
+        nobody is waiting on.  The panel's own close still disposes its
         renderer.
         """
-        screen = self._surface_screen
-        self._surface_screen = None
-        if screen is None:
+        panel, self._surface = self._surface, None
+        if panel is None:
             return
         if not answer:
             self._surface_call_id = None
-        screen.dismiss(None)
+        panel.close()
 
     def _apply_model(self, choice: ModelChoice) -> None:
         """Move the bar onto the model the switch just put the conversation on.

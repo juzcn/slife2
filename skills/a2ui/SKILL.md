@@ -31,6 +31,9 @@ A surface is one `createSurface` plus optional `updateComponents` /
 - Every `TextField` needs a `label`; inputs bind `value` to `{"@path": "/field"}`.
 - A `Button` has `child` (a `Text` ID used as its label) and
   `action.event` — never `action.functionCall` in this build.
+- **Every surface needs at least one Button** with an `action.event`: that is
+  how the user submits. A surface without one is refused rather than drawn
+  with no way out.
 - `ChoicePicker` values are string lists (`variant` `mutuallyExclusive` or
   `multipleSelection`); `Slider` is a number.
 - No images, video, audio, or icons.

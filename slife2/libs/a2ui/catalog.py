@@ -72,8 +72,9 @@ Layout with Row and Column; wrap a group in Card when a border helps. A Button's
 `child` is a Text component used as its label, and its `action` must be
 `{"event": {"name": ..., "context": ...}}` — no function calls. Bind inputs to
 the data model with `{"@path": "/field"}`, and give every TextField a `label`.
-The user's submission comes back as the tool result; a cancellation comes back
-as a cancellation.
+Every surface must contain at least one Button with an action.event: it is how
+the user submits, and a surface without one is refused. The user's submission
+comes back as the tool result; a cancellation comes back as a cancellation.
 """
 
 

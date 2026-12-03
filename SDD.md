@@ -2486,6 +2486,13 @@ with `answer_surface`, and the submitted action becomes the tool result. The
 callback exists only for a `watched` turn, so an unattended channel refuses the
 call rather than parking on a window that is not there.
 
+The window draws it as a strip above the plan, like the pickers and for the
+pickers' reason, not as a modal: the conversation it asks about stays readable
+and the prompt stays reachable while the turn is parked. The strip is the
+scroller, so a long form scrolls inside it. A blocking surface must contain a
+reachable Button with `action.event`; the plugin refuses one the user could not
+submit, with a sentence the model corrects from.
+
 The window's **surface registry** dispatches on `kind`; `a2ui` is its first
 renderer. A2UI lives in three places: `libs/a2ui` (the terminal catalog and
 validation), `plugins/a2ui` (`ui_catalog`, `ui_surface`, and the `a2ui:` family),

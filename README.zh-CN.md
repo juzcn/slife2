@@ -334,8 +334,8 @@ What is wrong with this layout? D:\shots\screenshot.png
 - **catalog**：`a2ui.catalog` 默认 `terminal`，即随附的
   `https://slife2.local/a2ui/terminal/catalog.json`；也可以指向一个自定义 JSON 文档。支持的组件是 Text、Row、Column、Card、Divider、Button、TextField、CheckBox、ChoicePicker、Slider。
 - **谁能看到**：只有正在显示该对话的终端窗口（watched turn）能展示。WeChat、peer、计划任务和 subagent 的轮次没有窗口可画，会拒绝这次调用。
-- **生命周期**：工具调用会等待用户提交；提交后返回用户的 `action`，按 Esc 取消后返回 `The user cancelled the surface.`。surface 是临时的，重启后只保留对话里的工具调用和结果。
-- **限制**：没有图片、视频、音频或图标；v1 只支持 `action.event`，不支持 `action.functionCall`。
+- **生命周期**：工具调用会等待用户提交；提交后返回用户的 `action`，按 Esc 取消后返回 `The user cancelled the surface.`。界面像模型选择器一样挂在输入框上方，并且是临时的——重启后只保留对话里的工具调用和结果。
+- **限制**：没有图片、视频、音频或图标；v1 只支持 `action.event`，不支持 `action.functionCall`；每个 blocking surface 必须至少包含一个带 `action.event` 的 Button，否则会被拒绝。
 
 ## 配置
 

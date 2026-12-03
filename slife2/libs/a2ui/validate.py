@@ -60,6 +60,35 @@ def _components(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return found
 
 
+def _has_submit_button(surface: Any) -> bool:
+    """Whether the drawn tree has a Button the user can press to answer.
+
+    **Walked from `root`, not from the components in the file.**  A component
+    the root never references is not on the screen, so a Button sitting there
+    cannot submit anything; strict validation refuses orphans anyway, and this
+    is the rule stated over the tree the renderer draws.  The action must be an
+    `event`, the only kind this build dispatches (the function-call check above
+    names the other).
+    """
+    model = surface.components_model
+    seen: set[str] = set()
+    stack = ["root"]
+    while stack:
+        component_id = stack.pop()
+        if component_id in seen:
+            continue
+        seen.add(component_id)
+        component = model.get(component_id)
+        if component is None:
+            continue
+        if component.type == "Button":
+            action = component.properties.get("action")
+            if isinstance(action, dict) and isinstance(action.get("event"), dict):
+                return True
+        stack.extend(model.get_child_ids(component_id))
+    return False
+
+
 def validate_surface(
     messages: Any,
     catalog: Any,
@@ -96,7 +125,7 @@ def validate_surface(
             return None, [f"messages[{index}]: expected a mapping"]
         if message.get("version") != "1.0":
             return None, [
-                f"messages[{index}].version: expected \"1.0\" "
+                f'messages[{index}].version: expected "1.0" '
                 f"(got {message.get('version')!r})"
             ]
 
@@ -142,10 +171,18 @@ def validate_surface(
     if errors:
         return None, [surface_error_text(error) for error in errors]
 
-    if processor.model.get_surface(surface_id) is None:
+    surface = processor.model.get_surface(surface_id)
+    if surface is None:
         return None, [
             f"createSurface.surfaceId {surface_id!r}: the processor did not "
             "create the surface"
+        ]
+
+    if not _has_submit_button(surface):
+        return None, [
+            "components: the surface has no Button with an action.event, so "
+            "the user would have no way to submit it; add one (a "
+            "'Save'/'Close' Button is enough) and call `ui_surface` again"
         ]
 
     envelope = SurfaceEnvelope(

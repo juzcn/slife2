@@ -1,0 +1,168 @@
+"""The fixed strip a blocking surface waits in.
+
+A surface is a question, so it waits where the window's other questions wait:
+between the transcript and the plan strip, above the prompt.  It used to be a
+modal over the whole window, which hid the conversation the question is about
+and the prompt it will continue from; the strip keeps both in view.
+
+The panel is the scroller, like `QuestionStrip`: a form taller than the cap
+scrolls inside it rather than pushing the transcript off the screen.  Its border
+carries the title and the keys hint, so the body is the surface and nothing
+else.  The screen knows nothing about A2UI — it asks the registry for a renderer
+by `kind` and hands it the submit callback that ends the question.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from rich.text import Text as RichText
+from textual.binding import Binding
+from textual.containers import VerticalScroll
+from textual.message import Message as TextualMessage
+from textual.widget import Widget
+from textual.widgets import Static
+
+from slife2.libs.harness.i18n import t
+from slife2.tui.surface.registry import SurfaceRenderer
+from slife2.tui.widgets import ChatView, HistoryInput
+
+
+class SurfacePanel(VerticalScroll):
+    """One blocking surface, drawn above the plan strip.
+
+    Submit is the renderer's: a Button posts `Submitted(action)`.  Esc is the
+    panel's: `Cancelled` is a cancellation, which the server returns to the
+    model as a cancellation rather than a failure.
+
+    **A surface nobody can answer is still escapable.**  The footer hint is in
+    the border, so every surface says how to leave it; the submit button is the
+    plugin's contract (`slife2.libs.a2ui.validate` refuses one that has none).
+    """
+
+    can_focus = True
+
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel", priority=True),
+    ]
+
+    class Submitted(TextualMessage):
+        """The renderer resolved an action from a pressed Button."""
+
+        def __init__(self, panel: SurfacePanel, action: dict[str, Any]) -> None:
+            self.panel = panel
+            self.action = action
+            super().__init__()
+
+    class Cancelled(TextualMessage):
+        """The person left without submitting — `Esc`, or the turn ended."""
+
+        def __init__(self, panel: SurfacePanel) -> None:
+            self.panel = panel
+            super().__init__()
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._renderer: SurfaceRenderer | None = None
+        self._body: Widget | None = None
+        #: What had the keys before the surface asked for them: the prompt, or a
+        #: watch screen's transcript.  `Esc` and a submit both end in focus
+        #: coming back here, which is where the person was.
+        self._previous_focus: Widget | None = None
+        self.display = False
+
+    @property
+    def active(self) -> bool:
+        """Whether a surface is waiting for an answer."""
+        return self._renderer is not None
+
+    # --- the question --------------------------------------------------------
+
+    def show(self, title: str, renderer: SurfaceRenderer) -> None:
+        """Mount *renderer*'s body and put the question on screen."""
+        self._renderer = renderer
+        self.border_title = RichText(title)
+        self.border_subtitle = RichText(t("surface_hint"))
+        self._previous_focus = self.screen.focused
+        self._body = renderer.render(self._submit)
+        self.display = True
+        self.mount(self._body)
+        self.call_after_refresh(self._focus_first)
+
+    def close(self) -> None:
+        """Take the question down, dispose its state, and give the keys back."""
+        body, self._body = self._body, None
+        if body is not None and body.is_mounted:
+            body.remove()
+        renderer, self._renderer = self._renderer, None
+        if renderer is not None:
+            renderer.dispose()
+        self.border_title = None
+        self.border_subtitle = None
+        self.display = False
+        self._restore_focus()
+
+    def action_cancel(self) -> None:
+        """Leave without an answer — the panel's `Esc`."""
+        self.post_message(self.Cancelled(self))
+
+    def _submit(self, action: dict[str, Any]) -> None:
+        """The renderer's callback: one Button's resolved action."""
+        self.post_message(self.Submitted(self, action))
+
+    def _focus_first(self) -> None:
+        """Put the keys in the first thing that can take them.
+
+        A form opens on its first field, and a confirmation on its button, so a
+        person who pressed nothing yet can type or press `Enter` immediately.
+        A surface with no focusable component focuses the panel, which keeps
+        `Esc` and the wheel working without inventing a control.
+        """
+        if not self.is_mounted:
+            return
+        for widget in self.query("*"):
+            if widget.can_focus and widget.display and not widget.disabled:
+                widget.focus()
+                return
+        self.focus()
+
+    def _restore_focus(self) -> None:
+        previous = self._previous_focus
+        self._previous_focus = None
+        if previous is not None and previous.is_mounted:
+            previous.focus()
+            return
+        prompt = self.screen.query_one_optional(HistoryInput)
+        if prompt is not None and prompt.is_mounted:
+            prompt.focus()
+        else:
+            transcript = self.screen.query_one_optional(ChatView)
+            if transcript is not None and transcript.is_mounted:
+                transcript.focus()
+
+    def on_unmount(self) -> None:
+        """A panel taken down with its screen still owns its renderer."""
+        renderer, self._renderer = self._renderer, None
+        if renderer is not None:
+            renderer.dispose()
+
+
+class FallbackRenderer:
+    """An unknown surface kind, drawn as its payload rather than dropped."""
+
+    def __init__(self, kind: str, payload: dict[str, Any]) -> None:
+        self._kind = kind
+        self._payload = payload
+
+    def render(self, submit) -> Widget:
+        body = json.dumps(self._payload, ensure_ascii=False, indent=2)
+        return Static(
+            RichText(
+                f"This window has no renderer for {self._kind!r} surfaces.\n\n{body}"
+            ),
+            classes="a2ui-text",
+        )
+
+    def dispose(self) -> None:
+        return None

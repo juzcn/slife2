@@ -471,9 +471,11 @@ the model as the tool result.
   draw on and the call is refused.
 - **Lifetime**: the tool call waits for the user's submission and returns their
   `action`; `Esc` returns `The user cancelled the surface.` The surface is
-  ephemeral — a restart keeps the tool call and its result, not an open screen.
+  drawn above the prompt, like the model picker, and is ephemeral — a restart
+  keeps the tool call and its result, not an open screen.
 - **Limits**: no images, video, audio, or icons; v1 supports `action.event`, not
-  `action.functionCall`.
+  `action.functionCall`; a blocking surface must contain at least one Button
+  with an `action.event`, and one without it is refused.
 
 ## Configuration
 
