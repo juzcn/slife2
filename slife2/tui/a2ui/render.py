@@ -13,6 +13,14 @@ and `Row` mean "as tall as its content" in A2UI, which is what `VerticalGroup`
 and `HorizontalGroup` are; a Row child with a `weight` takes its fraction of
 the width.
 
+**The surface is laid out for a character grid, not for a page.**  A field is
+one line — its label beside it, not above it — and every control uses Textual's
+compact mode: one row, no border, focus shown by a tint.  A stack spends no
+blank rows between its children, and a `Card` is a left rule rather than a box:
+a box costs two rows before it holds anything, which a form of three fields
+cannot pay on a terminal.  The one exception is a multiple-selection group,
+whose label sits above its checkboxes because the label names the group.
+
 Text is drawn as `rich.text.Text`, never as Textual markup: model-provided text
 is data, and a pair of brackets in it must not become a style.
 """
@@ -24,6 +32,7 @@ from typing import Any
 
 from rich.text import Text as RichText
 from textual.containers import HorizontalGroup, VerticalGroup
+from textual.content import Content
 from textual.widget import Widget
 from textual.widgets import (
     Button,
@@ -31,13 +40,12 @@ from textual.widgets import (
     Input,
     Rule,
     Select,
-    SelectionList,
     Static,
 )
 
 from slife2.libs.harness.i18n import t
 from slife2.tui.a2ui.state import SurfaceState
-from slife2.tui.theme import PALETTE
+from slife2.tui.theme import GLYPHS, PALETTE
 
 Submit = Callable[[dict[str, Any]], None]
 
@@ -66,9 +74,26 @@ class _CallbackInput(Input):
 
 
 class _CallbackCheckbox(Checkbox):
+    """A checkbox drawn the terminal way: `[ ]` off, `[✓]` on.
+
+    Textual's `ToggleButton` draws a filled block with an `X` inside that is
+    dim when off — a toggle look, not the bracket-and-tick a terminal form has
+    used for decades.  The marker is replaced here; the label, the focus
+    handling, the value and the change message stay Textual's.  `_button` is
+    the seam `ToggleButton.render` reads, and the bracket pair makes the off
+    state empty, which its public `BUTTON_*` characters cannot do (they always
+    print something inside).
+    """
+
     def __init__(self, callback, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._callback = callback
+
+    @property
+    def _button(self) -> Content:
+        style = self.get_visual_style("toggle--button")
+        inner = GLYPHS["check"] if self.value else " "
+        return Content.assemble(("[", style), (inner, style), ("]", style))
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
         self._callback(event)
@@ -89,17 +114,6 @@ class _CallbackSelect(Select):
         self._callback = callback
 
     def on_select_changed(self, event: Select.Changed) -> None:
-        self._callback(event)
-
-
-class _CallbackSelectionList(SelectionList):
-    def __init__(self, callback, *selections: Any, **kwargs: Any) -> None:
-        super().__init__(*selections, **kwargs)
-        self._callback = callback
-
-    def on_selection_list_selected_changed(
-        self, event: SelectionList.SelectedChanged
-    ) -> None:
         self._callback(event)
 
 
@@ -271,13 +285,36 @@ class A2uiRenderer:
         classes = "a2ui-button"
         if variant == "borderless":
             classes += " a2ui-borderless"
-        return _CallbackButton(
+        button = _CallbackButton(
             pressed,
             label=label or t("surface_submit"),
             variant="primary" if variant == "primary" else "default",
-            flat=variant == "borderless",
+            compact=True,
             classes=classes,
         )
+        # Textual's Button pads its label with a blank row above and below
+        # (`line-pad: 1`); a one-row grid has no row to give.  Compact mode
+        # removes the border, and this restores the property's own default.
+        button.styles.line_pad = 0
+        return button
+
+    def _field_row(self, caption: Any, control: Widget) -> Widget:
+        """One field on one line: the label column, then the control.
+
+        A web form puts the label above its input; a character grid pays a
+        whole row for that, and a form of five fields pays five.  Beside it is
+        the terminal's own shape, and the label column is a fixed width
+        (`app.tcss`) so every control in a stack starts at the same column; a
+        label too long for it is ellipsised, with the full text as its tooltip.
+        """
+        text = "" if caption is None else str(caption)
+        label = Static(
+            RichText(text),
+            classes="a2ui-label a2ui-field-label",
+        )
+        if text:
+            label.tooltip = text
+        return HorizontalGroup(label, control, classes="a2ui-field")
 
     def _text_field(self, props: dict[str, Any]) -> Widget:
         label = self.state.resolve(props.get("label"))
@@ -298,6 +335,7 @@ class A2uiRenderer:
             placeholder="" if placeholder is None else str(placeholder),
             password=variant == "obscured",
             type="number" if variant == "number" else "text",
+            compact=True,
             classes="a2ui-input",
         )
 
@@ -307,10 +345,7 @@ class A2uiRenderer:
             guard[0] = False
 
         self.state.bind(value, apply)
-        caption = Static(
-            RichText("" if label is None else str(label)), classes="a2ui-label"
-        )
-        return VerticalGroup(caption, field, classes="a2ui-field")
+        return self._field_row(label, field)
 
     def _check_box(self, props: dict[str, Any]) -> Widget:
         label = self.state.resolve(props.get("label"))
@@ -327,6 +362,7 @@ class A2uiRenderer:
             changed,
             label="" if label is None else str(label),
             value=bool(initial),
+            compact=True,
             classes="a2ui-checkbox",
         )
 
@@ -358,36 +394,69 @@ class A2uiRenderer:
         variant = props.get("variant") or "mutuallyExclusive"
 
         if variant == "multipleSelection":
+            # **A column of checkboxes, not a selection list.**  The terminal's
+            # multiple choice is `[ ]`/`[✓]` rows; Textual's `SelectionList`
+            # draws the same `X` block as its `Checkbox` and spends a border
+            # around them, both the web-ish chrome this renderer avoids.
+            values = [option_value for _, option_value in pairs]
+            boxes: list[_CallbackCheckbox] = []
+            guard = [False]
 
-            def list_changed(event: SelectionList.SelectedChanged) -> None:
-                self.state.write(value, list(event.selection_list.selected))
+            def box_changed(_: Checkbox.Changed) -> None:
+                if guard[0]:
+                    return
+                self.state.write(
+                    value,
+                    [
+                        item
+                        for item, box in zip(values, boxes, strict=False)
+                        if box.value
+                    ],
+                )
 
-            picker: Widget = _CallbackSelectionList(
-                list_changed,
-                *[
-                    (option_label, option_value, option_value in selected)
-                    for option_label, option_value in pairs
-                ],
-                compact=True,
-                classes="a2ui-list",
+            for option_label, option_value in pairs:
+                boxes.append(
+                    _CallbackCheckbox(
+                        box_changed,
+                        label=option_label,
+                        value=option_value in selected,
+                        compact=True,
+                        classes="a2ui-checkbox",
+                    )
+                )
+            picker: Widget = VerticalGroup(*boxes, classes="a2ui-choices")
+
+            def apply(resolved: Any) -> None:
+                guard[0] = True
+                chosen = (
+                    {str(item) for item in resolved}
+                    if isinstance(resolved, list)
+                    else set()
+                )
+                for option_value, box in zip(values, boxes, strict=False):
+                    box.value = option_value in chosen
+                guard[0] = False
+
+            self.state.bind(value, apply)
+            caption = Static(
+                RichText("" if label is None else str(label)),
+                classes="a2ui-label a2ui-legend",
             )
-        else:
+            return VerticalGroup(caption, picker, classes="a2ui-field")
 
-            def select_changed(event: Select.Changed) -> None:
-                chosen = event.value
-                self.state.write(value, [] if chosen is Select.NULL else [str(chosen)])
+        def select_changed(event: Select.Changed) -> None:
+            chosen = event.value
+            self.state.write(value, [] if chosen is Select.NULL else [str(chosen)])
 
-            picker = _CallbackSelect(
-                select_changed,
-                pairs,
-                value=selected[0] if selected else Select.NULL,
-                allow_blank=True,
-                classes="a2ui-select",
-            )
-        caption = Static(
-            RichText("" if label is None else str(label)), classes="a2ui-label"
+        picker = _CallbackSelect(
+            select_changed,
+            pairs,
+            value=selected[0] if selected else Select.NULL,
+            allow_blank=True,
+            compact=True,
+            classes="a2ui-select",
         )
-        return VerticalGroup(caption, picker, classes="a2ui-field")
+        return self._field_row(label, picker)
 
     def _slider(self, props: dict[str, Any]) -> Widget:
         # Textual 8.2.8 has no slider widget; a numeric field is the terminal's
@@ -420,6 +489,7 @@ class A2uiRenderer:
             changed,
             value="" if initial is None else str(initial),
             type="number",
+            compact=True,
             classes="a2ui-input",
         )
 
@@ -429,8 +499,4 @@ class A2uiRenderer:
             guard[0] = False
 
         self.state.bind(value, apply)
-        return VerticalGroup(
-            Static(RichText(caption), classes="a2ui-label"),
-            field,
-            classes="a2ui-field",
-        )
+        return self._field_row(caption, field)

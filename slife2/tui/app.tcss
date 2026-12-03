@@ -238,7 +238,7 @@ SurfacePanel {
     height: auto;
     max-height: 50%;
     margin: 0 1;
-    padding: 1 1 0 1;
+    padding: 0 1;
     display: none;
     background: $slife-panel;
     border: round $slife-border;
@@ -257,13 +257,11 @@ SurfacePanel:focus-within {
     border: round $slife-amber;
 }
 
-/* The body's rhythm: one gap after each element in a Column or Row, and the
-   last one gives its gap back so the panel's padding is the bottom edge. */
+/* A character grid spends rows, so a stack spends none: the fields are the
+   form, and a blank row between two of them is a row the conversation loses.
+   A Row keeps one column between its elements because columns are cheap. */
 SurfacePanel .a2ui-stack-item {
-    margin: 0 0 1 0;
-}
-SurfacePanel .a2ui-stack-item:last-child {
-    margin-bottom: 0;
+    margin: 0;
 }
 SurfacePanel .a2ui-row-item {
     margin: 0 1 0 0;
@@ -272,89 +270,103 @@ SurfacePanel .a2ui-row-item:last-child {
     margin-right: 0;
 }
 
+/* A field's label is a fixed column, so every control in a stack starts at
+   the same place; a label too long for it is ellipsised rather than wrapped
+   into a second row (the renderer puts the full text in its tooltip).  A
+   group's legend is above its checkboxes and wraps at the panel's width. */
 SurfacePanel .a2ui-label {
     height: auto;
-    padding: 0 1;
+    padding: 0 1 0 0;
     color: $slife-muted;
 }
+SurfacePanel .a2ui-field-label {
+    width: 14;
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+SurfacePanel .a2ui-legend {
+    width: 1fr;
+}
 
-/* Fields wear the prompt's dark inset rather than Textual's raised surface:
-   the panel is one card, and a control reads as a hole in it. */
+/* Controls use Textual's compact modes: one row, no border, and a focus tint
+   instead of a box.  The input's background is the prompt's dark inset, so a
+   field reads as a hole in the panel rather than a raised web control. */
 SurfacePanel .a2ui-input {
-    height: 3;
+    width: 1fr;
+    height: 1;
     padding: 0 1;
     background: $slife-bg;
     color: $slife-text;
-    border: tall $slife-border;
+    border: none;
 }
 SurfacePanel .a2ui-input:focus {
-    border: tall $slife-amber;
-    background: $slife-bg;
+    border: none;
+    background-tint: $slife-text 6%;
 }
 SurfacePanel .a2ui-input > .input--placeholder {
     color: $slife-dim;
 }
 
-/* Select and SelectionList are Textual's boxed controls; they get the input's
-   inset and edge so a ChoicePicker reads as the same kind of control as a
-   TextField. */
 SurfacePanel SelectCurrent {
-    padding: 0 1;
     background: $slife-bg;
     color: $slife-text;
-    border: tall $slife-border;
 }
-SurfacePanel Select:focus > SelectCurrent {
-    border: tall $slife-amber;
-}
-SurfacePanel .a2ui-list {
-    height: auto;
-    max-height: 10;
-    padding: 0 1;
-    background: $slife-bg;
-    border: solid $slife-border;
-}
-SurfacePanel .a2ui-list:focus {
-    border: solid $slife-amber;
-}
-SurfacePanel Checkbox {
-    background: $slife-bg;
-    color: $slife-text;
-    border: tall $slife-border;
-}
-SurfacePanel Checkbox:focus {
-    border: tall $slife-amber;
+SurfacePanel .a2ui-select {
+    height: 1;
 }
 
-/* Buttons: the border is the affordance, the primary one is the accent, and
-   the borderless variant is the link the catalog says it is. */
+/* The checkbox is Textual's, compacted; the marker is the renderer's
+   (`_CallbackCheckbox`): `[ ]` off, `[✓]` on, in the terminal's habit rather
+   than the toggle block's. */
+SurfacePanel .a2ui-choices {
+    height: auto;
+}
+SurfacePanel .a2ui-checkbox {
+    height: 1;
+    padding: 0;
+    background: transparent;
+    border: none;
+}
+SurfacePanel .a2ui-checkbox:focus {
+    border: none;
+    background-tint: $slife-text 8%;
+}
+SurfacePanel .a2ui-checkbox > .toggle--button {
+    color: $slife-dim;
+    background: transparent;
+}
+SurfacePanel .a2ui-checkbox.-on > .toggle--button {
+    color: $slife-green;
+    background: transparent;
+}
+
+/* Buttons are one row: the background is the affordance, the primary one is
+   the accent, and the borderless variant is the link the catalog says it is.
+   `line-pad` is set to its default in the renderer (`Button` sets 1). */
 SurfacePanel .a2ui-button {
-    min-width: 8;
+    height: 1;
+    min-width: 0;
+    padding: 0 1;
     background: $slife-bg;
     color: $slife-text;
-    border: tall $slife-border;
+    border: none;
 }
 SurfacePanel .a2ui-button:hover {
-    background: $slife-panel;
-    border: tall $slife-amber;
+    background: $slife-border;
 }
 SurfacePanel .a2ui-button:focus {
-    border: tall $slife-amber;
+    background: $slife-border;
     text-style: bold;
 }
 SurfacePanel .a2ui-button.-primary {
     background: $slife-amber;
     color: $slife-bg;
-    border: tall $slife-amber;
     text-style: bold;
 }
-SurfacePanel .a2ui-button.-primary:hover {
-    background: $slife-amber-bold;
-    border: tall $slife-amber-bold;
-}
+SurfacePanel .a2ui-button.-primary:hover,
 SurfacePanel .a2ui-button.-primary:focus {
     background: $slife-amber-bold;
-    border: tall $slife-amber-bold;
 }
 SurfacePanel .a2ui-button.a2ui-borderless {
     min-width: 0;
@@ -369,13 +381,17 @@ SurfacePanel .a2ui-button.a2ui-borderless:hover {
     text-style: underline;
 }
 
+/* A Card is a group, and a group on a terminal is a left rule: two border rows
+   before the first field is a cost a form cannot pay. */
 SurfacePanel .a2ui-card {
     height: auto;
-    padding: 1 1;
-    background: $slife-bg;
-    border: round $slife-border;
+    padding: 0 1;
+    background: transparent;
+    border-left: solid $slife-border;
 }
+
 SurfacePanel .a2ui-divider {
+    margin: 0;
     color: $slife-border;
 }
 

@@ -364,17 +364,16 @@ async def test_every_component_renders_and_binds() -> None:
             Checkbox,
             Input,
             Select,
-            SelectionList,
         )
 
-        assert len(list(app.query(Checkbox))) == 1
+        boxes = list(app.query(Checkbox))
+        assert len(boxes) == 3, "Agree, and one per multiple-selection option"
         assert len(list(app.query(Select))) == 1
-        assert len(list(app.query(SelectionList))) == 1
         assert len(list(app.query(Input))) == 2
 
-        list(app.query(Checkbox))[0].value = True
+        boxes[0].value = True
         list(app.query(Select))[0].value = "2"
-        list(app.query(SelectionList))[0].select("y")
+        boxes[2].value = True  # the Y option, initially unchecked
         fields = list(app.query(Input))
         fields[0].value = "7"
         fields[1].value = "Bob"
@@ -409,6 +408,61 @@ async def test_buttons_in_a_row_are_drawn_inside_it() -> None:
                 <= panel.region.y + panel.region.height
             )
     assert app.result == "never"
+
+
+async def test_a_checkbox_is_brackets_and_a_tick() -> None:
+    """The terminal's habit, not Textual's filled toggle block."""
+    app = Host(
+        {
+            "kind": "a2ui",
+            "version": "1.0",
+            "lifecycle": "blocking",
+            "title": "Check",
+            "payload": {
+                "catalogId": CATALOG,
+                "surfaceId": "check",
+                "messages": [
+                    {
+                        "version": "1.0",
+                        "createSurface": {
+                            "surfaceId": "check",
+                            "catalogId": CATALOG,
+                            "dataModel": {"agree": False},
+                            "components": [
+                                {
+                                    "id": "root",
+                                    "component": "Column",
+                                    "children": ["agree", "save"],
+                                },
+                                {
+                                    "id": "agree",
+                                    "component": "CheckBox",
+                                    "label": "Agree",
+                                    "value": {"@path": "/agree"},
+                                },
+                                {
+                                    "id": "save",
+                                    "component": "Button",
+                                    "child": "label",
+                                    "action": {"event": {"name": "ok"}},
+                                },
+                                {"id": "label", "component": "Text", "text": "OK"},
+                            ],
+                        },
+                    }
+                ],
+            },
+        }
+    )
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        from textual.widgets import Checkbox
+
+        box = app.query_one(Checkbox)
+        assert box.render().plain.startswith("[ ]")
+        box.value = True
+        await pilot.pause()
+        assert box.render().plain.startswith("[✓]")
 
 
 async def test_an_unknown_kind_falls_back_to_text() -> None:
@@ -516,6 +570,16 @@ async def test_the_surface_is_docked_above_the_prompt() -> None:
         assert panel.region.y + panel.region.height <= prompt.region.y
         # And the prompt is still there, below it.
         assert prompt.region.height > 0
+        # **A field is one line**: label beside it, no box, one row.  A web
+        # form would spend a title row, a label row and three input rows.
+        from textual.widgets import Input
+
+        field = app.query_one(Input)
+        label = app.query_one(".a2ui-label")
+        assert field.size.height == 1
+        assert label.region.y == field.region.y, "the label is beside the field"
+        assert app.query_one(Button).size.height == 1
+        assert panel.size.height <= 7
         app._dismiss_surface(answer=False)
         await pilot.pause()
 
