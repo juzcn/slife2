@@ -727,7 +727,7 @@ async def test_every_component_renders_and_binds() -> None:
         "agree": True,
         "pick": ["2"],
         "many": ["x", "y"],
-        "n": 10.0,
+        "n": 10,
         "name": "Bob",
     }
 
@@ -1014,7 +1014,7 @@ async def test_a_slider_is_a_terminal_bar_with_keys_and_a_click() -> None:
             pilot, lambda: bool(client.surface_answers), "the answer never arrived"
         )
 
-    assert client.surface_answers[0][1]["context"] == {"n": 100.0}
+    assert client.surface_answers[0][1]["context"] == {"n": 100}
 
 
 async def test_a_stepped_slider_moves_on_its_grid() -> None:
@@ -1045,7 +1045,9 @@ async def test_a_stepped_slider_moves_on_its_grid() -> None:
             pilot, lambda: bool(client.surface_answers), "the answer never arrived"
         )
 
-    assert client.surface_answers[0][1]["context"] == {"n": 40.0}
+    answer = client.surface_answers[0][1]["context"]["n"]
+    assert answer == 40
+    assert type(answer) is int, "a moved whole value must not become a float"
 
 
 async def test_an_off_grid_initial_value_submits_the_snapped_value() -> None:
@@ -1068,7 +1070,9 @@ async def test_an_off_grid_initial_value_submits_the_snapped_value() -> None:
             pilot, lambda: bool(client.surface_answers), "the answer never arrived"
         )
 
-    assert client.surface_answers[0][1]["context"] == {"n": 40.0}
+    answer = client.surface_answers[0][1]["context"]["n"]
+    assert answer == 40
+    assert type(answer) is int, "an untouched whole value stays an int"
 
 
 async def test_a_tall_surface_scrolls_inside_the_panel() -> None:

@@ -192,7 +192,17 @@ class _Slider(Static, can_focus=True):
         self._callback = callback
 
     @property
-    def value(self) -> float:
+    def value(self) -> int | float:
+        """The value as an int when it is whole, else a float.
+
+        The bar shows a whole number in whole-number steps, so the action
+        context gets the same int whether or not the user moved it; a
+        fractional value stays a float.  Keeping the bound model on this value
+        (`_slider` writes it back) is what makes the JSON type independent of
+        the interaction.
+        """
+        if self._value.is_integer():
+            return int(self._value)
         return self._value
 
     def set_value(self, value: float, *, notify: bool = True) -> None:
@@ -769,12 +779,13 @@ class A2uiRenderer:
             if echo[0] or resolved is None:
                 return
             slider.set_value(float(resolved), notify=False)
-            if slider.value != float(resolved):
-                # The bar normalised the bound number; keep the model on the
-                # value the user sees rather than the one it was handed.
-                self.state.write(value, slider.value)
+            # Keep the model on the bar's own value: snapped to `steps`,
+            # clamped to the bounds, and an int when whole.  A numerically
+            # equal write does not notify subscribers, so this cannot echo.
+            self.state.write(value, slider.value)
 
         self.state.bind(value, apply)
         # `bind` subscribes but does not deliver the initial value to `apply`.
-        apply(initial)
+        if initial is not None:
+            apply(initial)
         return self._field_row(caption, slider)
