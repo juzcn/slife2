@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -1275,6 +1276,22 @@ class ToolCallWidget(VerticalScroll):
         return content_text(self._body.content)
 
 
+def _shift_held() -> bool:
+    """Whether Shift is down while an Enter key is being handled.
+
+    **A Windows console cannot name Shift+Enter.**  The console's key record
+    carries the modifier, but Textual's Windows driver forwards only the
+    character, so the parser sees a bare Enter — and a terminal that does not
+    speak the kitty keyboard protocol has no other way to say it.  Asking the
+    keyboard is what keeps the documented `Shift+Enter` a line break there.
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x10) & 0x8000)
+
+
 class HistoryInput(TextArea):
     """The prompt: Enter sends, Shift+Enter breaks the line.
 
@@ -1344,6 +1361,11 @@ class HistoryInput(TextArea):
         if event.key == "enter":
             event.stop()
             event.prevent_default()
+            # A console that could not name the modifier has delivered a bare
+            # Enter; the keyboard still knows Shift is down (`_shift_held`).
+            if _shift_held():
+                self.insert("\n")
+                return
             text = self.text.strip()
             if text:
                 # The message carries the text, so the box can be emptied here

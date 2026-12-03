@@ -747,6 +747,33 @@ async def test_shift_enter_inserts_a_newline() -> None:
         assert "\n" in app.query_one(HistoryInput).text
 
 
+async def test_shift_enter_is_a_newline_when_the_console_says_only_enter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Windows console drops the Shift from Shift+Enter's key record.
+
+    Textual's Windows driver forwards only the character, so the prompt reads
+    the modifier from the keyboard while it handles the Enter.  This is that
+    path: the key it was handed says `enter`, and Shift being down makes it a
+    line break rather than a send.
+    """
+    monkeypatch.setattr("slife2.tui.widgets._shift_held", lambda: True)
+    app = make_app(answering("ok"))
+    async with app.run_test(size=SIZE) as pilot:
+        prompt = app.query_one(HistoryInput)
+        prompt.text = "line one"
+        prompt.move_cursor(prompt.document.end)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.query_one(HistoryInput).text == "line one\n"
+
+        # With Shift up the same key sends and empties the box.
+        monkeypatch.setattr("slife2.tui.widgets._shift_held", lambda: False)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.query_one(HistoryInput).text == ""
+
+
 async def test_the_prompt_starts_at_one_row_and_grows_with_the_draft() -> None:
     """One row is what an empty prompt costs, and the draft makes it taller.
 
@@ -770,6 +797,27 @@ async def test_the_prompt_starts_at_one_row_and_grows_with_the_draft() -> None:
         prompt.text = "x" * 500
         await pilot.pause()
         assert prompt.size.height > 1
+
+
+async def test_the_prompt_rule_does_not_follow_the_focus() -> None:
+    """The line above the prompt is a separator, not a focus cue.
+
+    It stays drawn while the draft is being typed in, and it is still there
+    when the keys are elsewhere — what the screen keeps is the boundary
+    between the conversation and the prompt, whatever the focus is doing.
+    """
+    app = make_app(answering("ok"))
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        prompt = app.query_one(HistoryInput)
+        assert prompt.has_focus
+        focused = prompt.styles.border_top
+        app.set_focus(None)
+        await pilot.pause()
+        assert not prompt.has_focus
+        assert prompt.styles.border_top == focused
+        assert focused[0] == "solid"
+        assert focused[1].hex.lower() == PALETTE["border"]
 
 
 async def test_empty_input_is_not_submitted() -> None:

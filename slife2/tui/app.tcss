@@ -184,8 +184,8 @@ WatchScreen {
 
 /* One draft row to start, twelve at most, growing upward as the draft does.
    `min-height` counts the whole box, the top rule included, so a one-row prompt
-   is 2 — not 1.  The rule is the only line on the screen, and it fades out on
-   focus so that typing has nothing competing with it. */
+   is 2 — not 1.  The rule is the only line on the screen, and it stays drawn
+   whether or not the prompt has the keys. */
 #user-input {
     height: auto;
     min-height: 2;
@@ -196,10 +196,6 @@ WatchScreen {
     border: none;
     border-top: solid $slife-border;
     scrollbar-size: 0 0;
-}
-
-#user-input:focus {
-    border-top: solid $slife-bg;
 }
 
 #user-input > .text-area--placeholder {
