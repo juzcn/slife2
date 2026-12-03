@@ -297,29 +297,32 @@ def multi_default_wire() -> dict[str, Any]:
     }
 
 
-def slider_wire() -> dict[str, Any]:
-    """One slider, min 0 max 100, starting at 40."""
+def slider_wire(*, steps: int | None = None, initial: float = 40) -> dict[str, Any]:
+    """One slider, min 0 max 100, starting at *initial*."""
+    slider: dict[str, Any] = {
+        "id": "n",
+        "component": "Slider",
+        "label": "Level",
+        "min": 0,
+        "max": 100,
+        "value": {"@path": "/n"},
+    }
+    if steps is not None:
+        slider["steps"] = steps
     messages = [
         {
             "version": "1.0",
             "createSurface": {
                 "surfaceId": "slider",
                 "catalogId": CATALOG,
-                "dataModel": {"n": 40},
+                "dataModel": {"n": initial},
                 "components": [
                     {
                         "id": "root",
                         "component": "Column",
                         "children": ["n", "save"],
                     },
-                    {
-                        "id": "n",
-                        "component": "Slider",
-                        "label": "Level",
-                        "min": 0,
-                        "max": 100,
-                        "value": {"@path": "/n"},
-                    },
+                    slider,
                     {
                         "id": "save",
                         "component": "Button",
@@ -1012,6 +1015,60 @@ async def test_a_slider_is_a_terminal_bar_with_keys_and_a_click() -> None:
         )
 
     assert client.surface_answers[0][1]["context"] == {"n": 100.0}
+
+
+async def test_a_stepped_slider_moves_on_its_grid() -> None:
+    """`steps` divides the range: 0–100 in 10 divisions moves by 10, not 5."""
+    app, client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app._ask_surface(surface_event(slider_wire(steps=10)))
+        await wait_for(
+            pilot, lambda: app._surface is not None, "the panel never opened"
+        )
+        await wait_for(
+            pilot, lambda: bool(list(app.query(".a2ui-slider"))), "no slider"
+        )
+        slider = app.query_one(".a2ui-slider")
+        await wait_for(pilot, lambda: slider.value == 40.0, "the default")
+
+        slider.focus()
+        await pilot.press("right")
+        await pilot.pause()
+        assert slider.value == 50.0
+        await pilot.press("left")
+        await pilot.pause()
+        assert slider.value == 40.0
+
+        await pilot.click(list(app.query(Button))[0])
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "the answer never arrived"
+        )
+
+    assert client.surface_answers[0][1]["context"] == {"n": 40.0}
+
+
+async def test_an_off_grid_initial_value_submits_the_snapped_value() -> None:
+    """The bar snaps 42 to 40, and the action carries the value it showed."""
+    app, client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app._ask_surface(surface_event(slider_wire(steps=10, initial=42)))
+        await wait_for(
+            pilot, lambda: app._surface is not None, "the panel never opened"
+        )
+        await wait_for(
+            pilot, lambda: bool(list(app.query(".a2ui-slider"))), "no slider"
+        )
+        slider = app.query_one(".a2ui-slider")
+        await wait_for(pilot, lambda: slider.value == 40.0, "the snap")
+
+        await pilot.click(list(app.query(Button))[0])
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "the answer never arrived"
+        )
+
+    assert client.surface_answers[0][1]["context"] == {"n": 40.0}
 
 
 async def test_a_tall_surface_scrolls_inside_the_panel() -> None:

@@ -727,7 +727,9 @@ class A2uiRenderer:
         Textual has no slider, and a character grid cannot drag a thumb, so
         `_Slider` draws the bar, steps with the arrow keys and reads a click.
         `min` (absent means 0), `max` and `steps` are the control's bounds and
-        grid rather than a caption.
+        grid rather than a caption.  A bound number is clamped and snapped to
+        that grid, and the normalised value is written back: the action context
+        must resolve what the bar shows, not the number it was handed.
         """
         label = self.state.resolve(props.get("label"))
         value = props.get("value")
@@ -767,6 +769,12 @@ class A2uiRenderer:
             if echo[0] or resolved is None:
                 return
             slider.set_value(float(resolved), notify=False)
+            if slider.value != float(resolved):
+                # The bar normalised the bound number; keep the model on the
+                # value the user sees rather than the one it was handed.
+                self.state.write(value, slider.value)
 
         self.state.bind(value, apply)
+        # `bind` subscribes but does not deliver the initial value to `apply`.
+        apply(initial)
         return self._field_row(caption, slider)

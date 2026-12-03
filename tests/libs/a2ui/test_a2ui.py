@@ -97,6 +97,47 @@ def test_a_form_validates_into_a_blocking_envelope() -> None:
     assert envelope.payload["surfaceId"] == "profile"
 
 
+def _slider_form(slider: dict) -> list[dict]:
+    messages = _form()
+    surface = messages[0]["createSurface"]
+    surface["dataModel"]["rating"] = 3
+    surface["components"][0]["children"].insert(1, "rating")
+    surface["components"].append(slider)
+    return messages
+
+
+def test_a_stepped_slider_validates_with_its_documented_shape() -> None:
+    """`max` is required, `min` defaults to 0, and `steps` counts divisions."""
+    slider = {
+        "id": "rating",
+        "component": "Slider",
+        "label": "Rating",
+        "min": 1,
+        "max": 5,
+        "steps": 4,
+        "value": {"@path": "/rating"},
+    }
+
+    envelope, errors = validate_surface(_slider_form(slider), terminal_catalog())
+
+    assert errors == []
+    assert envelope is not None
+
+
+def test_a_slider_without_max_is_refused() -> None:
+    slider = {
+        "id": "rating",
+        "component": "Slider",
+        "label": "Rating",
+        "value": {"@path": "/rating"},
+    }
+
+    envelope, errors = validate_surface(_slider_form(slider), terminal_catalog())
+
+    assert envelope is None
+    assert any("'max' is a required property" in error for error in errors)
+
+
 def test_an_unsupported_component_is_refused() -> None:
     messages = [
         {

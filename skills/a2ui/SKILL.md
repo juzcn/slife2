@@ -36,7 +36,11 @@ A surface is one `createSurface` plus optional `updateComponents` /
   how the user submits. A surface without one is refused rather than drawn
   with no way out.
 - `ChoicePicker` values are string lists (`variant` `mutuallyExclusive` or
-  `multipleSelection`); `Slider` is a number.
+  `multipleSelection`).
+- A `Slider` takes plain-number `min` (default 0) and `max` (required), and a
+  `value` bound to a number. `steps` is the number of divisions, not a step
+  size: `{"min": 1, "max": 5, "steps": 4}` snaps to whole numbers; omit it for
+  a continuous slider.
 - No images, video, audio, or icons.
 
 ## Example: a confirmation

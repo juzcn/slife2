@@ -72,10 +72,12 @@ Layout with Row and Column; wrap a group in Card to set it apart (the terminal
 draws a left rule). A Button's `child` is a Text component used as its label,
 and its `action` must be `{"event": {"name": ..., "context": ...}}` — no
 function calls. Bind inputs to the data model with `{"@path": "/field"}`, and
-give every TextField a `label`. Every surface must contain at least one Button
-with an action.event: it is how the user submits, and a surface without one is
-refused. The user's submission comes back as the tool result; a cancellation
-comes back as a cancellation.
+give every TextField a `label`. A Slider takes plain-number `min` (default 0)
+and `max` (required) and a bound `value`; `steps` is the number of divisions,
+so `{"min": 1, "max": 5, "steps": 4}` snaps to whole numbers. Every surface
+must contain at least one Button with an action.event: it is how the user
+submits, and a surface without one is refused. The user's submission comes back
+as the tool result; a cancellation comes back as a cancellation.
 """
 
 
