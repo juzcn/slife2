@@ -28,11 +28,9 @@ the latter has no reason to read on, and if it does, the readers are bounded.
 conversation's own tool message holds it and the cabinet's dump is keyed by it.
 Nothing has to be invented or kept in step.
 
-**A loop with no cabinet gets `cut` instead.**  An agent task has no cabinet
-client and its messages are not recorded, so a result over the budget is cut to
-the same bound with a marker that promises no file; the turn continues and the
-tail is gone.  The bound is the guarantee in both cases; the dump is the
-recovery convenience.
+Every turn with a cabinet gets the dump — the agent's own and an agent task's
+alike, because a task stands in for the conversation that started it and its
+cabinet is that conversation's.
 """
 
 from __future__ import annotations
@@ -130,52 +128,3 @@ def window(*, call: str, text: str, where: str, size: int, budget: int) -> str:
         else:
             high = middle - 1
     return render(low)
-
-
-def cut(text: str, budget: int) -> str:
-    """The head of an output that could not be kept: no file, no address.
-
-    The difference from `window` is the promise.  A `[DUMP:…]` marker names a
-    file that exists; this marker does not claim one, so a loop with no cabinet
-    (an agent task) can still hold the bound and end the turn honestly.  The
-    tail is gone; a model that needs it calls the tool again.
-
-    **A budget that cannot show anything is a failure, as it is for `window`.**
-    An empty answer with no truncation marker is a confident negative — the
-    model reads a tool that produced nothing — so the two fitters share one
-    policy: raise, and the turn fails visibly rather than recording an empty
-    result as the tool's own.
-    """
-    marker = "\n[... the rest of this output was not shown]"
-    room = budget - text_size(marker)
-    if room < 1:
-        raise ValueError(
-            f"a `tool_result.bytes` window of {budget} cannot hold the cut's "
-            f"own marker ({text_size(marker)} bytes) — raise it"
-        )
-    body = text.encode("utf-8", "backslashreplace")[:room].decode("utf-8", "ignore")
-    if not body:
-        if text:
-            # The marker fits but the output's first character does not: a
-            # multi-byte character cut mid-sequence decodes to nothing, and an
-            # empty head beside the marker is the same confident negative.
-            raise ValueError(
-                f"a `tool_result.bytes` window of {budget} leaves no room for "
-                f"even one character of the output beside the cut's marker — "
-                f"raise it"
-            )
-        return ""
-    return f"{body}{marker}"
-
-
-def cut_for(budget: int) -> Compress:
-    """A `Compress` that cuts rather than dumps, for a loop with no cabinet.
-
-    The async shape is the loop's (`Compress`); the cut itself is the same one
-    an address-less result gets.  A result that fits goes in as it came.
-    """
-
-    async def fit(_call: ToolCall, text: str) -> str:
-        return text if text_size(text) <= budget else cut(text, budget)
-
-    return fit

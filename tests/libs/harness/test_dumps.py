@@ -1,7 +1,7 @@
 """The head of a tool result that does not fit, and the address of its file.
 
 Everything here is a pure function, which is the point of the split — the
-cabinet writes the file, the agent server calls this, and what is under test is
+cabinet writes the file, both servers call this, and what is under test is
 what a conversation carries in place of the whole output.  The bound is a UTF-8
 byte count, not a token count: the context rebuild is where tokens are spent.
 """
@@ -14,7 +14,6 @@ import pytest
 
 from slife2.libs.harness import dumps
 from slife2.libs.host.config import DEFAULT_TOOL_RESULT_BYTES
-from slife2.libs.turn.messages import ToolCall
 
 #: The window the shipped config states.
 WINDOW = DEFAULT_TOOL_RESULT_BYTES
@@ -150,72 +149,3 @@ def test_a_huge_output_is_not_sliced_in_half_to_find_a_small_head() -> None:
         f"the search sliced {CountingText.deepest} characters of a 1,000,000-"
         f"character output; it should never need more than the budget"
     )
-
-
-def test_a_cut_holds_the_bound_and_promises_no_file() -> None:
-    """**The task path's bound.**  A task has no cabinet, so its over-budget
-    result is cut with a marker that names no dump — unlike `[DUMP:…]`, it
-    claims nothing a reader could fail to open.
-    """
-    text = "x" * 100_000
-
-    answer = dumps.cut(text, BUDGET)
-
-    assert dumps.text_size(answer) <= BUDGET
-    assert dumps.MARKER not in answer
-    assert "not shown" in answer
-    assert answer.startswith("x")
-
-
-def test_a_cut_that_cannot_show_anything_raises_like_a_window() -> None:
-    """**One failure policy for the two fitters.**  An empty tool result with no
-    truncation marker is a confident negative — the model reads a tool that
-    produced nothing — so a budget too small for the marker, or for even one
-    character beside it, fails the turn the way `window`'s too-small address
-    does, rather than answering `""`.
-    """
-    # The marker's size is read off a real cut rather than respelled here.
-    answer = dumps.cut("x" * 100_000, BUDGET)
-    _head, _, tail = answer.partition("\n[...")
-    marker_bytes = dumps.text_size("\n[..." + tail)
-
-    for budget in (1, marker_bytes - 1):
-        with pytest.raises(ValueError, match="marker"):
-            dumps.cut("x" * 100, budget)
-
-    # The marker fits, but the output's first character (three UTF-8 bytes)
-    # does not: the same failure, not an empty head beside the marker.
-    with pytest.raises(ValueError, match="one character"):
-        dumps.cut("你好世界", marker_bytes + 1)
-
-    assert dumps.cut("", BUDGET) == "", "nothing was cut, so nothing is claimed"
-
-
-@pytest.mark.asyncio
-async def test_a_cut_for_too_small_to_show_anything_fails_the_turn() -> None:
-    """The task path's `Compress` raises rather than answering an empty result:
-    a failed turn is visible, where an empty tool result reads as the tool's
-    own answer."""
-    answer = dumps.cut("x" * 100_000, BUDGET)
-    _head, _, tail = answer.partition("\n[...")
-    budget = dumps.text_size("\n[..." + tail) - 1
-    fit = dumps.cut_for(budget)
-    call = ToolCall(id="c1", name="fake__echo", arguments={})
-
-    with pytest.raises(ValueError, match="marker"):
-        await fit(call, "x" * 100_000)
-
-
-@pytest.mark.asyncio
-async def test_cut_for_is_the_loops_bound() -> None:
-    """The `Compress` an agent task gets: a fitting result passes through, a
-    larger one is cut — no cabinet, no marker that names a file.
-    """
-    fit = dumps.cut_for(BUDGET)
-    call = ToolCall(id="c1", name="fake__echo", arguments={})
-
-    assert await fit(call, "short") == "short"
-
-    answer = await fit(call, "x" * 100_000)
-    assert dumps.text_size(answer) <= BUDGET
-    assert dumps.MARKER not in answer

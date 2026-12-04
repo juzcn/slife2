@@ -44,6 +44,7 @@ from fakes import (
     a_home,
     plugin_transports,
     text_turn,
+    upstream_server,
 )
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -51,13 +52,21 @@ from fastmcp.exceptions import ToolError
 import slife2.helpers.timeouts as _T
 from slife2.libs.harness.markers import strip as strip_marker
 from slife2.libs.host import statefile
-from slife2.libs.host.config import AgentTaskSettings, Config, default_config
-from slife2.libs.host.paths import subagent_file
+from slife2.libs.host.config import (
+    AgentTaskSettings,
+    Config,
+    ToolResultSettings,
+    ToolServerSettings,
+    default_config,
+)
+from slife2.libs.host.paths import home_key, subagent_file
 from slife2.libs.model.base import Chunk
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
     conversation_meta,
     for_the_model,
+    request_conversation,
+    request_home,
 )
 from slife2.libs.plugin.vocabulary import NOTHING_WAITING
 from slife2.libs.turn.context import TURN_PROMPT_PREFIX
@@ -240,21 +249,28 @@ def build(
     context: Store,
     window: Window | None = None,
     real_window: Client | None = None,
+    cabinet: Client | None = None,
+    cfg: Config | None = None,
     **task_overrides: Any,
 ) -> Built:
     """A task server wired entirely to in-memory peers.
 
     `real_window` is for the one test that needs `slife2-tui` itself rather than
-    a recorder; everything else is handed a `Window`.
+    a recorder; everything else is handed a `Window`.  `cabinet` is the harness's
+    own peer — a dump writer, and the `[Image:…]` key route — and `cfg` is for a
+    test that needs a section the keyword overrides do not reach (the tool-result
+    bound, the catalogue entries).
     """
+    setup = cfg if cfg is not None else config(**task_overrides)
     backend = FakeBackend(*turns) if turns else FakeBackend()
     mcp = build_server(
-        config(**task_overrides),
+        setup,
         backend=backend,
         context_client=context.client,
         hub_client=hub,
+        cabinet_client=cabinet,
         window_client=real_window or (window.client if window else None),
-        source=lambda: config(**task_overrides),
+        source=lambda: setup,
     )
     return Built(mcp=mcp, backend=backend, window=window)
 
@@ -2160,6 +2176,91 @@ async def test_a_tasks_attach_image_lands_on_its_own_next_call(
         "attached": [source],
         "refused": [],
     }
+
+
+# ── the maker's cabinet ──────────────────────────────────────────────────────
+
+
+async def test_an_oversized_result_is_dumped_into_the_makers_cabinet(
+    store: Store, window: Window
+) -> None:
+    """**A task stands in for the conversation, and the cabinet is that
+    conversation's.**
+
+    An agent task runs as the agent's own conversation or as one of its
+    subagents', and either way its cabinet is the maker's: an oversized result
+    is saved whole there, and the conversation carries the head with its
+    `[DUMP:…]` address — `dump_read` and `dump_grep` are the routes back, the
+    same two tools the agent server's own turn leaves.  The cut this replaces
+    was the era before a task had a cabinet at all.
+    """
+    from slife2.plugins.toolhub.server import build_server as build_hub
+
+    huge = "x" * 20_000
+    base = config()
+    cfg = replace(
+        base,
+        tool_result=ToolResultSettings(bytes=2_048),
+        tool_load=replace(
+            base.tool_load, autoload=(*base.tool_load.autoload, "fake__echo")
+        ),
+        mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
+    )
+    kept: dict[str, str] = {}
+    whose: list[tuple[Any, Any]] = []
+    stub = FastMCP("cabinet-stub")
+
+    @stub.tool
+    async def dump_save(
+        ctx: Context, call: str, output: str, tool: str = ""
+    ) -> dict[str, Any]:
+        """The two facts a task's dump must carry: the whole output, and whose
+        cabinet it is."""
+        kept[call] = output
+        whose.append((request_conversation(ctx), request_home(ctx)))
+        return {
+            "kept": call,
+            "mirror": f"dumps/{call}.md",
+            "path": f"agents/{AGENT}/cabinet/dumps/{call}.md",
+            "size": len(output.encode("utf-8")),
+        }
+
+    async with (
+        Client(stub) as cabinet,
+        Client(
+            build_hub(
+                cfg,
+                transports=plugin_transports(
+                    cfg,
+                    {
+                        "agent": lambda _settings: declaring_agent([]),
+                        "fake": lambda _settings: upstream_server(),
+                    },
+                ),
+                embedder=StubEmbedder(),
+            )
+        ) as hub,
+    ):
+        built = build(
+            tool_turn(ToolCall(id="c1", name="fake__echo", arguments={"text": huge})),
+            text_turn("done"),
+            hub=hub,
+            context=store,
+            window=window,
+            cabinet=cabinet,
+            cfg=cfg,
+        )
+        await start(built)
+        await settle(built)
+
+    assert kept == {"c1": huge}, "the whole output was not written before the marker"
+    assert whose == [((AGENT, ""), home_key())], (
+        "the dump went to somebody else's cabinet"
+    )
+    text = str(tool_result(built.messages(), "fake__echo").content)
+    assert text.startswith("[DUMP:"), "the oversized result was cut, not dumped"
+    assert "dump_read" in text and "dump_grep" in text
+    assert f"agents/{AGENT}/cabinet/dumps/c1.md" in text
 
 
 async def test_a_task_of_a_subagent_that_is_gone_does_not_recreate_the_name(

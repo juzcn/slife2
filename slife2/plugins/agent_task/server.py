@@ -103,7 +103,7 @@ import slife2.helpers.logcontext as logcontext
 import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import acquire_tool, remote_tools, tool_lookup
 from slife2.helpers.clock import now
-from slife2.libs.harness import degrade, dumps
+from slife2.libs.harness import degrade
 from slife2.libs.harness.handover import DeliveryFailed, hand_over
 from slife2.libs.host.config import (
     AGENT_TASK_SERVER_NAME,
@@ -534,9 +534,10 @@ def build_server(
     restore, a rebuild and a hand-over — and every peer that would make those
     network calls can be handed in as a client over the in-memory transport
     instead.  `window_client` is the agent server's too, because the hand-over is
-    the one thing a task does that a turn does not; `cabinet_client` is only the
-    `[Image:…]` key route inside a task's own `attach_image`, and it is opened
-    lazily so a task with no picture never reaches it.
+    the one thing a task does that a turn does not; `cabinet_client` is the
+    harness's route to the cabinet — an oversized result's dump and the
+    `[Image:…]` key a task's own `attach_image` resolves — and it is opened
+    lazily so a turn with neither never reaches it.
 
     `source` is the config to read when a task actually runs.  In production it
     is `load_cached`, so a `model_switch` or an edited prompt reaches the next
@@ -568,8 +569,8 @@ def build_server(
     #: clients, the context and hub connections, the restore, the rebuild and
     #: the trim.  What is a task's own is its store (the local message list) and
     #: its policy — it records nothing and delivers its answer by hand-over.
-    #: The cabinet is here for the one route a task's own `attach_image` has to
-    #: ask it about: an `[Image:…]` key its restored context carries.
+    #: The cabinet is the maker's: a task writes its oversized results there as
+    #: dumps, and asks it for an `[Image:…]` key its restored context carries.
     runtime = TurnRuntime(
         config,
         backend=backend,
@@ -949,11 +950,15 @@ def build_server(
             # nowhere.
             refresh=partial(registry, task, turn),
             max_iterations=current.agent.max_iterations,
-            # **A task has no cabinet writer and records no messages**, so its
-            # tool results are cut to the same byte bound rather than dumped:
-            # the bound is the guarantee, the dump is the agent server's
-            # recovery convenience (`slife2.libs.harness.dumps.cut`).
-            compress=dumps.cut_for(current.tool_result.bytes),
+            # **A task's results are fitted exactly as its maker's are**, and
+            # the cabinet is the same one: a task stands in for the conversation
+            # that started it — agent or subagent — so an oversized result is
+            # dumped there and read back with `dump_read`/`dump_grep`.  The home
+            # and the size are the ones read when the task was built, because
+            # the loop outlives the call (`AgentTask.home`).
+            compress=runtime.compress_for(
+                task.identity, home=task.home, budget=current.tool_result.bytes
+            ),
             # **No `deliver`, so a background result has nowhere to be handed
             # back.**  The prompt carries the rule instead of the loop: it tells
             # the model not to use `_async` (SDD §14.2, "Background work inside

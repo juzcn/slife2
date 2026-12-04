@@ -47,7 +47,7 @@ from slife2.clients.toolclient import (
 )
 from slife2.helpers.clock import now
 from slife2.helpers.threads import off_loop
-from slife2.libs.harness import degrade, dumps
+from slife2.libs.harness import degrade
 from slife2.libs.harness.async_tasks import (
     CANCEL_ASYNC,
     CHECK_ASYNC,
@@ -57,7 +57,7 @@ from slife2.libs.harness.async_tasks import (
 )
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.harness.handover import DeliveryFailed, hand_over
-from slife2.libs.host.config import CABINET_SERVER_NAME, Config
+from slife2.libs.host.config import Config
 from slife2.libs.host.paths import home, subagent_file
 from slife2.libs.host.subagents import subagent_spec
 from slife2.libs.plugin.audience import (
@@ -71,10 +71,8 @@ from slife2.libs.plugin.audience import (
     turn_of,
 )
 from slife2.libs.plugin.protocol import (
-    close_server,
     conversation_reader,
     describe,
-    open_server,
     tool_payload,
     unreadable,
 )
@@ -403,15 +401,13 @@ class AgentCore:
     The surface the sibling modules take is deliberately narrow: `loops` (the
     table, by key), `current()` (the config the call in front of us is served
     from) and `this_home()` (the first half of a key).  The rest of this class
-    is the turn machinery those three make possible, and the cabinet this
-    server reaches directly rather than through the hub.
+    is the turn machinery those three make possible.
     """
 
     def __init__(
         self,
         runtime: TurnRuntime,
         *,
-        cabinet_client: Client | None = None,
         window_client: Client | None = None,
         backend_name: str | None = None,
     ) -> None:
@@ -435,24 +431,10 @@ class AgentCore:
         #: Writes detached from a cancelled turn.  Kept so they are not collected
         #: mid-flight, and drained on the way out.
         self.background: set[asyncio.Task[Any]] = set()
-        #: The cabinet, on the same terms as the runtime's peers.  It is reached
-        #: for a tool result too large for the conversation it was called in, and
-        #: for a turn's images.
-        self._cabinet_conn: Client | None = cabinet_client
-        #: And whether *we* opened it, which the lifespan needs for the same
-        #: reason it needs the runtime's: this client has no `clients` entry to be
-        #: swept up with (it is a peer this server reaches itself, not a model
-        #: server), so a connection left in it is one the next session is handed
-        #: already shut.
-        self._cabinet_owned = cabinet_client is None
-        #: One opener at a time for the cabinet, the one peer this server still
-        #: opens itself: two turns that both need it would otherwise build two
-        #: clients for one server.
-        self._cabinet_opening = asyncio.Lock()
         self._plan_conversation = conversation_reader("plan to write", "the plan")
         self.recorder = Recorder(
             memory=runtime.memory,
-            cabinet=self.cabinet,
+            cabinet=runtime.cabinet,
             backend_name=backend_name,
         )
 
@@ -503,28 +485,6 @@ class AgentCore:
         """
         return conversation_key("")[0]
 
-    async def cabinet(self) -> Client:
-        """The client for the cabinet, opened on first use.
-
-        **A direct peer and not a hub route.**  The three cabinet tools this
-        process needs are the harness's and carry no mark — `dump_save`,
-        `image_save` and `image_source` — and the hub holds rows only for what
-        the model may see, so the harness reaches the plugin itself, exactly as
-        `slife2-context` reaches a model backend.  All three travel over this
-        one client.  The model's own cabinet readers, `dump_read` and
-        `dump_grep`, are marked and reach it through the hub.
-        """
-        if self._cabinet_conn is not None:
-            return self._cabinet_conn
-        async with self._cabinet_opening:
-            if self._cabinet_conn is None:
-                self._cabinet_conn = await open_server(
-                    self.current().server("cabinet").url,
-                    name=CABINET_SERVER_NAME,
-                    fallback_tool="dump_read",
-                )
-            return self._cabinet_conn
-
     async def close(self) -> None:
         """Release what this server opened, and drain the writes it detached.
 
@@ -532,7 +492,7 @@ class AgentCore:
         the process's lifetime over the in-memory transport, so a client left
         in place here is one the next session is handed already shut — every
         turn of it failing at its first hop.  `runtime.close` is what lets its
-        peers open again; the cabinet is this server's own for the same reason.
+        peers open again, the cabinet included.
         """
         # A detached write exists because a turn was cancelled; letting the
         # process exit on top of it would lose the record it was written for.
@@ -541,17 +501,6 @@ class AgentCore:
         if self.background:
             await asyncio.wait(list(self.background), timeout=_T.timeouts.grace.drain)
         await self.runtime.close()
-        # The third client this server opens for itself, for the same rule:
-        # `cabinet()` is reached by a turn whose result is past
-        # `tool_result.bytes` and by a turn carrying images, and a cabinet left
-        # open across a session boundary is handed to the next session already
-        # shut — every oversized result then calling `dump_save` on a shut
-        # client, every image `image_save`.  `compress_for` deliberately does
-        # not catch a failed write ("nothing else here falls back"), so that is
-        # not a lost dump: it is every such turn failing at its first hop.
-        if self._cabinet_owned and self._cabinet_conn is not None:
-            await close_server(self._cabinet_conn)
-            self._cabinet_conn = None
 
         # `conversations` is deliberately **not** cleared here.  It is state the
         # process owns, and this hook is not the process's lifetime: over the
@@ -585,7 +534,7 @@ class AgentCore:
             keys: list[tuple[str, str]],
         ) -> tuple[list[tuple[str, str]], list[str]]:
             try:
-                client = await self.cabinet()
+                client = await self.runtime.cabinet()
             except Exception as exc:  # noqa: BLE001 - an unreachable cabinet is each key's refusal
                 return [], [
                     attachments.cabinet_unreachable(refusal, exc)
@@ -611,59 +560,6 @@ class AgentCore:
         # directory its own tools run in — so a path a tool printed is one
         # `attach_image` can open.
         return await attachments.resolve_sources(wanted, base=home(), lookup=lookup)
-
-    def compress_for(self, conversation_id: ConversationId) -> Compress:
-        """How one conversation's tool results are fitted into it.
-
-        **A fixed rule, not a model call** (SDD §5.2.4).  Under
-        `tool_result.bytes` the result goes in as it came.  Over it the whole
-        output is saved as a dump — a file, keyed by the call — and the
-        conversation carries the head of it and the address: the `[DUMP:…]`
-        marker, the size of the file, and the readers that open it.
-
-        **The bound is a size, not a token count.**  One UTF-8 byte length
-        decides this, the same number the cabinet's readers cap themselves with;
-        no vocabulary is touched on this path.
-
-        **Saving is the one step that must succeed.**  The marker promises a
-        file; a conversation carrying a marker whose file is not there would be
-        a bound with no way back, and it would look like success.  So a cabinet
-        that cannot answer fails the turn.  There is no fallback: nothing here
-        guesses what went wrong.
-        """
-
-        async def compress(call: ToolCall, text: str) -> str:
-            window = self.current().tool_result.bytes
-            if dumps.text_size(text) <= window:
-                return text
-            client = await self.cabinet()
-            answer = await client.call_tool(
-                "dump_save",
-                {"call": call.id, "output": text, "tool": call.name},
-                meta=conversation_meta(*conversation_id),
-                timeout=_T.timeouts.work.hub,
-            )
-            payload = tool_payload(answer)
-            where = payload.get("path")
-            size = payload.get("size")
-            if (
-                not isinstance(where, str)
-                or not where
-                or not isinstance(size, int)
-                or isinstance(size, bool)
-                or size < 0
-            ):
-                # The row was written, but the answer that names its file is
-                # not this build's shape — a daemon from another build, which
-                # is a harness failure and not a tool the model can correct.
-                raise unreadable(
-                    "the cabinet", "return the dump's path and size", payload
-                )
-            return dumps.window(
-                call=call.id, text=text, where=where, size=size, budget=window
-            )
-
-        return compress
 
     async def turn_tools(self, conversation_id: ConversationId) -> ToolListing:
         """What the model may call, and how big the catalogue is, asked of the hub.
@@ -1517,7 +1413,7 @@ class AgentCore:
                 # has anything to say about: the callback's first act is to
                 # measure, and a result that fits costs a comparison rather than
                 # a call.
-                self.compress_for,
+                self.runtime.compress_for,
                 # So the tool list's size reaches the display on this turn's own
                 # stream, each time the list is re-read before a model call.
                 observer,

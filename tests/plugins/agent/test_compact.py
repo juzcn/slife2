@@ -335,18 +335,18 @@ async def test_a_dump_answer_without_a_path_fails_the_turn(
 async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     tmp_path, monkeypatch
 ) -> None:
-    """A client the lifespan closed is also a client it forgot — the third one.
+    """A client the lifespan closed is also a client it forgot.
 
     FastMCP runs the lifespan once per client session over the in-memory
     transport, and every caller here reconnects per call, so a client left in
     place after being closed is one the *next* session is handed already shut.
-    `clients`, `context_conn` and `hub_conn` were closed **and cleared** for
-    exactly that reason (`lifespan`'s own comment); the cabinet — the one peer
-    this server reaches directly, because `dump_save` carries no audience mark
-    for the hub to route — was neither.  So a session that ran one result past
-    the window left the next one calling `dump_save` on a dead client, and
-    `compress_for` deliberately does not catch a failed write: every turn of
-    that session with an oversized result failed at its first hop.
+    The turn runtime's `close` closes **and clears** every peer it opened — the
+    context, hub and cabinet connections alike — and that clearing is the half
+    this test guards: the cabinet was once closed without being forgotten, and
+    a session that ran one result past the window left the next one calling
+    `dump_save` on a dead client.  `compress_for` deliberately does not catch a
+    failed write: every turn of that session with an oversized result failed at
+    its first hop.
 
     Two sessions, one oversized result each: the cabinet is opened twice, and
     the one the first session opened is closed on the way out.
@@ -357,7 +357,6 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
         TOOLHUB_SERVER_NAME,
     )
     from slife2.libs.turn import runtime as runtime_module
-    from slife2.plugins.agent import core as core_module
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     cfg = config_over(WINDOW)
@@ -367,7 +366,7 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     kept: dict[str, str] = {}
     cabinets: list[Client] = []
     closed: list[Client] = []
-    real_close = core_module.close_server
+    real_close = runtime_module.close_server
 
     async def open_ours(_url, **kwargs):
         """The server's own lazily-opened peers, in memory and by name."""
@@ -398,10 +397,8 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
         closed.append(client)
         await real_close(client)
 
-    # The cabinet is still this server's direct peer; the context and hub
-    # connections are the turn runtime's, so both modules get the same fakes.
-    monkeypatch.setattr(core_module, "open_server", open_ours)
-    monkeypatch.setattr(core_module, "close_server", close_ours)
+    # Every peer is the turn runtime's now — the context, hub and cabinet
+    # connections alike — so one module's fakes stand in for all of them.
     monkeypatch.setattr(runtime_module, "open_server", open_ours)
     monkeypatch.setattr(runtime_module, "close_server", close_ours)
     server = build_server(cfg, backend=backend)

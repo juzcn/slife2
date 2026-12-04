@@ -889,11 +889,12 @@ The harness reaches the cabinet directly for `dump_save`, because that tool
 carries no audience mark; the model's routes back are `dump_read` and
 `dump_grep`.
 
-**An agent task writes no dumps**, and its messages are not recorded. Its loop
-gets a `Compress` that cuts an over-budget result to the same byte bound with a
-marker that promises no file (`dumps.cut`); the bound holds, the tail is gone,
-and the model can call the tool again. A task opens the cabinet for one thing
-only: resolving an `[Image:…]` key its own `attach_image` was handed.
+**An agent task dumps the same way.** A task stands in for the conversation
+that started it — the agent's own or one of its subagents' — and its cabinet is
+that conversation's: an over-budget result is written there whole, and the
+task's own turn carries the same `[DUMP:…]` address, readable with `dump_read`
+and `dump_grep`. The task records no messages, so the marker lives only in its
+own turn; the cabinet keeps the file after it, as it keeps a turn's images.
 
 #### 5.2.5 Fallbacks
 
@@ -2548,7 +2549,7 @@ One `slife2.yaml` inside a home. Its sections are the system's vocabulary:
 | `embeddings:` | The context store, the cabinet, and the tool hub; `embeddings.default:` selects the provider |
 | `context:` | The context plugin |
 | `tool_load:` | The tool hub |
-| `tool_result:` | The harness, the cabinet's readers and `dump_read`/`dump_grep`, and the agent-task turn's cut |
+| `tool_result:` | The harness, the cabinet's readers and `dump_read`/`dump_grep`, and both servers' fitting of an oversized result |
 | `a2ui:` | `slife2-a2ui`, and the terminal renderer |
 | `mcp:` | `slife2-mcp-tools`, and the tool hub for its source names |
 | `rest-api:` | `slife2-restapi-tools`, and the tool hub for its source names |

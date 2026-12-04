@@ -3,10 +3,11 @@
 The agent server and the agent-task server each own the *edges* of a turn.
 One keeps conversations — a registry, an inbox, a tap and a record; the other
 keeps one detached loop and a hand-over.  What both were building is this
-middle: the model clients, the context and hub connections, `restore`,
-`rebuild`, the tool-list trim, and `AgentLoop`'s construction.  It was
-maintained twice, so a change to the rebuild or the trim could reach one server
-and not the other; here it is once.
+middle: the model clients, the context, hub and cabinet connections, `restore`,
+`rebuild`, the tool-list trim, the fitting of an oversized result, and
+`AgentLoop`'s construction.  It was maintained twice, so a change to the
+rebuild, the dump or the trim could reach one server and not the other; here it
+is once.
 
 **A runtime builds a turn; it does not run one.**  The order `restore` →
 `rebuild` → `make_loop` → `run_turn` → `trim` is the caller's, because the
@@ -42,6 +43,7 @@ from slife2.clients.toolclient import (
     trim_answer,
     unload_tools,
 )
+from slife2.libs.harness import dumps
 from slife2.libs.harness.async_tasks import Deliver
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.host.config import (
@@ -53,7 +55,11 @@ from slife2.libs.host.config import (
     for_the_call,
 )
 from slife2.libs.model.base import LLMBackend
-from slife2.libs.plugin.audience import ConversationId, conversation_key
+from slife2.libs.plugin.audience import (
+    ConversationId,
+    conversation_key,
+    conversation_meta,
+)
 from slife2.libs.plugin.protocol import (
     UnreadableAnswer,
     close_server,
@@ -584,12 +590,13 @@ class TurnRuntime:
     async def cabinet(self) -> Client:
         """The cabinet, opened on first use.
 
-        **Only a task opens one here.**  The agent server keeps its own
-        connection, because it writes through it as well (`dump_save`,
-        `image_save`); a task reaches it for exactly one thing — turning an
-        `[Image:…]` key its restored context carries back into a URL the task's
-        own `attach_image` can inject.  Opened lazily for that reason: a task
-        with no picture in it must not depend on the cabinet at all.
+        **The harness's route to the cabinet**, for the two things no hub row
+        carries: a tool result too large for the conversation (`dump_save`) and
+        an image (`image_save`, and the `[Image:…]` key an `attach_image` is
+        handed).  Both servers write through it — the agent server for its
+        conversation's turns, a task for the turns of the maker it stands in
+        for.  Opened lazily: a turn with no oversized result and no picture in
+        it must not depend on the cabinet at all.
 
         The address is read per call and the connection kept per address
         (`_open_peer`).
@@ -601,6 +608,68 @@ class TurnRuntime:
             name=CABINET_SERVER_NAME,
             fallback_tool="dump_read",
         )
+
+    def compress_for(
+        self,
+        identity: ConversationId,
+        *,
+        home: str = "",
+        budget: int | None = None,
+    ) -> Compress:
+        """How one conversation's tool results are fitted into it.
+
+        **A fixed rule, not a model call** (SDD §5.2.4).  Under
+        `tool_result.bytes` the result goes in as it came.  Over it the whole
+        output is saved as a dump — a file, keyed by the call — and the
+        conversation carries the head of it and the address: the `[DUMP:…]`
+        marker, the size of the file, and the readers that open it.  The bound
+        is one UTF-8 byte length, the same number the cabinet's readers cap
+        themselves with; no vocabulary is touched on this path.
+
+        **Saving is the one step that must succeed.**  The marker promises a
+        file; a conversation carrying a marker whose file is not there would be
+        a bound with no way back, and it would look like success.  So a cabinet
+        that cannot answer fails the turn.  There is no fallback: nothing here
+        guesses what went wrong.
+
+        `home` and `budget` are for a caller acting for a turn that outlives
+        the call that built it: an agent task names its maker's home and the
+        size that home's config stated when the task was built, because the
+        ambient answers afterwards belong to the daemon (`AgentTask.home`).
+        """
+
+        async def compress(call: ToolCall, text: str) -> str:
+            window = budget if budget is not None else self.current().tool_result.bytes
+            if dumps.text_size(text) <= window:
+                return text
+            client = await self.cabinet()
+            answer = await client.call_tool(
+                "dump_save",
+                {"call": call.id, "output": text, "tool": call.name},
+                meta=conversation_meta(*identity, home=home),
+                timeout=_T.timeouts.work.hub,
+            )
+            payload = tool_payload(answer)
+            where = payload.get("path")
+            size = payload.get("size")
+            if (
+                not isinstance(where, str)
+                or not where
+                or not isinstance(size, int)
+                or isinstance(size, bool)
+                or size < 0
+            ):
+                # The row was written, but the answer that names its file is
+                # not this build's shape — a daemon from another build, which
+                # is a harness failure and not a tool the model can correct.
+                raise unreadable(
+                    "the cabinet", "return the dump's path and size", payload
+                )
+            return dumps.window(
+                call=call.id, text=text, where=where, size=size, budget=window
+            )
+
+        return compress
 
     async def model(self, identity: ConversationId, model: ModelRef) -> LLMBackend:
         """A backend bound to one conversation, opened on first use.

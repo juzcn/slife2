@@ -164,7 +164,8 @@ def build_server(
     `cabinet_client` is the seam for the one peer this server reaches *directly*
     rather than through the hub — the cabinet, whose `dump_save` carries no
     audience mark and therefore has no row for the hub to route
-    (`AgentCore.compress_for` says why that is the arrangement).
+    (`TurnRuntime.compress_for` says why that is the arrangement).  The runtime
+    keeps the connection, because the agent-task server reaches the same peer.
 
     `window_client` is the seam for the one thing this server *hands* rather
     than asks: a background call's result, on its way back into the conversation
@@ -182,11 +183,11 @@ def build_server(
         backend=backend,
         context_client=context_client,
         hub_client=hub_client,
+        cabinet_client=cabinet_client,
         source=source,
     )
     core = AgentCore(
         runtime,
-        cabinet_client=cabinet_client,
         window_client=window_client,
         backend_name=backend.name if backend is not None else None,
     )
