@@ -116,6 +116,8 @@ from slife2.libs.turn.tools import (
     CHECK_NEW_INPUT,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_TEXT,
+    CONTEXT_USAGE,
+    CONTEXT_USAGE_TEXT,
     TURN_COMPACT,
     TURN_COMPACT_TEXT,
     CatalogueAnswer,
@@ -2799,6 +2801,37 @@ class AgentCore:
         )
         return compact_view.report(result)
 
+    async def context_usage(self, ctx: Context) -> str:
+        """How full this turn's context is — the model's own read, on demand.
+
+        **The bar's figure is the person's; this is the model's.**  The status
+        bar shows the last measured call and the reports carry an estimate after
+        a rebuild or compaction; between them the model had no way to know how
+        close it was to the automatic threshold.  It asks here instead, and the
+        answer is the estimate of the view the next request carries — the same
+        `compact.view_usage` the two reports use — plus the threshold it will be
+        compacted at.
+
+        **The same live-turn rule as the other live tools.**  A call from
+        another turn on this conversation is not this turn's, and a missing
+        conversation has nothing to measure; both are answered as sentences
+        rather than errors, because "there is no live turn" is an answer to the
+        question that was asked.
+        """
+        conversation_id = request_conversation(ctx)
+        if not conversation_id:
+            return "No live conversation to measure."
+        loop = self.conversations.get(conversation_key(*conversation_id))
+        caller = turn_of(request_meta(ctx))
+        if loop is None or (caller and caller != loop.turn_token):
+            return "No live turn to measure."
+        return compact.usage_report(
+            loop.messages,
+            loop.hidden,
+            prompt_window=loop.turn_prompt_window,
+            compact_at=loop.compact_at,
+        )
+
     async def check_background_call(self, task_id: str, ctx: Context) -> dict[str, Any]:
         """Where one background call stands.
 
@@ -2974,6 +3007,12 @@ class AgentCore:
                 description=TURN_COMPACT_TEXT,
                 meta=FOR_THE_MODEL,
             ).model_copy(update={"parameters": LIVE_REPLY}),
+            FunctionTool.from_function(
+                self.context_usage,
+                name=CONTEXT_USAGE,
+                description=CONTEXT_USAGE_TEXT,
+                meta=FOR_THE_MODEL,
+            ),
             FunctionTool.from_function(
                 self.check_background_call, name=CHECK_ASYNC, meta=FOR_THE_MODEL
             ),

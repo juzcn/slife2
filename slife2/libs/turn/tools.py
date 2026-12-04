@@ -301,16 +301,33 @@ CONTEXT_REBUILD_TEXT = (
     "with its reason."
 )
 
-#: **The tools that act on a live turn's own message list.**  They are the four
+#: The model's own read of how full its view is, and the threshold it will be
+#: compacted at.  **A read, not a decision tool**: nothing calls it but the
+#: model, it has no automatic pass, and its answer writes nothing.  The figure
+#: is the same estimate the rebuild and compaction reports carry, so the model
+#: reads one number wherever it asks.
+CONTEXT_USAGE = "context_usage"
+
+#: The model-facing description of `context_usage`: when to ask.  A call takes
+#: no arguments, so the description is the whole of its interface.
+CONTEXT_USAGE_TEXT = (
+    "Report how full this turn's context is: an estimate of the view the next "
+    "request carries, its share of the prompt budget, and the fraction at which "
+    "the harness compacts automatically. Call it when deciding whether to run "
+    "`_turn_compact` early."
+)
+
+#: **The tools that act on a live turn's own message list.**  They are the five
 #: the agent server serves against its loop: the cut-in takes a queued message,
 #: the attachment injects a part into the turn's last user message, the
-#: compaction hides messages from the view the rest of the turn runs on, and the
-#: rebuild edits the historical turns around the turn.  A server that runs a turn
-#: of its own on the same conversation id — an agent task — must serve them
-#: against *its* list instead, because the id alone cannot tell the two loops
-#: apart (`slife2.plugins.agent_task.server`).
+#: compaction hides messages from the view the rest of the turn runs on, the
+#: rebuild edits the historical turns around the turn, and the usage read
+#: reports the view's estimate against the turn's own budget.  A server that
+#: runs a turn of its own on the same conversation id — an agent task — must
+#: serve them against *its* list instead, because the id alone cannot tell the
+#: two loops apart (`slife2.plugins.agent_task.server`).
 LIVE_CONVERSATION_TOOLS = frozenset(
-    {CHECK_NEW_INPUT, ATTACH_IMAGE, TURN_COMPACT, CONTEXT_REBUILD}
+    {CHECK_NEW_INPUT, ATTACH_IMAGE, TURN_COMPACT, CONTEXT_REBUILD, CONTEXT_USAGE}
 )
 
 #: What a tool call that never produced an answer is recorded as.  **One

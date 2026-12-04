@@ -1194,7 +1194,10 @@ not offer is refused whole** rather than filtered; an id an earlier compaction
 already hid is already applied. A decision that fails or cannot be read compacts
 nothing and the turn continues (Appendix C); one that keeps everything, fails, or
 is refused stops the automated pass for the rest of the turn. The model can
-still call `_turn_compact`, and a later successful call resumes the pass.
+still call `_turn_compact`, and a later successful call resumes the pass. **The
+figure is on demand**: `context_usage` answers the view's estimate and the
+`compact_at` threshold, so the model can decide before the automatic pass
+without the harness carrying a per-call note in the conversation.
 
 **The rebuild is the durable edit; the compaction is the transient view.** A
 `_context_rebuild` call with `keep`/`recall` is a selection, applied as it came;
@@ -2203,15 +2206,16 @@ start another task. It does not have the turn that started it, because `restore`
 reads the stored turn list and a turn is written only when it ends; the
 description must restate the last exchange.
 
-**The four live-conversation tools are the task's own.** `_check_new_input`,
-`attach_image`, `_turn_compact` and `_context_rebuild` act on a live turn's
-message list — and a task is a live turn, but not the one in the agent server:
-the same conversation id, a different list, in a different process. Their
-declarations stay the hub's and their bodies are the task's: `_check_new_input`
-answers "nothing waiting", `attach_image` injects into the task's own single
-user message, `_turn_compact` compacts the task's own view and never the agent
-server's loop, and `_context_rebuild` edits the task's clone with
-`publish=False`. The task runs the same automatic passes as an agent server
+**The five live-conversation tools are the task's own.** `_check_new_input`,
+`attach_image`, `_turn_compact`, `_context_rebuild` and `context_usage` act on a
+live turn's message list — and a task is a live turn, but not the one in the
+agent server: the same conversation id, a different list, in a different
+process. Their declarations stay the hub's and their bodies are the task's:
+`_check_new_input` answers "nothing waiting", `attach_image` injects into the
+task's own single user message, `_turn_compact` compacts the task's own view and
+never the agent server's loop, `_context_rebuild` edits the task's clone with
+`publish=False`, and `context_usage` answers the task's own estimate and
+threshold. The task runs the same automatic passes as an agent server
 turn — the rebuild at its first boundary, and its own `compact.due` against
 `turn.live.last_usage` and the task's window — because a task is one turn and
 records nothing: a turn that overflows has no next turn to recover on. Both

@@ -1708,6 +1708,10 @@ DEFAULT_TOOL_LOAD = 100
 #: * `check_async` and `cancel_async` are the only tools that can use the task id
 #:   an `_async` call returns.  A list without them leaves a background call
 #:   running with no way to ask where it stands or stop it.
+#: * `context_usage` is the only read of how full the turn's view is.  The model
+#:   can call `_turn_compact` before the automatic threshold only if it can see
+#:   how close that threshold is, and having to load the reader first is a step
+#:   between the model and the decision it was told to make.
 #:
 #: **Spelled here rather than imported from the skills plugin**, because this
 #: module is a library and `slife2.plugins.skills.playbooks` is a plugin.  The
@@ -1723,6 +1727,7 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
     "_check_new_input",
     "_turn_compact",
     "_context_rebuild",
+    "context_usage",
     "skill_use",
     "check_async",
     "cancel_async",

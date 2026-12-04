@@ -290,6 +290,17 @@ def test_turn_compact_is_held_together_across_the_same_boundaries() -> None:
     assert TURN_COMPACT in MODEL_VISIBLE_HARNESS_TOOLS
 
 
+def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
+    """The status read is the only way the model sees how close it is to the
+    automatic pass.  A load step between the question and the answer is the turn
+    model not asking, so the reader starts in the list."""
+    from slife2.libs.host.config import REQUIRED_AUTOLOAD
+    from slife2.plugins.agent.server import CONTEXT_USAGE
+
+    assert CONTEXT_USAGE == "context_usage"
+    assert CONTEXT_USAGE in REQUIRED_AUTOLOAD
+
+
 # --- providers and models ----------------------------------------------------
 
 

@@ -40,18 +40,19 @@ twice under a description that is a rendered template rather than anything the p
 said.  A task reads a clone of the caller's context and adds nothing to it — no
 turn, and no context decision written back.
 
-**Four of the model's tools are served here rather than by the agent server.**
+**Five of the model's tools are served here rather than by the agent server.**
 A task is a live turn, but the agent server's live turn is a different one — the
 same conversation id, a different message list, in a different process — so the
-four tools that act on a live turn are the task's own
+five tools that act on a live turn are the task's own
 (`LIVE_CONVERSATION_TOOLS`).  `_check_new_input` has nothing to hand over: a task
 has no inbox and no harness cut-in, so it answers "nothing waiting" and never
 touches the maker's queue.  `attach_image` injects into the task's own single
 user message — the rendered description — because that message *is* the turn's
 request, and the cabinet key route is asked of the cabinet directly, as the
 agent server asks it.  `_turn_compact` and `_context_rebuild` act on the task's
-own list and its clone of the history.  A by-name call reaches the same four
-bodies; none is left to fall through to the hub.
+own list and its clone of the history, and `context_usage` reads the task's own
+view and budget.  A by-name call reaches the same five bodies; none is left to
+fall through to the hub.
 
 **A running task is watchable, and the watch is a read.**  The turn's observer
 publishes to the task's tap and watchers (`slife2.libs.turn.watchhub`, shared
@@ -162,6 +163,7 @@ from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
     CONTEXT_REBUILD,
+    CONTEXT_USAGE,
     LIVE_CONVERSATION_TOOLS,
     TURN_COMPACT,
     CatalogueAnswer,
@@ -185,7 +187,7 @@ CONFIG_KEY = CHANNEL
 
 # **A task shares the maker's identity, and the prompt carries the rest.**  The
 # modes it must not use — `_async` and another task — are named in the opening
-# template; the registry is the hub's list, with the four live-conversation
+# template; the registry is the hub's list, with the five live-conversation
 # bodies replaced by this turn's own (`live_bodies`).
 
 # The tools, the states, the channel and the marker are
@@ -653,15 +655,16 @@ def build_server(
         """The bodies behind `LIVE_CONVERSATION_TOOLS`, for **this task's own
         turn**.
 
-        **The four tools are the task's because the list is.**  A task is a single
+        **The five tools are the task's because the list is.**  A task is a single
         user message and a single turn; `_check_new_input` has no inbox to hand
         anything over from and no harness cut-in to serve, `attach_image`
         injects into the task's own message list so the picture is on the task's
-        *next* model call, and `_context_rebuild` edits the task's clone with
-        `publish=False`.  The agent server's versions resolve a loop by the
-        conversation id alone, and a task's id is the maker's — the other live
-        turn on that conversation — so leaving them in the list is the aliasing
-        this body exists to close.
+        *next* model call, `_context_rebuild` edits the task's clone with
+        `publish=False`, and `context_usage` reads the task's own view and
+        window.  The agent server's versions resolve a loop by the conversation
+        id alone, and a task's id is the maker's — the other live turn on that
+        conversation — so leaving them in the list is the aliasing this body
+        exists to close.
         """
 
         async def nothing_waiting(_arguments: dict[str, Any]) -> str:
@@ -770,6 +773,20 @@ def build_server(
             )
             return compact.report(result, recorded=False)
 
+        async def context_usage(_arguments: dict[str, Any]) -> str:
+            """The task's own view and budget, never the maker's conversation.
+
+            The estimate is the task's projection, so it counts what this turn's
+            next call will carry; the agent server's body would read the maker's
+            loop, the other live turn on the same conversation id.
+            """
+            return compact.usage_report(
+                turn.messages,
+                turn.hidden,
+                prompt_window=turn.prompt_window,
+                compact_at=turn.compact_at,
+            )
+
         async def context_rebuild(arguments: dict[str, Any]) -> str:
             """Rebuild this task's own clone of the conversation's history.
 
@@ -817,6 +834,7 @@ def build_server(
             ATTACH_IMAGE: attach_image,
             TURN_COMPACT: turn_compact,
             CONTEXT_REBUILD: context_rebuild,
+            CONTEXT_USAGE: context_usage,
         }
 
     # ── the loop ─────────────────────────────────────────────────────────
@@ -1345,8 +1363,8 @@ def build_server(
 
     #  No `instructions`: each tool's own description says what the model cannot
     #  work out for itself, and the field is for guidance no tool carries.  A
-    #  second telling of the same four tools is the version that goes stale first
-    #  — `house_server` says the same thing about the spec's own advice.
+    #  second telling of the same five tools is the version that goes stale
+    #  first — `house_server` says the same thing about the spec's own advice.
     mcp: FastMCP = house_server(SERVER_NAME, lifespan=lifespan)
 
     @mcp.tool(name=AGENT_TASK_START, meta=FOR_THE_MODEL)

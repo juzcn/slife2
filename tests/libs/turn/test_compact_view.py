@@ -20,7 +20,9 @@ from slife2.libs.turn.compact import (
     selectable,
     split_exchanges,
     unknown_ids,
+    usage_report,
     view,
+    view_usage,
 )
 from slife2.libs.turn.messages import Message, ToolCall
 
@@ -258,6 +260,41 @@ def test_the_report_carries_the_view_estimate_it_was_handed() -> None:
 
     assert text.endswith("Token usage ~45,231 (25.1%).")
     assert "Token usage" not in report(Compacted(seen=5, dropped=2))
+
+
+def test_the_usage_report_is_the_view_after_the_hiding_and_the_threshold() -> None:
+    """**The tool's answer is the one the reports carry.**  It estimates the
+    projection the next request is sent — hidden messages out, annotations in —
+    and names the automatic threshold so "how full" can be read as "how close"."""
+    messages = [
+        system(),
+        Message(role="user", content="spent " * 500, mid="6.0"),
+        Message(role="assistant", content="old answer", mid="6.1"),
+        user("now"),
+    ]
+
+    whole = view_usage(messages, set(), 8192)
+    after = view_usage(messages, {"6.0"}, 8192)
+    assert after != whole, "the hidden message is not in the estimate"
+
+    text = usage_report(messages, {"6.0"}, prompt_window=8192, compact_at=0.9)
+    assert text == (
+        f"This turn's view: token usage ~{after}. The harness compacts "
+        "automatically at 90%."
+    )
+
+
+def test_the_usage_report_names_no_threshold_it_was_not_given() -> None:
+    """No window or no automatic pass is silence, not a made-up deadline."""
+    messages = [system(), user("now")]
+
+    no_window = usage_report(messages, set(), prompt_window=0, compact_at=0.9)
+    assert no_window.startswith("This turn's view: token usage ~")
+    assert "(" not in no_window and "%" not in no_window
+
+    off = usage_report(messages, set(), prompt_window=8192, compact_at=0)
+    assert "(" in off and "%" in off
+    assert "compacts automatically" not in off
 
 
 def test_the_report_names_the_pair_a_partial_selection_kept() -> None:

@@ -432,6 +432,10 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     table is this process's memory**, because the model must reach them and
     every model tool is a catalogue row: the hub asks this server for them, and
     `tool_load.autoload` keeps them loaded like any other.
+
+    **`context_usage` is the read half of the compaction decision**, and it is
+    here because the live view it measures is here: the model asks the turn it
+    is running how full it is, not the store's idea of the conversation.
     """
     async with Client(
         build_server(
@@ -450,6 +454,7 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
         "attach_image",
         "cancel_async",
         "check_async",
+        "context_usage",
         "model_get",
         "model_list",
         "model_remove",

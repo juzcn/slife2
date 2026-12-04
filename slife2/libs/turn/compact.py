@@ -40,8 +40,9 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from slife2.libs.turn.context import with_note
+from slife2.libs.turn.context import context_usage, with_note
 from slife2.libs.turn.messages import Message
+from slife2.libs.turn.tokens import estimate_turn_tokens
 
 
 class Refusal(Exception):
@@ -404,3 +405,55 @@ def report(result: Compacted, *, recorded: bool = True) -> str:
         f"{held} The turn log keeps every one of them, and the next turn starts "
         f"from the full conversation.{usage}"
     )
+
+
+def view_usage(
+    messages: Sequence[Message], hidden: Collection[str], prompt_window: int
+) -> str:
+    """The projected view's estimated size, as `context_usage` formats it.
+
+    **An estimate over the list the model is sent.**  A compaction hides
+    messages from the projection, not from the record, so no call has measured
+    the list that follows it; `estimate_turn_tokens` over the projected records
+    — the `[MESSAGE:…]` annotations included, because the next request carries
+    them — uses the rebuild answer's estimator and formatter on the list this
+    turn actually runs on.  The caller marks it `~`, which is the report's and
+    the tool's, not this function's.
+    """
+    shown = view(messages, hidden)
+    return context_usage(
+        estimate_turn_tokens([message.to_record() for message in shown]),
+        prompt_window,
+    )[0]
+
+
+def usage_report(
+    messages: Sequence[Message],
+    hidden: Collection[str],
+    *,
+    prompt_window: int,
+    compact_at: float,
+) -> str:
+    """What `context_usage` answers: how full this turn's view is, and when it
+    will be compacted for the model.
+
+    **One figure, the same one the reports carry.**  The model asks because it
+    wants to decide before the automatic pass; the answer is the estimate of the
+    view the next request carries (`view_usage`), not the last call's
+    measurement, so a batch of tool results the model just read is in it.  The
+    threshold is the harness's own (`agent.compact_at`, a fraction of the prompt
+    budget), so "how full" reads as "how close" without a second call.
+
+    No threshold is named when there is no window or the automatic pass is off:
+    a percentage of a window nobody declared means nothing, and a threshold
+    nobody set is not a deadline.
+    """
+    tokens = view_usage(messages, hidden, prompt_window)
+    report = (
+        f"This turn's view: token usage ~{tokens}."
+        if tokens
+        else "This turn's view has no token figure yet."
+    )
+    if prompt_window > 0 and compact_at > 0:
+        report += f" The harness compacts automatically at {compact_at:.0%}."
+    return report

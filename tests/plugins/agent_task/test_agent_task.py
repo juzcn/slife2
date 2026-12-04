@@ -71,6 +71,7 @@ from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
     CONTEXT_REBUILD,
+    CONTEXT_USAGE,
     TURN_COMPACT,
 )
 from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief
@@ -1840,7 +1841,7 @@ def tool_result(messages: list[Any], name: str) -> Any:
 
 
 def declaring_agent(reached: list[str]) -> FastMCP:
-    """The agent server's *declarations* for the four live-conversation tools.
+    """The agent server's *declarations* for the five live-conversation tools.
 
     The hub must advertise the names — a task's registry replaces their bodies
     and takes their declarations from the hub — and reaching one of these bodies
@@ -1863,6 +1864,11 @@ def declaring_agent(reached: list[str]) -> FastMCP:
     async def turn_compact(ctx: Context) -> str:
         reached.append(TURN_COMPACT)
         return "the agent's compaction"
+
+    @mcp.tool(name=CONTEXT_USAGE, meta=FOR_THE_MODEL)
+    async def context_usage(ctx: Context) -> str:
+        reached.append(CONTEXT_USAGE)
+        return "the agent's context usage"
 
     @mcp.tool(name=CONTEXT_REBUILD, meta=FOR_THE_MODEL)
     async def context_rebuild(ctx: Context) -> str:
@@ -2016,6 +2022,31 @@ async def test_a_task_compacts_itself_at_the_threshold(
         for message in built.messages()
     ), "an annotation is never written into the model's own words"
     assert window.handed and "done" in window.handed[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_a_task_reads_its_own_context_usage(store: Store, window: Window) -> None:
+    """**The status read is the task's own view, not the maker's.**  A task is
+    the other live turn on the conversation id the agent server would resolve;
+    leaving the read to the hub would measure a conversation this task is not
+    running.  The answer is the task's projection and its own threshold."""
+    reached: list[str] = []
+    hub = hub_declaring_them(reached)
+    async with hub:
+        built = build(
+            tool_turn(ToolCall(id="c1", name=CONTEXT_USAGE, arguments={})),
+            text_turn("done"),
+            hub=hub,
+            context=store,
+            window=window,
+        )
+        await start(built)
+        await settle(built)
+
+    assert reached == [], "the task reached the agent server's status read"
+    answer = tool_result(built.messages(), CONTEXT_USAGE)
+    assert "token usage ~" in str(answer.content)
+    assert "compacts automatically at" in str(answer.content)
 
 
 @pytest.mark.asyncio

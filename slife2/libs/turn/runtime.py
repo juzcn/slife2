@@ -434,23 +434,6 @@ def _rebuild_answer(
     )
 
 
-def _compact_report_usage(view: LiveView, prompt_window: int) -> str:
-    """The size of the view a compaction leaves, as `context_usage`'s text.
-
-    **An estimate, because nothing has measured the list.**  A compaction hides
-    messages from the projection, not from the record, so the next request is
-    the first to see the smaller list.  The report marks the figure `~`, and the
-    basis is the rebuild report's (`estimate_turn_tokens`), over the same
-    projection the model will be sent — the `[MESSAGE:…]` annotations included,
-    because the next request carries them.
-    """
-    shown = compact.view(view.messages, view.hidden)
-    return decisions.context_usage(
-        estimate_turn_tokens([message.to_record() for message in shown]),
-        prompt_window,
-    )[0]
-
-
 class TurnRuntime:
     """The peers, the model and the context calls one turn is built on."""
 
@@ -1281,7 +1264,7 @@ class TurnRuntime:
         **The returned figure is the view this leaves**, estimated after the
         hiding, not the last call's measurement: the selection changes what the
         next request carries and nothing has run yet to measure it.  The report
-        marks the figure `~` (`_compact_report_usage`).
+        marks the figure `~` (`compact.view_usage`).
         """
         if selection is None:
             raise compact.Refusal(compact.NO_SELECTION)
@@ -1301,7 +1284,10 @@ class TurnRuntime:
             view.compact_hold = True
             raise compact.Refusal(result.refused)
         view.compact_hold = result.dropped == 0 or bool(result.decision)
-        return replace(result, tokens=_compact_report_usage(view, prompt_window))
+        return replace(
+            result,
+            tokens=compact.view_usage(view.messages, view.hidden, prompt_window),
+        )
 
     async def apply_rebuild(
         self,

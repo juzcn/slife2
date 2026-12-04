@@ -28,7 +28,7 @@ from slife2.libs.model.base import StreamChatResult
 from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.events import ToolCallFinished, decode
 from slife2.libs.turn.messages import ToolCall, Usage
-from slife2.libs.turn.tools import CONTEXT_REBUILD, TURN_COMPACT
+from slife2.libs.turn.tools import CONTEXT_REBUILD, CONTEXT_USAGE, TURN_COMPACT
 from slife2.plugins.agent.server import build_server
 from slife2.plugins.context.server import build_server as build_context
 from slife2.plugins.toolhub.server import build_server as build_hub
@@ -254,6 +254,36 @@ async def run_turn(
                 {"agent": DEFAULT_AGENT, "prompt": "look something up"},
                 progress_handler=on_progress,
             )
+
+
+@pytest.mark.asyncio
+async def test_the_model_can_ask_how_full_its_view_is(tmp_path, monkeypatch) -> None:
+    """**The status read is the view's estimate, on demand.**
+
+    The model asks between a rebuild and a compaction; the answer is the
+    projection the next request carries — hidden messages out, annotations in —
+    and the threshold the harness will use, so the model can decide whether to
+    compact before that pass rather than carrying a figure in every request.
+    """
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over()
+    backend = FakeBackend(
+        calling(CONTEXT_USAGE, {}, "c1"),
+        answered("done"),
+    )
+
+    answer = await run_turn(cfg, backend, no_drop)
+
+    assert answer.data["text"] == "done"
+    final = backend.calls[-1][0]
+    results = [
+        message.content
+        for message in final
+        if message.role == "tool" and message.tool_call_id == "c1"
+    ]
+    assert results, "the answer is in the model's next request"
+    assert results[0].startswith("This turn's view: token usage ~")
+    assert "The harness compacts automatically at 90%." in results[0]
 
 
 @pytest.mark.asyncio

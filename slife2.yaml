@@ -368,6 +368,7 @@ tool_load:
     - _check_new_input
     - _turn_compact
     - _context_rebuild
+    - context_usage
     - skill_use
     - check_async
     - cancel_async
