@@ -1114,10 +1114,10 @@ Rules:
   input drops every pair whose arguments are not a selection. A recall nobody
   asked for is not a recall that found nothing.
 - **The reports are counts; the ids are the pair's arguments.** The rebuild
-  answers `kept K/M, recalled R/O, token usage ~N (P%)`, with `fitted` when the
-  prompt budget cut the oldest turns; the compaction reports how many messages
-  left and the view's own `token usage ~N (P%)`. A selection that cannot be
-  applied is the tool's error.
+  answers `kept K/M, recalled R/O, estimated token usage ~N (P%)`, with `fitted`
+  when the prompt budget cut the oldest turns; the compaction reports how many
+  messages left and the view's own `estimated token usage ~N (P%)`. A selection
+  that cannot be applied is the tool's error.
 - **Kept and recalled turns are joined by id, in time order, never reconciled.**
   `normalise_ids` collapses duplicates to their first position. **A keep-list
   naming no turn in hand is not a clear**: the explicit clear is

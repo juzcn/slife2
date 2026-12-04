@@ -995,11 +995,12 @@ def rebuild_report(
 
     **Three figures, in a fixed order.**  `kept K/M` is what survived of what the
     caller held (`M`), `recalled R/O` is what came back of the log outside the
-    context (`O`), and `token usage ~N (P%)` is `context_usage`'s text for the
-    rebuilt list — an estimate of the messages, not the provider's measured
-    count, which the `~` says.  The counts are the report's substance: `kept 0/5`
-    says a clear where `kept 0` alone reads as an empty history, and
-    `recalled 0/90` says the search had 90 turns to draw from.
+    context (`O`), and `estimated token usage ~N (P%)` is `context_usage`'s text
+    for the rebuilt list — an estimate of the messages, not the provider's
+    measured count, which the `~` and the word `estimated` both say.  The counts
+    are the report's substance: `kept 0/5` says a clear where `kept 0` alone
+    reads as an empty history, and `recalled 0/90` says the search had 90 turns
+    to draw from.
 
     **A failure is not this line.**  A selection that cannot be applied is the
     tool's error, carrying its reason; the agent reads it where it reads every
@@ -1017,7 +1018,7 @@ def rebuild_report(
     return (
         f"kept {kept}/{in_hand}{fit}, "
         f"recalled {recalled}/{outside}{note}, "
-        f"token usage ~{tokens}."
+        f"estimated token usage ~{tokens}."
     )
 
 

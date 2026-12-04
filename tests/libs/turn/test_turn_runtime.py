@@ -637,7 +637,7 @@ async def test_a_compaction_reports_the_view_it_leaves() -> None:
     )
     assert after < before, "the dropped message is not in the estimate"
     assert result.tokens == context_usage(after, 8192)[0]
-    assert report(result).endswith(f"Token usage ~{result.tokens}.")
+    assert report(result).endswith(f"Estimated token usage ~{result.tokens}.")
 
 
 def an_exchange_view() -> list[Message]:

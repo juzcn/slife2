@@ -374,11 +374,12 @@ def report(result: Compacted, *, recorded: bool = True) -> str:
 
     **The figure is the view's, and estimated.**  `tokens` is the size of the
     projection left after the selection, formatted like the rebuild's answer;
-    the `~` is the report's, because no call has measured the list the next
-    request carries.  A caller that did not estimate it leaves it silent.
+    the word `estimated` and the `~` are the report's, because no call has
+    measured the list the next request carries.  A caller that did not estimate
+    it leaves it silent.
     """
     subject = "turn" if recorded else "task"
-    usage = f" Token usage ~{result.tokens}." if result.tokens else ""
+    usage = f" Estimated token usage ~{result.tokens}." if result.tokens else ""
     if result.refused:
         return (
             f"No compaction: {result.refused}. The {subject} continues on its "

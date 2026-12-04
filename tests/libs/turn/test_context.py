@@ -82,7 +82,7 @@ def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
     assert "historical turns this turn runs on" in intent
     assert "kept K/M" in intent
     assert "recalled R/O" in intent
-    assert "token usage" in intent
+    assert "estimated `token usage`" in intent
     assert "your answer" not in intent, "the reply shape is the schema's"
 
     # **The rules are the schema's**, where both callers read them.
@@ -401,7 +401,7 @@ def test_a_rerank_status_rides_the_report() -> None:
     )
 
     assert report == (
-        "kept 2/2, recalled 0/10 (rerank failed), token usage ~1,000 (10.0%)."
+        "kept 2/2, recalled 0/10 (rerank failed), estimated token usage ~1,000 (10.0%)."
     )
 
 
@@ -423,7 +423,7 @@ def test_the_report_is_the_three_counts() -> None:
     }
 
     assert rebuild_report(**facts) == (
-        "kept 2/2, recalled 0/90, token usage ~1,000 (10.0%)."
+        "kept 2/2, recalled 0/90, estimated token usage ~1,000 (10.0%)."
     )
 
 
@@ -444,4 +444,4 @@ def test_the_changed_report_names_what_it_kept_of_and_recalled_from() -> None:
         tokens="1,653 (0.2%)",
     )
 
-    assert report == "kept 0/5, recalled 0/90, token usage ~1,653 (0.2%)."
+    assert report == "kept 0/5, recalled 0/90, estimated token usage ~1,653 (0.2%)."

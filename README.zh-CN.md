@@ -441,7 +441,7 @@ cli:
 
 对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；超过 `context.ceiling` 的选择会从最旧的一端裁掉，`fitted` 说明裁掉了多少轮。
 
-一轮超过该预算的 `agent.compact_at`（默认 0.9）时，会用 `_turn_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `token usage ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
+一轮超过该预算的 `agent.compact_at`（默认 0.9）时，会用 `_turn_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated token usage ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 
 `turn_list`、`turn_search`、`turn_read` 和 `turn_summarize` 用于浏览模型自己的历史。`turn_search`、`cabinet_search` 和 `tool_search` 共用一种回答形式：输入 `keywords` 和 `sentences`，输出 `results`、`best`、`confidence`、`browsed` 和 `limit`。
 

@@ -297,8 +297,8 @@ CONTEXT_REBUILD = "_context_rebuild"
 CONTEXT_REBUILD_TEXT = (
     "Rebuild the conversation's live context — the historical turns this turn "
     "runs on. The answer reports `kept K/M`, `recalled R/O` and the context's "
-    "`token usage`; a selection that cannot be applied is the tool's error, "
-    "with its reason."
+    "estimated `token usage`; a selection that cannot be applied is the tool's "
+    "error, with its reason."
 )
 
 #: The model's own read of how full its view is, and the threshold it will be
