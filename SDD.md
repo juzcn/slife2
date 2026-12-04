@@ -1114,10 +1114,10 @@ Rules:
   input drops every pair whose arguments are not a selection. A recall nobody
   asked for is not a recall that found nothing.
 - **The reports are counts; the ids are the pair's arguments.** The rebuild
-  answers `kept K/M, recalled R/O, estimated token usage ~N (P%)`, with `fitted`
-  when the prompt budget cut the oldest turns; the compaction reports how many
-  messages left and the view's own `estimated token usage ~N (P%)`. A selection
-  that cannot be applied is the tool's error.
+  answers `kept K/M, recalled R/O, estimated message tokens ~N (P%)`, with
+  `fitted` when the prompt budget cut the oldest turns; the compaction reports
+  how many messages left and the view's own `estimated message tokens ~N (P%)`.
+  A selection that cannot be applied is the tool's error.
 - **Kept and recalled turns are joined by id, in time order, never reconciled.**
   `normalise_ids` collapses duplicates to their first position. **A keep-list
   naming no turn in hand is not a clear**: the explicit clear is
@@ -1195,19 +1195,20 @@ already hid is already applied. A decision that fails or cannot be read compacts
 nothing and the turn continues (Appendix C); one that keeps everything, fails, or
 is refused stops the automated pass for the rest of the turn. The model can
 still call `_turn_compact`, and a later successful call resumes the pass. **The
-figure is on demand**: `context_usage` answers the last measured call's size and
-the `compact_at` threshold, so the model decides on the same number the automatic
-pass will.
+figure is on demand**: `context_usage` answers the last measured call's size —
+the whole request, tool schemas included — and the `compact_at` threshold, so
+the model decides on the same number the automatic pass will.
 
 **The rebuild is the durable edit; the compaction is the transient view.** A
 `_context_rebuild` call with `keep`/`recall` is a selection, applied as it came;
 a call missing either half is refused. Its pair carries the decision's arguments,
-and its answer reports the counts and an estimate of the context the turn runs on
-(`estimate_turn_tokens` plus `context_usage`), never a provider measurement. **The
-compaction's report carries the same estimate for the view it leaves**, taken
-after the hiding. A rebuild resets the compaction's view (`hidden` is cleared). A
-decision whose answer cannot be used leaves the turn on the context it had; a
-model's own selection that cannot be read is a tool error it corrects.
+and its answer reports the counts and an estimate of the messages the turn runs
+on (`estimate_turn_tokens` plus `context_usage`), never a provider measurement —
+the tool schemas are not in it. **The compaction's report carries the same
+estimate for the view it leaves**, taken after the hiding. A rebuild resets the
+compaction's view (`hidden` is cleared). A decision whose answer cannot be used
+leaves the turn on the context it had; a model's own selection that cannot be
+read is a tool error it corrects.
 
 **Why word-shaped queries.** On the live turn log, a sentence-shaped keyword
 query fired on 0 of 16 queries; a word-shaped query fired on 10 of 15 and found

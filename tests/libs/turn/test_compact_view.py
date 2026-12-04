@@ -258,8 +258,8 @@ def test_the_report_carries_the_view_estimate_it_was_handed() -> None:
     and a failed decision all say how full the view is now."""
     text = report(Compacted(seen=5, dropped=2, tokens="45,231 (25.1%)"))
 
-    assert text.endswith("Estimated token usage ~45,231 (25.1%).")
-    assert "Estimated token usage" not in report(Compacted(seen=5, dropped=2))
+    assert text.endswith("Estimated message tokens ~45,231 (25.1%).")
+    assert "Estimated message tokens" not in report(Compacted(seen=5, dropped=2))
 
 
 def test_view_usage_estimates_the_view_after_the_hiding() -> None:

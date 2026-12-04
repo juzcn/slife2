@@ -995,12 +995,14 @@ def rebuild_report(
 
     **Three figures, in a fixed order.**  `kept K/M` is what survived of what the
     caller held (`M`), `recalled R/O` is what came back of the log outside the
-    context (`O`), and `estimated token usage ~N (P%)` is `context_usage`'s text
-    for the rebuilt list — an estimate of the messages, not the provider's
-    measured count, which the `~` and the word `estimated` both say.  The counts
-    are the report's substance: `kept 0/5` says a clear where `kept 0` alone
-    reads as an empty history, and `recalled 0/90` says the search had 90 turns
-    to draw from.
+    context (`O`), and `estimated message tokens ~N (P%)` is `context_usage`'s
+    text for the rebuilt list — the sum of its messages, the system prompt among
+    them, not the provider's measured request.  **The tool schemas and the
+    wire's own overhead are not in it**: the selection changed the conversation,
+    and the measured figure that covers the whole request is the last call's
+    (`context_usage`, the tool).  The counts are the report's substance:
+    `kept 0/5` says a clear where `kept 0` alone reads as an empty history, and
+    `recalled 0/90` says the search had 90 turns to draw from.
 
     **A failure is not this line.**  A selection that cannot be applied is the
     tool's error, carrying its reason; the agent reads it where it reads every
@@ -1018,7 +1020,7 @@ def rebuild_report(
     return (
         f"kept {kept}/{in_hand}{fit}, "
         f"recalled {recalled}/{outside}{note}, "
-        f"estimated token usage ~{tokens}."
+        f"estimated message tokens ~{tokens}."
     )
 
 

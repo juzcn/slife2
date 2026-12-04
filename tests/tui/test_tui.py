@@ -1840,7 +1840,7 @@ async def test_the_rebuilds_answer_is_reported_under_the_prompt() -> None:
     about: the context the answer was written from, not a comment on how it
     went.  The counts and the estimate are the tool's own report.
     """
-    report = "kept 12/20, recalled 3/40, estimated token usage ~48,000 (4.8%)."
+    report = "kept 12/20, recalled 3/40, estimated message tokens ~48,000 (4.8%)."
     app = window(FakeAgentClient(rebuild_of(report)))
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")

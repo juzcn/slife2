@@ -82,7 +82,7 @@ def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
     assert "historical turns this turn runs on" in intent
     assert "kept K/M" in intent
     assert "recalled R/O" in intent
-    assert "estimated `token usage`" in intent
+    assert "estimated `message tokens`" in intent
     assert "your answer" not in intent, "the reply shape is the schema's"
 
     # **The rules are the schema's**, where both callers read them.
@@ -299,7 +299,7 @@ def test_the_live_decision_keeps_its_rules_in_the_schema() -> None:
 
     # The shared description: what the tool does and what it reports.
     assert "Drop messages from the view" in intent
-    assert "estimated `token usage`" in intent
+    assert "estimated `message tokens`" in intent
     assert "record and the live list keep every one" in intent
     assert "next turn starts from the full conversation" in intent
     assert "`_context_rebuild` edits the durable context" in intent
@@ -401,7 +401,7 @@ def test_a_rerank_status_rides_the_report() -> None:
     )
 
     assert report == (
-        "kept 2/2, recalled 0/10 (rerank failed), estimated token usage ~1,000 (10.0%)."
+        "kept 2/2, recalled 0/10 (rerank failed), estimated message tokens ~1,000 (10.0%)."
     )
 
 
@@ -423,7 +423,7 @@ def test_the_report_is_the_three_counts() -> None:
     }
 
     assert rebuild_report(**facts) == (
-        "kept 2/2, recalled 0/90, estimated token usage ~1,000 (10.0%)."
+        "kept 2/2, recalled 0/90, estimated message tokens ~1,000 (10.0%)."
     )
 
 
@@ -444,4 +444,4 @@ def test_the_changed_report_names_what_it_kept_of_and_recalled_from() -> None:
         tokens="1,653 (0.2%)",
     )
 
-    assert report == "kept 0/5, recalled 0/90, estimated token usage ~1,653 (0.2%)."
+    assert report == "kept 0/5, recalled 0/90, estimated message tokens ~1,653 (0.2%)."

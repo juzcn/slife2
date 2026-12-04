@@ -625,7 +625,7 @@ went.
 
 A turn over `agent.compact_at` (default 0.9) of that budget hides what it no
 longer needs from its own view with `_turn_compact`; the answer reports the
-view's remaining size as `estimated token usage ~N (P%)`, the log keeps
+view's remaining size as `estimated message tokens ~N (P%)`, the log keeps
 everything, and the next turn starts from the full conversation. The model can
 ask `context_usage` at any point for the last model call's measured token usage
 and the automatic threshold, instead of carrying a figure in every request.

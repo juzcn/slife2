@@ -382,7 +382,7 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
     assert report and report[0].startswith("Dropped 2 message(s)"), (
         "the assistant call and its result went together"
     )
-    assert "Estimated token usage ~" in report[0], (
+    assert "Estimated message tokens ~" in report[0], (
         "the report says how full the view is now, after the hiding"
     )
     assert finished[0].result_preview == report[0], (

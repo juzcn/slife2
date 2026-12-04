@@ -275,9 +275,10 @@ TURN_COMPACT = "_turn_compact"
 #: template.
 TURN_COMPACT_TEXT = (
     "Drop messages from the view the turn running's later calls are sent. The "
-    "answer says how many left the view and the view's estimated `token usage`; "
-    "the record and the live list keep every one, and the next turn starts from "
-    "the full conversation. `_context_rebuild` edits the durable context instead."
+    "answer says how many left the view and the view's estimated `message "
+    "tokens`; the record and the live list keep every one, and the next turn "
+    "starts from the full conversation. `_context_rebuild` edits the durable "
+    "context instead."
 )
 
 #: The durable counterpart of `_turn_compact`: the tool that edits the
@@ -297,8 +298,8 @@ CONTEXT_REBUILD = "_context_rebuild"
 CONTEXT_REBUILD_TEXT = (
     "Rebuild the conversation's live context — the historical turns this turn "
     "runs on. The answer reports `kept K/M`, `recalled R/O` and the context's "
-    "estimated `token usage`; a selection that cannot be applied is the tool's "
-    "error, with its reason."
+    "estimated `message tokens`; a selection that cannot be applied is the "
+    "tool's error, with its reason."
 )
 
 #: The model's own read of how full its view is, and the threshold it will be
@@ -311,9 +312,10 @@ CONTEXT_USAGE = "context_usage"
 #: The model-facing description of `context_usage`: when to ask.  A call takes
 #: no arguments, so the description is the whole of its interface.
 CONTEXT_USAGE_TEXT = (
-    "Report the last model call's measured token usage, its share of the prompt "
-    "budget, and the fraction at which the harness compacts automatically. Call "
-    "it when deciding whether to run `_turn_compact` early."
+    "Report the last model call's measured token usage — the whole request, "
+    "tool schemas included — its share of the prompt budget, and the fraction "
+    "at which the harness compacts automatically. Call it when deciding "
+    "whether to run `_turn_compact` early."
 )
 
 #: **The tools that act on a live turn's own message list.**  They are the five
