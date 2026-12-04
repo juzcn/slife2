@@ -248,6 +248,18 @@ def test_the_report_names_the_record() -> None:
     assert "Nothing dropped" in report(Compacted(seen=4, dropped=0))
 
 
+def test_the_report_carries_the_view_estimate_it_was_handed() -> None:
+    """**The figure is the view's, and the report marks it an estimate.**  The
+    compaction itself measures nothing; `apply_compaction` estimates the
+    projection it leaves and hands the text in, so this function only decides
+    where it is written — after whatever the selection did, so a drop, a keep
+    and a failed decision all say how full the view is now."""
+    text = report(Compacted(seen=5, dropped=2, tokens="45,231 (25.1%)"))
+
+    assert text.endswith("Token usage ~45,231 (25.1%).")
+    assert "Token usage" not in report(Compacted(seen=5, dropped=2))
+
+
 def test_the_report_names_the_pair_a_partial_selection_kept() -> None:
     """A drop beside a half-named exchange reports both, so the pair's
     survival is not read as a failed drop."""

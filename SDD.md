@@ -1116,7 +1116,8 @@ Rules:
 - **The reports are counts; the ids are the pair's arguments.** The rebuild
   answers `kept K/M, recalled R/O, token usage ~N (P%)`, with `fitted` when the
   prompt budget cut the oldest turns; the compaction reports how many messages
-  left. A selection that cannot be applied is the tool's error.
+  left and the view's own `token usage ~N (P%)`. A selection that cannot be
+  applied is the tool's error.
 - **Kept and recalled turns are joined by id, in time order, never reconciled.**
   `normalise_ids` collapses duplicates to their first position. **A keep-list
   naming no turn in hand is not a clear**: the explicit clear is
@@ -1199,10 +1200,11 @@ still call `_turn_compact`, and a later successful call resumes the pass.
 `_context_rebuild` call with `keep`/`recall` is a selection, applied as it came;
 a call missing either half is refused. Its pair carries the decision's arguments,
 and its answer reports the counts and an estimate of the context the turn runs on
-(`estimate_turn_tokens` plus `context_usage`), never a provider measurement. A
-rebuild resets the compaction's view (`hidden` is cleared). A decision whose
-answer cannot be used leaves the turn on the context it had; a model's own
-selection that cannot be read is a tool error it corrects.
+(`estimate_turn_tokens` plus `context_usage`), never a provider measurement. **The
+compaction's report carries the same estimate for the view it leaves**, taken
+after the hiding. A rebuild resets the compaction's view (`hidden` is cleared). A
+decision whose answer cannot be used leaves the turn on the context it had; a
+model's own selection that cannot be read is a tool error it corrects.
 
 **Why word-shaped queries.** On the live turn log, a sentence-shaped keyword
 query fired on 0 of 16 queries; a word-shaped query fired on 10 of 15 and found

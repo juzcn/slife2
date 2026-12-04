@@ -624,8 +624,9 @@ The budget is the prompt budget (the window minus `max_tokens`); a selection ove
 went.
 
 A turn over `agent.compact_at` (default 0.9) of that budget hides what it no
-longer needs from its own view with `_turn_compact`; the log keeps everything,
-and the next turn starts from the full conversation.
+longer needs from its own view with `_turn_compact`; the answer reports the
+view's remaining size as `token usage ~N (P%)`, the log keeps everything, and
+the next turn starts from the full conversation.
 
 `turn_list`, `turn_search`, `turn_read` and `turn_summarize` browse the model's
 own history. `turn_search`, `cabinet_search` and `tool_search` share one answer

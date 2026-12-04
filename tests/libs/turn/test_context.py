@@ -299,6 +299,7 @@ def test_the_live_decision_keeps_its_rules_in_the_schema() -> None:
 
     # The shared description: what the tool does and what it reports.
     assert "Drop messages from the view" in intent
+    assert "estimated `token usage`" in intent
     assert "record and the live list keep every one" in intent
     assert "next turn starts from the full conversation" in intent
     assert "`_context_rebuild` edits the durable context" in intent

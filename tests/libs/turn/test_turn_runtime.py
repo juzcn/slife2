@@ -23,8 +23,11 @@ from slife2.libs.host.config import (
 )
 from slife2.libs.plugin.protocol import UnreadableAnswer, unreadable
 from slife2.libs.turn.compact import report
+from slife2.libs.turn.compact import view as compact_view
+from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.messages import Message, ToolCall, Usage
 from slife2.libs.turn.runtime import ModelRef, TurnRuntime, measured_tokens
+from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import ToolRegistry
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
@@ -589,6 +592,52 @@ async def test_a_model_selection_is_read_by_the_selector_parser() -> None:
 
     assert (result.dropped, result.refused) == (1, "")
     assert hidden == {"6.0"}
+
+
+class View:
+    """The mutable state `apply_compaction` edits, as `LiveView` spells it."""
+
+    def __init__(self, messages: list[Message]) -> None:
+        self.messages = messages
+        self.turn_ids: list[int] = []
+        self.covered = 0
+        self.hidden: set[str] = set()
+        self.compact_hold = False
+        self.compact_at = 0.9
+        self.rebuilt = False
+
+
+async def test_a_compaction_reports_the_view_it_leaves() -> None:
+    """**The report's figure is estimated after the hiding.**  A compaction
+    changes what the next request carries and no model call has measured that
+    list; the estimate is over the projection the model will be sent, so the
+    dropped message is not in it and the annotations are."""
+    state = View(
+        [
+            Message(role="system", content="sys"),
+            Message(role="user", content="spent " * 500, mid="6.0"),
+            Message(role="assistant", content="old answer", mid="6.1"),
+            Message(role="user", content="now"),
+        ]
+    )
+    before = estimate_turn_tokens([message.to_record() for message in state.messages])
+
+    result = await wired(Store()).apply_compaction(
+        IDENTITY,
+        state,
+        REF.reference,
+        selection=["6.0"],
+        context_tokens=600,
+        prompt_window=8192,
+    )
+
+    assert result.dropped == 1
+    after = estimate_turn_tokens(
+        [message.to_record() for message in compact_view(state.messages, state.hidden)]
+    )
+    assert after < before, "the dropped message is not in the estimate"
+    assert result.tokens == context_usage(after, 8192)[0]
+    assert report(result).endswith(f"Token usage ~{result.tokens}.")
 
 
 def an_exchange_view() -> list[Message]:

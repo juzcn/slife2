@@ -95,6 +95,12 @@ class Compacted:
     #: kept whole and the other ids the model named are still applied, because
     #: the pair's own decision is the only one the model left unstated.
     held: list[list[str]] = field(default_factory=list)
+    #: The view's size after the selection was applied, as `context_usage`
+    #: formats it (`"45,231 (25.1%)"`); `""` when the caller did not estimate
+    #: it.  **An estimate, and the report's `~` says so**: a compaction hides
+    #: messages from the projection, so no model call has measured the list the
+    #: next request will carry.
+    tokens: str = ""
 
 
 def opening(messages: Sequence[Message]) -> int | None:
@@ -364,27 +370,37 @@ def report(result: Compacted, *, recorded: bool = True) -> str:
     **A half-named exchange is reported beside the drops it did not stop.**  The
     selection applied everything else; a report that said only "Dropped N"
     would leave the pair's survival unexplained.
+
+    **The figure is the view's, and estimated.**  `tokens` is the size of the
+    projection left after the selection, formatted like the rebuild's answer;
+    the `~` is the report's, because no call has measured the list the next
+    request carries.  A caller that did not estimate it leaves it silent.
     """
     subject = "turn" if recorded else "task"
+    usage = f" Token usage ~{result.tokens}." if result.tokens else ""
     if result.refused:
         return (
             f"No compaction: {result.refused}. The {subject} continues on its "
-            "full view."
+            f"full view.{usage}"
         )
     if result.decision:
         return (
             f"No compaction: the selector did not answer ({result.decision}). "
-            f"The {subject} continues on the full context."
+            f"The {subject} continues on the full context.{usage}"
         )
     held = _held_note(result.held)
     if not result.dropped:
-        return f"Nothing dropped: the {subject} keeps all {result.seen} messages.{held}"
+        return (
+            f"Nothing dropped: the {subject} keeps all {result.seen} messages."
+            f"{held}{usage}"
+        )
     if not recorded:
         return (
-            f"Dropped {result.dropped} message(s) from this task's model context.{held}"
+            f"Dropped {result.dropped} message(s) from this task's model context."
+            f"{held}{usage}"
         )
     return (
         f"Dropped {result.dropped} message(s) from this turn's model context."
         f"{held} The turn log keeps every one of them, and the next turn starts "
-        "from the full conversation."
+        f"from the full conversation.{usage}"
     )

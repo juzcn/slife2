@@ -275,9 +275,9 @@ TURN_COMPACT = "_turn_compact"
 #: template.
 TURN_COMPACT_TEXT = (
     "Drop messages from the view the turn running's later calls are sent. The "
-    "answer says how many left the view; the record and the live list keep "
-    "every one, and the next turn starts from the full conversation. "
-    "`_context_rebuild` edits the durable context instead."
+    "answer says how many left the view and the view's estimated `token usage`; "
+    "the record and the live list keep every one, and the next turn starts from "
+    "the full conversation. `_context_rebuild` edits the durable context instead."
 )
 
 #: The durable counterpart of `_turn_compact`: the tool that edits the
