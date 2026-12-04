@@ -258,17 +258,24 @@ async def run_turn(
 
 @pytest.mark.asyncio
 async def test_the_model_can_ask_how_full_its_view_is(tmp_path, monkeypatch) -> None:
-    """**The status read is the view's estimate, on demand.**
+    """**The status read is the last call's measurement, on demand.**
 
     The model asks between a rebuild and a compaction; the answer is the
-    projection the next request carries — hidden messages out, annotations in —
-    and the threshold the harness will use, so the model can decide whether to
-    compact before that pass rather than carrying a figure in every request.
+    provider's own figure for the last completed call — not an estimate of the
+    next request — and the threshold the harness will use, so the model decides
+    on the same number the automatic pass will rather than carrying a figure in
+    every request.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     cfg = config_over()
+    first = calling(CONTEXT_USAGE, {}, "c1")
     backend = FakeBackend(
-        calling(CONTEXT_USAGE, {}, "c1"),
+        replace(
+            first,
+            result=replace(
+                first.result, usage=Usage(prompt_tokens=500, completion_tokens=100)
+            ),
+        ),
         answered("done"),
     )
 
@@ -282,8 +289,10 @@ async def test_the_model_can_ask_how_full_its_view_is(tmp_path, monkeypatch) -> 
         if message.role == "tool" and message.tool_call_id == "c1"
     ]
     assert results, "the answer is in the model's next request"
-    assert results[0].startswith("This turn's view: token usage ~")
-    assert "The harness compacts automatically at 90%." in results[0]
+    assert without_id(results[0]) == (
+        "Last model call: token usage 600 (0.1%). The harness compacts "
+        "automatically at 90%."
+    )
 
 
 @pytest.mark.asyncio

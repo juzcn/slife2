@@ -2026,15 +2026,21 @@ async def test_a_task_compacts_itself_at_the_threshold(
 
 @pytest.mark.asyncio
 async def test_a_task_reads_its_own_context_usage(store: Store, window: Window) -> None:
-    """**The status read is the task's own view, not the maker's.**  A task is
-    the other live turn on the conversation id the agent server would resolve;
-    leaving the read to the hub would measure a conversation this task is not
-    running.  The answer is the task's projection and its own threshold."""
+    """**The status read is the task's own last measurement.**
+
+    A task is the other live turn on the conversation id the agent server would
+    resolve; leaving the read to the hub would measure a conversation this task
+    is not running.  The answer is the task's own loop's `total_tokens` and its
+    own threshold, not an estimate.
+    """
     reached: list[str] = []
     hub = hub_declaring_them(reached)
     async with hub:
         built = build(
-            tool_turn(ToolCall(id="c1", name=CONTEXT_USAGE, arguments={})),
+            tool_turn(
+                ToolCall(id="c1", name=CONTEXT_USAGE, arguments={}),
+                usage=Usage(prompt_tokens=500, completion_tokens=100),
+            ),
             text_turn("done"),
             hub=hub,
             context=store,
@@ -2045,8 +2051,10 @@ async def test_a_task_reads_its_own_context_usage(store: Store, window: Window) 
 
     assert reached == [], "the task reached the agent server's status read"
     answer = tool_result(built.messages(), CONTEXT_USAGE)
-    assert "token usage ~" in str(answer.content)
-    assert "compacts automatically at" in str(answer.content)
+    assert without_id(answer.content) == (
+        "Last model call: token usage 600 (0.1%). The harness compacts "
+        "automatically at 90%."
+    )
 
 
 @pytest.mark.asyncio

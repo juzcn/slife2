@@ -262,10 +262,11 @@ def test_the_report_carries_the_view_estimate_it_was_handed() -> None:
     assert "Token usage" not in report(Compacted(seen=5, dropped=2))
 
 
-def test_the_usage_report_is_the_view_after_the_hiding_and_the_threshold() -> None:
-    """**The tool's answer is the one the reports carry.**  It estimates the
-    projection the next request is sent — hidden messages out, annotations in —
-    and names the automatic threshold so "how full" can be read as "how close"."""
+def test_view_usage_estimates_the_view_after_the_hiding() -> None:
+    """**The report's figure is an estimate because it has to be.**  A
+    compaction hides messages from the projection, not from the record, so no
+    call has measured the list the next request carries; the hidden message is
+    out of the estimate and the annotations the request carries are in it."""
     messages = [
         system(),
         Message(role="user", content="spent " * 500, mid="6.0"),
@@ -277,24 +278,28 @@ def test_the_usage_report_is_the_view_after_the_hiding_and_the_threshold() -> No
     after = view_usage(messages, {"6.0"}, 8192)
     assert after != whole, "the hidden message is not in the estimate"
 
-    text = usage_report(messages, {"6.0"}, prompt_window=8192, compact_at=0.9)
+
+def test_the_usage_report_is_the_last_measurement_and_the_threshold() -> None:
+    """**A measurement, not an estimate.**  The tool answers with the provider's
+    own figure for the last completed call — the one the automatic pass compares
+    — and names the threshold it will be judged by."""
+    text = usage_report(600, 8192, compact_at=0.9)
+
     assert text == (
-        f"This turn's view: token usage ~{after}. The harness compacts "
+        "Last model call: token usage 600 (7.3%). The harness compacts "
         "automatically at 90%."
     )
 
 
-def test_the_usage_report_names_no_threshold_it_was_not_given() -> None:
-    """No window or no automatic pass is silence, not a made-up deadline."""
-    messages = [system(), user("now")]
-
-    no_window = usage_report(messages, set(), prompt_window=0, compact_at=0.9)
-    assert no_window.startswith("This turn's view: token usage ~")
-    assert "(" not in no_window and "%" not in no_window
-
-    off = usage_report(messages, set(), prompt_window=8192, compact_at=0)
-    assert "(" in off and "%" in off
-    assert "compacts automatically" not in off
+def test_the_usage_report_names_no_figure_or_threshold_it_was_not_given() -> None:
+    """A provider that reported nothing and a window nobody declared are
+    silence, not a zero and not a made-up deadline."""
+    assert usage_report(0, 8192, compact_at=0.9) == (
+        "The last model call reported no token usage. The harness compacts "
+        "automatically at 90%."
+    )
+    assert "compacts automatically" not in usage_report(600, 8192, compact_at=0)
+    assert usage_report(600, 0, compact_at=0) == ("Last model call: token usage 600.")
 
 
 def test_the_report_names_the_pair_a_partial_selection_kept() -> None:

@@ -1195,9 +1195,9 @@ already hid is already applied. A decision that fails or cannot be read compacts
 nothing and the turn continues (Appendix C); one that keeps everything, fails, or
 is refused stops the automated pass for the rest of the turn. The model can
 still call `_turn_compact`, and a later successful call resumes the pass. **The
-figure is on demand**: `context_usage` answers the view's estimate and the
-`compact_at` threshold, so the model can decide before the automatic pass
-without the harness carrying a per-call note in the conversation.
+figure is on demand**: `context_usage` answers the last measured call's size and
+the `compact_at` threshold, so the model decides on the same number the automatic
+pass will.
 
 **The rebuild is the durable edit; the compaction is the transient view.** A
 `_context_rebuild` call with `keep`/`recall` is a selection, applied as it came;

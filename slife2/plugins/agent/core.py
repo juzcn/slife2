@@ -2808,9 +2808,10 @@ class AgentCore:
         bar shows the last measured call and the reports carry an estimate after
         a rebuild or compaction; between them the model had no way to know how
         close it was to the automatic threshold.  It asks here instead, and the
-        answer is the estimate of the view the next request carries — the same
-        `compact.view_usage` the two reports use — plus the threshold it will be
-        compacted at.
+        answer is the last completed call's own `total_tokens` — the same figure
+        the bar shows and `compact.due` compares — plus the threshold it will be
+        compacted at.  **Not an estimate**: a measurement is what the threshold
+        acts on, so the model decides on the same number the harness will.
 
         **The same live-turn rule as the other live tools.**  A call from
         another turn on this conversation is not this turn's, and a missing
@@ -2825,10 +2826,10 @@ class AgentCore:
         caller = turn_of(request_meta(ctx))
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to measure."
+        last = loop.live.last_usage.total_tokens if loop.live is not None else 0
         return compact.usage_report(
-            loop.messages,
-            loop.hidden,
-            prompt_window=loop.turn_prompt_window,
+            last,
+            loop.turn_prompt_window,
             compact_at=loop.compact_at,
         )
 

@@ -774,16 +774,17 @@ def build_server(
             return compact.report(result, recorded=False)
 
         async def context_usage(_arguments: dict[str, Any]) -> str:
-            """The task's own view and budget, never the maker's conversation.
+            """The task's own last measured call, never the maker's conversation.
 
-            The estimate is the task's projection, so it counts what this turn's
-            next call will carry; the agent server's body would read the maker's
-            loop, the other live turn on the same conversation id.
+            The figure is this loop's own `total_tokens` — the number the task's
+            automatic threshold compares — and it is a measurement, not an
+            estimate; the agent server's body would read the maker's loop, the
+            other live turn on the same conversation id.
             """
+            last = turn.live.last_usage.total_tokens if turn.live is not None else 0
             return compact.usage_report(
-                turn.messages,
-                turn.hidden,
-                prompt_window=turn.prompt_window,
+                last,
+                turn.prompt_window,
                 compact_at=turn.compact_at,
             )
 

@@ -83,7 +83,7 @@ The marker on a message says where it came from; reply with the tool named besid
 - `[TURN:{…}]` records when a past turn ran.
 - A turn that could not go on ends with `[TURN-FAILED:{"by":"harness","error":…}]`: the harness stopped it, not you.
 - A tool failure is a tool result; the turn continues.
-- No context figure rides the prompt; `context_usage` estimates the view the next request carries and names the automatic compaction threshold.
+- No context figure rides the prompt; `context_usage` reports the last model call's measured token usage and the automatic compaction threshold.
 
 ## Working rules
 

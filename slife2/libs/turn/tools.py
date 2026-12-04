@@ -304,17 +304,16 @@ CONTEXT_REBUILD_TEXT = (
 #: The model's own read of how full its view is, and the threshold it will be
 #: compacted at.  **A read, not a decision tool**: nothing calls it but the
 #: model, it has no automatic pass, and its answer writes nothing.  The figure
-#: is the same estimate the rebuild and compaction reports carry, so the model
-#: reads one number wherever it asks.
+#: is the provider's own measurement, the one the status bar and the automatic
+#: pass read; the reports' `~` figures cover the views no call has measured.
 CONTEXT_USAGE = "context_usage"
 
 #: The model-facing description of `context_usage`: when to ask.  A call takes
 #: no arguments, so the description is the whole of its interface.
 CONTEXT_USAGE_TEXT = (
-    "Report how full this turn's context is: an estimate of the view the next "
-    "request carries, its share of the prompt budget, and the fraction at which "
-    "the harness compacts automatically. Call it when deciding whether to run "
-    "`_turn_compact` early."
+    "Report the last model call's measured token usage, its share of the prompt "
+    "budget, and the fraction at which the harness compacts automatically. Call "
+    "it when deciding whether to run `_turn_compact` early."
 )
 
 #: **The tools that act on a live turn's own message list.**  They are the five
