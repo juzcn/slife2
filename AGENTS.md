@@ -20,6 +20,7 @@ Tool schemas are in the catalogue. Names take these forms: built-ins (`turn_read
 | Peers | `peer_agent_send_message`, `peer_agent_task_response`, `peer_agent_continue_task`, `peer_agent_cancel_task`, `peer_agent_list`, `peer_agent_task_list`, `peer_agent_broadcast`, `peer_agent_group_set`, `peer_agent_group_list`, `peer_agent_group_member_list`, `peer_agent_group_remove`, `peer_agent_group_leave`, `peer_agent_group_send_message` |
 | Agent tasks | `agent_task_start`, `agent_task_status`, `agent_task_list`, `agent_task_cancel` |
 | Background | `check_async`, `cancel_async` |
+| Context | `context_usage` |
 | Plan | `plan_write` |
 | Media | `attach_image`, `generate_image`, `generate_video`, `text_to_speech`, `transcribe_audio`, `expose_local_image`, `unexpose_local_image` |
 | Skills | `skill_use`, `skill_draft`, `skill_list`, `skill_set`, `skill_edit`, `skill_remove`, `skill_set_enabled` |
@@ -82,6 +83,7 @@ The marker on a message says where it came from; reply with the tool named besid
 - `[TURN:{…}]` records when a past turn ran.
 - A turn that could not go on ends with `[TURN-FAILED:{"by":"harness","error":…}]`: the harness stopped it, not you.
 - A tool failure is a tool result; the turn continues.
+- No context figure rides the prompt; `context_usage` estimates the view the next request carries and names the automatic compaction threshold.
 
 ## Working rules
 
