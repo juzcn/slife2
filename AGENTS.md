@@ -22,7 +22,7 @@ Tool schemas are in the catalogue. Names take these forms: built-ins (`turn_read
 | Background | `check_async`, `cancel_async` |
 | Context | `context_usage` |
 | Plan | `plan_write` |
-| Media | `attach_image`, `generate_image`, `generate_video`, `text_to_speech`, `transcribe_audio`, `expose_local_image`, `unexpose_local_image` |
+| Media | `attach_image`, `generate_image`, `generate_video`, `text_to_speech`, `transcribe_audio`, `expose_local_file`, `unexpose_local_file` |
 | Skills | `skill_use`, `skill_draft`, `skill_list`, `skill_set`, `skill_edit`, `skill_remove`, `skill_set_enabled` |
 | Jobs | `job_list`, `job_read`, `job_set`, `job_remove`, `job_run`, `job__<name>` |
 | Schedule | `schedule_set`, `schedule_remove`, `schedule_list`, `schedule_runs`, `schedule_run_now`, `schedule_run_skip` |

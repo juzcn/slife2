@@ -702,13 +702,13 @@ PLUGINS: tuple[Plugin, ...] = (
     # is the one plugin here that serves a second HTTP route beside its MCP
     # endpoint, because the far end fetches `/share/<token>` through the tunnel.
     # Its settings are the `file-tunnel:` section; it identifies itself by
-    # `expose_local_image`, the tool it exists for and the one a config is most
+    # `expose_local_file`, the tool it exists for and the one a config is most
     # likely to have been set up to use.
     Plugin(
         key="file-tunnel",
         module="slife2.plugins.file_tunnel.server",
         name="slife2-file-tunnel",
-        probe="expose_local_image",
+        probe="expose_local_file",
         port=24038,
     ),
     # The terminal's own inbox: where a channel hands a message so that the

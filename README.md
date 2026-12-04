@@ -767,12 +767,12 @@ than its result.
 `slife2-file-tunnel` publishes a local file at a public HTTPS URL:
 
 ```text
-expose_local_image(path)      -> https://<tunnel>/share/<token>
-unexpose_local_image(token)   -> the URL stops working
+expose_local_file(path)      -> https://<tunnel>/share/<token>
+unexpose_local_file(token)   -> the URL stops working
 ```
 
 The file is served from its original location. A link stops working when the file
-changes, when `unexpose_local_image` is called, or when the process exits. A share
+changes, when `unexpose_local_file` is called, or when the process exits. A share
 outlives the turn that created it. Private keys, `.env` files, and saved
 passwords are refused by name. `path` is an absolute path, or one relative to the
 data directory — where the agent's own tools run.

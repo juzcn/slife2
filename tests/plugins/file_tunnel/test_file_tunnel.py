@@ -266,7 +266,7 @@ async def fetch_live(port: int, path: str) -> httpx2.Response:
 
 
 def exposed_url(answer: dict[str, Any]) -> str:
-    """The URL out of what `expose_local_image` answers."""
+    """The URL out of what `expose_local_file` answers."""
     url = answer["url"]
     assert isinstance(url, str)
     return url
@@ -285,12 +285,12 @@ async def test_the_two_tools_are_the_models_and_the_third_is_not() -> None:
         listed = {tool.name: tool for tool in await client.list_tools()}
 
     assert set(listed) == {
-        "expose_local_image",
-        "unexpose_local_image",
+        "expose_local_file",
+        "unexpose_local_file",
         "tunnel_status",
     }
-    assert for_the_model(listed["expose_local_image"].meta)
-    assert for_the_model(listed["unexpose_local_image"].meta)
+    assert for_the_model(listed["expose_local_file"].meta)
+    assert for_the_model(listed["unexpose_local_file"].meta)
     assert not for_the_model(listed["tunnel_status"].meta)
 
 
@@ -301,7 +301,7 @@ async def test_the_description_of_an_exposure_says_what_really_ends_it() -> None
     It promised the URL stops being served "if the file changes or when the
     conversation ends", and nothing implements the second half: the registry is
     process-lifetime and keyed by a token that no conversation owns, and only
-    `unexpose_local_image` or the process exiting takes an entry out of it.  So
+    `unexpose_local_file` or the process exiting takes an entry out of it.  So
     a model told this leaves a public URL live for the rest of the run, believing
     the one thing that would have cleaned it up is the conversation ending — and
     the file it published is the sort of thing this guard list exists to keep in
@@ -311,10 +311,10 @@ async def test_the_description_of_an_exposure_says_what_really_ends_it() -> None
     async with Client(server_for()) as client:
         listed = {tool.name: tool for tool in await client.list_tools()}
 
-    description = listed["expose_local_image"].description or ""
+    description = listed["expose_local_file"].description or ""
     assert "when the conversation ends" not in description
     assert "slife2 is running" in description
-    assert "unexpose_local_image" in description
+    assert "unexpose_local_file" in description
 
 
 # --- exposing -----------------------------------------------------------------
@@ -326,11 +326,11 @@ async def test_exposing_answers_with_a_public_url(tmp_path: Path) -> None:
     picture.write_bytes(b"png-bytes")
 
     async with Client(server_for()) as client:
-        answer = await ask_json(client, "expose_local_image", path=str(picture))
+        answer = await ask_json(client, "expose_local_file", path=str(picture))
 
     assert answer["file"] == "photo.png"
     assert exposed_url(answer).startswith("https://tunnel.test/share/")
-    # The token is the URL's last part and the key `unexpose_local_image` takes,
+    # The token is the URL's last part and the key `unexpose_local_file` takes,
     # so it is answered as a field of its own rather than left to be cut out.
     assert answer["token"] == exposed_url(answer).rsplit("/", 1)[-1]
     assert len(answer["token"]) == 30
@@ -349,7 +349,7 @@ async def test_an_inherited_url_refuses_to_expose(tmp_path: Path) -> None:
 
     async with Client(server_for(FakeTunnel(inherited=True))) as client:
         with pytest.raises(ToolError, match="403"):
-            await ask_json(client, "expose_local_image", path=str(picture))
+            await ask_json(client, "expose_local_file", path=str(picture))
 
 
 @pytest.mark.asyncio
@@ -366,7 +366,7 @@ async def test_a_relative_path_is_the_models_working_directory() -> None:
     picture.write_bytes(b"png-bytes")
 
     async with Client(server_for()) as client:
-        answer = await ask_json(client, "expose_local_image", path="relative.png")
+        answer = await ask_json(client, "expose_local_file", path="relative.png")
 
     assert answer["file"] == "relative.png"
 
@@ -380,8 +380,8 @@ async def test_the_same_file_twice_is_the_same_link(tmp_path: Path) -> None:
     picture.write_bytes(b"png-bytes")
 
     async with Client(server_for()) as client:
-        first = await ask_json(client, "expose_local_image", path=str(picture))
-        second = await ask_json(client, "expose_local_image", path=str(picture))
+        first = await ask_json(client, "expose_local_file", path=str(picture))
+        second = await ask_json(client, "expose_local_file", path=str(picture))
 
     assert exposed_url(first) == exposed_url(second)
 
@@ -393,9 +393,9 @@ async def test_a_changed_file_gets_a_new_link(tmp_path: Path) -> None:
     picture = tmp_path / "photo.png"
     picture.write_bytes(b"one")
     async with Client(server_for()) as client:
-        first = await ask_json(client, "expose_local_image", path=str(picture))
+        first = await ask_json(client, "expose_local_file", path=str(picture))
         picture.write_bytes(b"two, and longer")
-        second = await ask_json(client, "expose_local_image", path=str(picture))
+        second = await ask_json(client, "expose_local_file", path=str(picture))
 
     assert exposed_url(first) != exposed_url(second)
 
@@ -405,7 +405,7 @@ async def test_a_missing_file_is_refused() -> None:
     async with Client(server_for()) as client:
         with pytest.raises(ToolError, match="no file at"):
             await client.call_tool(
-                "expose_local_image",
+                "expose_local_file",
                 {"path": str(Path("nowhere") / "absent.png")},
                 meta=conversation_meta("jack"),
             )
@@ -416,7 +416,7 @@ async def test_a_directory_is_refused(tmp_path: Path) -> None:
     async with Client(server_for()) as client:
         with pytest.raises(ToolError, match="directory, not a file"):
             await client.call_tool(
-                "expose_local_image",
+                "expose_local_file",
                 {"path": str(tmp_path)},
                 meta=conversation_meta("jack"),
             )
@@ -432,7 +432,7 @@ async def test_a_private_credential_is_refused(tmp_path: Path) -> None:
     async with Client(server_for()) as client:
         with pytest.raises(ToolError, match="private credential"):
             await client.call_tool(
-                "expose_local_image",
+                "expose_local_file",
                 {"path": str(secret)},
                 meta=conversation_meta("jack"),
             )
@@ -446,7 +446,7 @@ async def test_a_dotenv_is_refused(tmp_path: Path) -> None:
     async with Client(server_for()) as client:
         with pytest.raises(ToolError, match="private credential"):
             await client.call_tool(
-                "expose_local_image", {"path": str(env)}, meta=conversation_meta("jack")
+                "expose_local_file", {"path": str(env)}, meta=conversation_meta("jack")
             )
 
 
@@ -456,7 +456,7 @@ async def test_the_credential_guard_reads_the_path_that_will_be_served(
 ) -> None:
     """A harmless name must not launder the file it points at.
 
-    `expose_local_image` registers and serves `str(target.resolve())`, so a
+    `expose_local_file` registers and serves `str(target.resolve())`, so a
     symlink (`photo.png` → `~/.ssh/id_rsa`) sailed past a denylist check made
     on the name as given and handed the private key out under a share URL —
     exactly what the guard promises cannot happen.  The symlink is simulated by
@@ -479,7 +479,7 @@ async def test_the_credential_guard_reads_the_path_that_will_be_served(
     async with Client(server_for()) as client:
         with pytest.raises(ToolError, match="private credential"):
             await client.call_tool(
-                "expose_local_image",
+                "expose_local_file",
                 {"path": str(decoy)},
                 meta=conversation_meta("jack"),
             )
@@ -494,7 +494,7 @@ async def test_no_tunnel_is_a_failure_not_a_link(tmp_path: Path) -> None:
     async with Client(server_for(dead)) as client:
         with pytest.raises(ToolError, match="not up"):
             await client.call_tool(
-                "expose_local_image",
+                "expose_local_file",
                 {"path": str(picture)},
                 meta=conversation_meta("jack"),
             )
@@ -515,7 +515,7 @@ async def test_an_unreachable_tunnel_refuses_instead_of_handing_out_a_link(
     async with Client(server_for(flapping)) as client:
         with pytest.raises(ToolError, match="530"):
             await client.call_tool(
-                "expose_local_image",
+                "expose_local_file",
                 {"path": str(picture)},
                 meta=conversation_meta("jack"),
             )
@@ -529,7 +529,7 @@ async def test_a_tunnel_that_died_mid_call_is_a_failure(tmp_path: Path) -> None:
     async with Client(server_for(FakeTunnel(vanishes=True))) as client:
         with pytest.raises(ToolError, match="went away"):
             await client.call_tool(
-                "expose_local_image",
+                "expose_local_file",
                 {"path": str(picture)},
                 meta=conversation_meta("jack"),
             )
@@ -547,7 +547,7 @@ async def test_unexposing_stops_the_link(tmp_path: Path) -> None:
     server = build_server(load(), provider=tunnel)
 
     async with Client(server) as client:
-        token = (await ask_json(client, "expose_local_image", path=str(picture)))[
+        token = (await ask_json(client, "expose_local_file", path=str(picture)))[
             "token"
         ]
         # The tunnel's target is the share listener, so this is the URL a
@@ -558,7 +558,7 @@ async def test_unexposing_stops_the_link(tmp_path: Path) -> None:
         # A whole share URL works as well as the token, and the answer names the
         # token it actually withdrew rather than what it was handed.
         answer = await ask_json(
-            client, "unexpose_local_image", token=f"https://x/share/{token}"
+            client, "unexpose_local_file", token=f"https://x/share/{token}"
         )
         assert answer == {"token": token}
 
@@ -570,7 +570,7 @@ async def test_unexposing_something_unknown_is_refused() -> None:
     async with Client(server_for()) as client:
         with pytest.raises(ToolError, match="no link with the token"):
             await client.call_tool(
-                "unexpose_local_image",
+                "unexpose_local_file",
                 {"token": "deadbeef"},
                 meta=conversation_meta("jack"),
             )
@@ -581,7 +581,7 @@ async def test_an_empty_token_is_refused() -> None:
     async with Client(server_for()) as client:
         with pytest.raises(ToolError, match="no token was given"):
             await client.call_tool(
-                "unexpose_local_image", {"token": "  "}, meta=conversation_meta("jack")
+                "unexpose_local_file", {"token": "  "}, meta=conversation_meta("jack")
             )
 
 
@@ -594,11 +594,11 @@ async def test_one_conversation_cannot_revoke_anothers_link(tmp_path: Path) -> N
     server = server_for()
 
     async with Client(server) as client:
-        token = (await ask_json(client, "expose_local_image", path=str(picture)))[
+        token = (await ask_json(client, "expose_local_file", path=str(picture)))[
             "token"
         ]
         result = await client.call_tool(
-            "unexpose_local_image",
+            "unexpose_local_file",
             {"token": token},
             meta=conversation_meta("someone-else"),
             raise_on_error=False,
@@ -685,7 +685,7 @@ async def test_a_probe_that_cannot_answer_is_unknown_not_reachable(
 
     async with Client(server_for(unknown)) as client:
         reported = await ask(client, "tunnel_status")
-        exposed = await ask_json(client, "expose_local_image", path=str(picture))
+        exposed = await ask_json(client, "expose_local_file", path=str(picture))
 
     assert '"reachable": null' in reported
     assert '"probe": "failed"' in reported
@@ -709,7 +709,7 @@ async def test_status_counts_what_is_exposed(tmp_path: Path) -> None:
     picture.write_bytes(b"png-bytes")
     async with Client(server_for()) as client:
         assert '"exposed": 0' in await ask(client, "tunnel_status")
-        await ask(client, "expose_local_image", path=str(picture))
+        await ask(client, "expose_local_file", path=str(picture))
         assert '"exposed": 1' in await ask(client, "tunnel_status")
 
 
@@ -824,7 +824,7 @@ async def test_the_tunnel_is_pointed_at_the_share_listener(tmp_path: Path) -> No
     server = build_server(load(), provider=tunnel)
 
     async with Client(server) as client:
-        answer = await ask_json(client, "expose_local_image", path=str(picture))
+        answer = await ask_json(client, "expose_local_file", path=str(picture))
         port = tunnel.started[-1]
         served = await fetch_live(port, f"/share/{answer['token']}")
         mcp = await fetch_live(port, "/mcp")
@@ -1006,7 +1006,7 @@ def test_an_unknown_token_looks_up_to_nothing() -> None:
 
 def test_a_file_deleted_between_the_check_and_the_register(tmp_path: Path) -> None:
     """Every check-then-act has that window, and it has to close as a sentence
-    rather than a traceback: `expose_local_image` proves the file exists and
+    rather than a traceback: `expose_local_file` proves the file exists and
     then registers it, and the file may be gone by the second step.
 
     **And the dead link goes with it.**  Re-registering a path whose pin no
@@ -1039,7 +1039,7 @@ async def test_a_link_minted_while_the_file_was_absent_never_serves(
     """The pin is what makes a link safe, so a link with no pin must refuse.
 
     `Exposure.__init__` swallows the `OSError` when the file is missing for the
-    moment `register` looks, and `expose_local_image` checked a moment before —
+    moment `register` looks, and `expose_local_file` checked a moment before —
     so registering anyway is the honest reading.  What that used to leave was an
     exposure whose `matches()` answered True to *anything* ("nothing was
     pinned, so nothing can have changed"), so bytes written at the path

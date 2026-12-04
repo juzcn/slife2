@@ -418,7 +418,7 @@ def test_the_url_travels_through_the_environment(monkeypatch) -> None:
     URL this one reads from the environment.  `is_reachable` read the provider's
     own `_public_url`, which is None for exactly that tunnel, so every inherited
     URL was reported unreachable in the same breath as `is_active` and
-    `share_url_for` answering with it — and `expose_local_image` refused the file
+    `share_url_for` answering with it — and `expose_local_file` refused the file
     with a sentence about the edge answering HTTP 530, a claim about a transport
     this process is not running and never probed.  There is nothing here to
     probe, which is why the answer is not "no"; `tunnel_status` said `idle` with

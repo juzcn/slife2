@@ -60,9 +60,9 @@ SLIFE2 用已发布的 A2A-over-MQTT profile 0.1（基于 A2A v1.0.0）承载 Ag
 - **地址沿用已有的东西。** 标记里的 call id 就是工具调用 id，对话里的工具消息和 cabinet 里的 dump 行本来就都带着它，无需另造名字，也不会失步；路径相对数据目录，home 搬家后标记仍然有效。
 - **回读本身有界。** `dump_read` 按行号或字符偏移分页，`dump_grep` 在单行内字面、忽略大小写匹配，每个命中同时给出行号与字符偏移两种地址；两个工具的输出同样受预算约束，所以读回不会把上下文再次撑破。
 
-## 七、本地文件的公网地址：expose_local_image
+## 七、本地文件的公网地址：expose_local_file
 
-视觉模型看不到 `D:\pictures\cat.png`，只接受链接的聊天 API 也读不了本机磁盘。`slife2-file-tunnel` 插件把本地文件变成公网 HTTPS URL：`expose_local_image(path)` 返回 `https://<tunnel>/share/<token>`，文件原地服务，不复制、不移动；`unexpose_local_image` 随时收回，文件变化或进程退出也会让链接失效，而一条分享可以活过创建它的那一轮对话。
+视觉模型看不到 `D:\pictures\cat.png`，只接受链接的聊天 API 也读不了本机磁盘。`slife2-file-tunnel` 插件把本地文件变成公网 HTTPS URL：`expose_local_file(path)` 返回 `https://<tunnel>/share/<token>`，文件原地服务，不复制、不移动；`unexpose_local_file` 随时收回，文件变化或进程退出也会让链接失效，而一条分享可以活过创建它的那一轮对话。
 
 - **公网上只有 `/share/{token}`。** 隧道指向一个独立的 loopback 监听器，该端口只回答这一条路由；MCP endpoint 不在公网上——知道域名的人不能借机调用任何工具。
 - **token 钉死一个文件。** 每次服务都重新核对 inode、大小与 mtime；文件被替换，或路径后来变成指向别处的符号链接，旧链接一律拒绝，而不是悄悄把新内容送给所有拿着旧链接的人。

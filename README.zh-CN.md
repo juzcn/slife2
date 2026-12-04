@@ -527,11 +527,11 @@ media:
 `slife2-file-tunnel` 把本地文件发布到公网 HTTPS URL：
 
 ```text
-expose_local_image(path)      -> https://<tunnel>/share/<token>
-unexpose_local_image(token)   -> the URL stops working
+expose_local_file(path)      -> https://<tunnel>/share/<token>
+unexpose_local_file(token)   -> the URL stops working
 ```
 
-文件从原位置提供。文件变化、调用 `unexpose_local_image`，或进程退出时，链接就会失效。一个共享比创建它的轮次活得更久。私钥、`.env` 文件和保存的密码会按名字被拒绝。`path` 是绝对路径，或相对于数据目录的路径——agent 自己的工具就在那里运行。
+文件从原位置提供。文件变化、调用 `unexpose_local_file`，或进程退出时，链接就会失效。一个共享比创建它的轮次活得更久。私钥、`.env` 文件和保存的密码会按名字被拒绝。`path` 是绝对路径，或相对于数据目录的路径——agent 自己的工具就在那里运行。
 
 隧道指向一个只提供 `/share/<token>` 的 loopback 监听器；MCP 端点不会被发布，因此知道主机名并不能让调用方运行工具。
 

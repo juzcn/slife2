@@ -2819,10 +2819,10 @@ program slife2 will start; the write is legible but not gated. The model's
 
 ### 12.1 File tunnel
 
-`expose_local_image` returns a public HTTPS URL for a file, for a vision model or
+`expose_local_file` returns a public HTTPS URL for a file, for a vision model or
 a chat API that cannot read the machine's disk. The plugin holds a registry of
 token to file, pinned to the file's device, inode, size, and modification time. A
-link stops working when the file changes, when `unexpose_local_image` is called,
+link stops working when the file changes, when `unexpose_local_file` is called,
 or when the process exits. A share outlives the turn that made it. A link belongs
 to the conversation that exposed it: two conversations exposing one file hold two
 tokens, each revocable only by the one that made it. A relative `path` is
@@ -2834,7 +2834,7 @@ under the old token.
 
 **A published URL is not a working one.** A transport that has lost the edge
 keeps its URL and answers HTTP 530, so reachability is checked separately.
-`expose_local_image` refuses on `reachable: false` and on `null` hands the URL
+`expose_local_file` refuses on `reachable: false` and on `null` hands the URL
 out with the caveat. A merely unreachable transport gets a heal window before
 being respawned, and a stop that lands while a start is establishing the
 transport invalidates that attempt: the worker releases whatever it established
@@ -2859,7 +2859,7 @@ decision, so an unrecognised name is a mistake rather than a version to tolerate
 **An inherited URL is another process's tunnel.** `SLIFE2_FILE_TUNNEL_URL` makes
 the URL active and leaves it alone (Appendix C), but its share listener is the
 other process's, and this process's tokens are not in that listener's map —
-`expose_local_image` refuses rather than handing out a link that answers 403.
+`expose_local_file` refuses rather than handing out a link that answers 403.
 Load and the health monitor therefore start nothing for an inherited URL and
 never write the variable the parent passed down.
 
@@ -3171,7 +3171,7 @@ The four shapes an undeclared fallback takes:
 | The selection decision fails, answers unreadably, or names an id the view does not offer | Compact nothing; the turn continues on its full view | The next boundary's selector | The `_turn_compact` pair (Agent) and a window note |
 | A catalogue hint cannot be asked | The call keeps its generic "unknown tool" sentence, now naming the failed ask | The next call | The Agent's tool result |
 | A turn fails with an image attached | Drop every image from the live list, keeping the note | The next turn | The TUI error, the dropped-image sentence, and `[TURN-FAILED]` |
-| A tunnel liveness or reachability probe cannot answer | Treat the tunnel as alive for the decision; report `reachable: null`, `probe: failed` | The next probe | `tunnel_status`, and the `expose_local_image` caveat |
+| A tunnel liveness or reachability probe cannot answer | Treat the tunnel as alive for the decision; report `reachable: null`, `probe: failed` | The next probe | `tunnel_status`, and the `expose_local_file` caveat |
 | A plugin's declaration refresh fails | Keep the rows from the last refresh | The next refresh | `sources_stale` in `tool_search` / `tool_list` |
 | The post-turn trim cannot reach the hub | Skip the trim | The next turn, whose tool list fails loudly on a dead hub | A window `degrade` line |
 | A stored anchor is not a time | Reset it to `now()` | The next pass reads a whole anchor | A window `degrade` line |

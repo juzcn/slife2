@@ -280,7 +280,7 @@ class TunnelProvider(Protocol):
 
         `SLIFE2_FILE_TUNNEL_URL` names a tunnel this process did not start: its
         listener is the other process's, so a token minted in this process is
-        not in the map that listener serves.  Read by `expose_local_image`,
+        not in the map that listener serves.  Read by `expose_local_file`,
         which refuses rather than handing out a link that answers 403.
         """
         ...
