@@ -137,6 +137,7 @@ from slife2.libs.plugin.protocol import (
 from slife2.libs.plugin.vocabulary import FORGET, JOIN
 from slife2.plugins.a2a import groups as group_store
 from slife2.plugins.a2a import inbox_store, mesh
+from slife2.plugins.a2a import parts as wire
 from slife2.plugins.a2a.approval import (
     APPROVAL_ARGUMENT_CHARS,
     ApprovalInfo,
@@ -348,6 +349,10 @@ class Session:
     #: on, the envelope a message opens with (`Net`).
     net: Net
     mesh: A2AMesh
+    #: The home this member's files resolve in.  A mesh callback runs on a
+    #: reader loop with no call's home around it, so the files a message
+    #: delivers are written under this directory rather than the daemon's own.
+    root: Path = field(default_factory=home)
     #: The other half of this session's conversation id, and empty for an agent's own.
     #: **It is what the member answers as** (`mesh.agent_name` is `subagent or
     #: agent`), so it is also what a delivery that is not the window's has to
@@ -980,9 +985,22 @@ def _wire(session: Session) -> None:
             save_groups()
         if not result.deliver:
             return
+        text = event.text
+        if event.files:
+            # **A group has no task id, so the sender names the batch.**  Every
+            # recipient stores the same parts under the same digest, and the
+            # delivered line names the paths this member can open.
+            received = wire.receive_files(
+                session.root,
+                session.agent,
+                session.subagent,
+                event.event_id or f"group-{event.group}-{event.gid}",
+                event.files,
+            )
+            text = wire.with_files(text, received)
         session.post(
             f"{group_store.group_marker(session.net, event.sender, event.group, event.owner)}"
-            f"{event.text}",
+            f"{text}",
             event.sender,
             f"a group message from {event.sender} in {event.group}",
             group=event.group,
@@ -1083,10 +1101,10 @@ async def _approval(
     `machine` class falls through to the ordinary turn, where the model decides.
     """
     record = session.mesh.inbound(task_id)
-    info = record.approval if record is not None else None
-    if info is None:
+    if record is None or record.approval is None:
         session.settle(task_id, mesh.REJECTED, "the approval record is missing")
         return True
+    info = record.approval
     post = post_for(config, session.agent)
     if post is None:
         session.settle(
@@ -1118,6 +1136,7 @@ async def _approval(
             arguments=_signature_arguments(info.arguments_text),
             action_class=info.action_class,
             task_id=task_id,
+            files=tuple(record.files),
         ),
         client=window_client,
     )
@@ -1169,6 +1188,7 @@ async def _reoffer(
             arguments=_signature_arguments(info.arguments_text),
             action_class=info.action_class,
             task_id=record.task_id,
+            files=tuple(record.files),
         ),
         client=window_client,
     )
@@ -1563,7 +1583,7 @@ def build_server(
         org, unit = net.namespace(found, maker)
         return replace(found, org=org, unit=unit)
 
-    def mesh_for(maker: str, subagent: str = "") -> A2AMesh:
+    def mesh_for(maker: str, subagent: str = "", root: Path | None = None) -> A2AMesh:
         """A member's mesh, on this network and in the mesh it belongs to.
 
         `Net.namespace` is the whole of the difference between the two networks
@@ -1620,6 +1640,7 @@ def build_server(
             staffing=staffing,
             durable=durable,
             persistent=persistent,
+            root=root,
         )
 
     async def rebind(session: Session) -> None:
@@ -1642,7 +1663,12 @@ def build_server(
             session.departure.cancel()
             session.departure = None
         previous = session.mesh
-        session.mesh = A2AMesh(wanted, session.agent, subagent=session.subagent)
+        session.mesh = A2AMesh(
+            wanted,
+            session.agent,
+            subagent=session.subagent,
+            root=session.root,
+        )
         # The callbacks are the mesh's, so the new one has none until this runs.
         _wire(session)
         logger.info(
@@ -1725,7 +1751,8 @@ def build_server(
                 found = Session(
                     agent=agent,
                     net=net,
-                    mesh=mesh_for(agent, subagent),
+                    mesh=mesh_for(agent, subagent, where),
+                    root=where,
                     subagent=subagent,
                     # **Per network**: the peer server and the local one both
                     # serve this member's directory, and one shared file would
@@ -1877,6 +1904,21 @@ def build_server(
             "the identity a peer sees",
         )(ctx)
         return agent, (subagent if net is LOCAL else "")
+
+    async def outgoing_files(files: list[str] | None) -> list[dict[str, Any]]:
+        """The A2A parts a call's `files` sources become, or the refusal.
+
+        The read is off the event loop — up to the batch cap arrives here — and
+        a bad source is the call's answer rather than a message with the rest
+        of the batch: the model named it, and sending half of what it meant is
+        the silent partial the other tools refuse.
+        """
+        if not files:
+            return []
+        try:
+            return await asyncio.to_thread(wire.outgoing_files, files, home())
+        except wire.FileError as exc:
+            raise ToolError(str(exc)) from exc
 
     def membership(agent: str) -> set[str]:
         """The names of this agent's subagents, off the filesystem.
@@ -2290,8 +2332,9 @@ def build_server(
     async def peer_agent_send_message(
         ctx: Context,
         agent_name: str,
-        message: str,
+        message: str = "",
         message_type: Literal["message", "task_request"] = "task_request",
+        files: list[str] | None = None,
     ) -> dict[str, Any]:
         """Send a message to another agent on the A2A mesh.
 
@@ -2336,11 +2379,21 @@ def build_server(
         goes to a name nobody is subscribed to, and the sender is told the
         subagent was never reached.
 
+        **`files` sends files with it.**  A local path (relative to your data
+        directory) is read and sent as bytes; an `http(s)` URL is sent as a
+        reference, not fetched.  The receiver stores each file under its own
+        directory and gets the path in the message, so a `file_save`, a shell
+        or `attach_image` can open it.  At most 8 files, 8 MB each and 16 MB
+        together; a source that cannot be read is the call's refusal, not a
+        message with half the batch.
+
         Args:
             agent_name: The peer to send to, by name from `peer_agent_list`.
-            message: What to say, or the task to do.
+            message: What to say, or the task to do.  May be empty when `files`
+                is the whole message.
             message_type: `task_request` asks for work, `message` is a plain
                 conversation.
+            files: Local paths or `http(s)` URLs to send with the message.
         """
         if message_type not in ("message", "task_request"):
             raise ToolError(
@@ -2348,6 +2401,9 @@ def build_server(
                 f"{message_type!r}. To settle or continue a task use the "
                 f"task-response or continue tool."
             )
+        if not message.strip() and not files:
+            raise ToolError("a message needs some words or a file.")
+        attachment = await outgoing_files(files)
         sender, mine = speaker(ctx)
         # **The subagent network's roster is complete, so an unknown name is a
         # refusal rather than a send that will time out.**  The peer network has
@@ -2361,7 +2417,7 @@ def build_server(
         # Before the publish, and only for a message somebody has to receive in.
         await place_for(sender, agent_name)
         sent = await session.mesh.send_message(
-            agent_name, message, message_type=message_type
+            agent_name, message, message_type=message_type, files=attachment
         )
         # **The id is acceptance, not delivery.**  The standard profile is
         # async-native: the first publish completed, and whether the peer saw it
@@ -2369,25 +2425,24 @@ def build_server(
         # sends the notice this task's completion callback owns).  Saying so is
         # the difference between a model that waits for an answer and one that
         # reads a task id as a receipt.
-        if message_type == "message":
-            return {
-                "peer": agent_name,
-                "task_id": sent,
-                "message_type": message_type,
-                "status": "unverified",
-                "note": "Accepted for delivery, not delivered — the reply "
-                "arrives as a message if the peer answers, and a notice "
-                "arrives here if it is never reached.",
-            }
-        return {
+        answer: dict[str, Any] = {
             "peer": agent_name,
             "task_id": sent,
             "message_type": message_type,
             "status": "unverified",
-            "note": "Accepted for delivery, not delivered — the result "
-            "arrives in this conversation if the peer answers, and a notice "
-            "arrives here if it is never reached.",
+            "note": (
+                "Accepted for delivery, not delivered — the reply arrives as "
+                "a message if the peer answers, and a notice arrives here if "
+                "it is never reached."
+                if message_type == "message"
+                else "Accepted for delivery, not delivered — the result "
+                "arrives in this conversation if the peer answers, and a "
+                "notice arrives here if it is never reached."
+            ),
         }
+        if attachment:
+            answer["files"] = [str(one.get("filename") or "") for one in attachment]
+        return answer
 
     if net is REMOTE:
 
@@ -2405,6 +2460,7 @@ def build_server(
             tool: str,
             arguments: str,
             action_class: str = "",
+            files: list[str] | None = None,
         ) -> dict[str, Any]:
             """Ask *post* to decide one call, and wait for its terminal.
 
@@ -2423,6 +2479,9 @@ def build_server(
                 raise ToolError("call_id is required — it is the gated call.")
             if not tool:
                 raise ToolError("tool is required — it is the call being approved.")
+            # The files the gated call named travel with the question, so the
+            # approver's model or the person signing it can open them.
+            attachment = await outgoing_files(files)
             sender, mine = speaker(ctx)
             if post == mesh.member_name(sender, mine):
                 raise ToolError(
@@ -2482,6 +2541,7 @@ def build_server(
                     message_type="task_request",
                     task_id=task_id,
                     variables=info.to_variables(),
+                    files=attachment,
                 )
                 verdict = await asyncio.wait_for(
                     future, timeout=_T.timeouts.deliver.approval
@@ -2550,6 +2610,7 @@ def build_server(
             "completed", "failed", "rejected", "input_required", "auth_required"
         ] = "completed",
         message: str = "",
+        files: list[str] | None = None,
     ) -> dict[str, Any]:
         """Settle the round of a task somebody sent you.
 
@@ -2566,11 +2627,19 @@ def build_server(
         refused, and an interrupted task cannot be settled again until the peer
         continues it.
 
+        **`files` returns files with the result.**  A local path is read and
+        sent as bytes; an `http(s)` URL is sent as a reference.  The peer
+        stores each one under its own directory and names the path in the
+        completion line.  Files travel with `completed` only — a failure, a
+        refusal and a question are words — and an approval's answer is its
+        decision, so a file cannot be returned with it.
+
         Args:
             agent_name: The peer from the marker — it is the return value's `peer`.
             task_id: The task's id, from the marker.
             outcome: completed, failed, rejected, input_required, auth_required.
             message: The result, the failure's reason, or the question.
+            files: Local paths or `http(s)` URLs to return with a completed task.
         """
         if outcome not in (
             "completed",
@@ -2592,6 +2661,12 @@ def build_server(
             raise ToolError(
                 "task_id is required — it is the [PeerAgent:…] marker's task_id."
             )
+        if files and outcome != "completed":
+            raise ToolError(
+                f"files are returned with outcome='completed' only; "
+                f"{outcome!r} carries words."
+            )
+        attachment = await outgoing_files(files)
         sender, mine = speaker(ctx)
         session = await connected(sender, USED, mine)
         record = session.mesh.inbound(task_id)
@@ -2600,10 +2675,15 @@ def build_server(
                 "this approval's class is human: a person at the post signs it, "
                 "not the model. The signature is answered by the terminal."
             )
-        answer = session.mesh.task_response(task_id, outcome, message)
+        if attachment and record is not None and record.kind == "approval":
+            raise ToolError(
+                "an approval's answer is its decision; the files to approve are "
+                "in the request, and a file is not returned with the verdict."
+            )
+        answer = session.mesh.task_response(task_id, outcome, message, files=attachment)
         if answer != "ok":
             raise ToolError(answer.removeprefix("Error: "))
-        return {
+        settled: dict[str, Any] = {
             "peer": agent_name,
             "task_id": task_id,
             "outcome": outcome,
@@ -2611,6 +2691,9 @@ def build_server(
                 "open" if outcome in ("input_required", "auth_required") else "closed"
             ),
         }
+        if attachment:
+            settled["files"] = [str(one.get("filename") or "") for one in attachment]
+        return settled
 
     @mcp.tool(
         name=net.tool(CONTINUE_TASK),
@@ -2621,7 +2704,8 @@ def build_server(
         ctx: Context,
         agent_name: str,
         task_id: str,
-        message: str,
+        message: str = "",
+        files: list[str] | None = None,
     ) -> dict[str, Any]:
         """Continue a task you sent that the peer paused for input.
 
@@ -2635,27 +2719,40 @@ def build_server(
         process's bookkeeping. The result arrives later as a task response,
         exactly as a first-round result does.
 
+        **`files` sends files with the input.**  A local path is read and sent
+        as bytes; an `http(s)` URL is sent as a reference.  The peer stores
+        each one under its own directory and the resumed round reads the same
+        kind of block a first message does.
+
         Args:
             agent_name: The peer that paused the task, by name from the roster.
             task_id: The paused task's id, from the line that named it.
-            message: The input the peer asked for.
+            message: The input the peer asked for.  May be empty when `files`
+                is the whole input.
+            files: Local paths or `http(s)` URLs to send with the input.
         """
         if not task_id:
             raise ToolError(
                 "task_id is required — it is the id named by the interrupted "
                 "task's line."
             )
-        if not message:
-            raise ToolError("message is required — it is the input the peer asked for.")
+        if not message.strip() and not files:
+            raise ToolError(
+                "a continuation needs some words or a file — it is the input "
+                "the peer asked for."
+            )
+        attachment = await outgoing_files(files)
         sender, mine = speaker(ctx)
         if net is LOCAL and mesh_settings().configured:
             refuse_unknown_member(sender, agent_name)
         session = await connected(sender, USED, mine)
         await place_for(sender, agent_name)
-        answer = await session.mesh.continue_task(agent_name, task_id, message)
+        answer = await session.mesh.continue_task(
+            agent_name, task_id, message, files=attachment
+        )
         if answer != "ok":
             raise ToolError(answer.removeprefix("Error: "))
-        return {
+        resumed: dict[str, Any] = {
             "peer": agent_name,
             "task_id": task_id,
             "status": "unverified",
@@ -2663,6 +2760,9 @@ def build_server(
             "the task and its result arrives in this conversation; a notice "
             "arrives here if it is never reached.",
         }
+        if attachment:
+            resumed["files"] = [str(one.get("filename") or "") for one in attachment]
+        return resumed
 
     @mcp.tool(
         name=net.tool(CANCEL_TASK),
@@ -3261,7 +3361,10 @@ def build_server(
         meta=FOR_THE_MODEL,
     )
     async def peer_agent_group_send_message(
-        ctx: Context, group: str, message: str
+        ctx: Context,
+        group: str,
+        message: str = "",
+        files: list[str] | None = None,
     ) -> dict[str, Any]:
         """Send a message to every other member of a group you belong to.
 
@@ -3285,13 +3388,21 @@ def build_server(
         who is being asked.  The recipients read the mention as part of the
         message; the harness does not parse it.
 
+        **`files` sends files with it.**  A local path is read and sent as
+        bytes; an `http(s)` URL is sent as a reference.  Every recipient stores
+        the batch under its own directory and reads the same paths in the
+        message.  A message may be files alone.
+
         Args:
             group: The group to speak in, by name.
             message: What to say; `@name`, `@all` and `@所有人` address people in it.
+                May be empty when `files` is the whole message.
+            files: Local paths or `http(s)` URLs to send with the message.
         """
         sender, mine = speaker(ctx)
-        if not isinstance(message, str) or not message.strip():
-            raise ToolError("a group message cannot be empty.")
+        if not isinstance(message, str) or (not message.strip() and not files):
+            raise ToolError("a group message needs some words or a file.")
+        attachment = await outgoing_files(files)
         me = member_name(sender, mine)
         session = session_of(sender, mine)
         group_store_ready(session)
@@ -3326,8 +3437,12 @@ def build_server(
             members=found.members,
             gid=found.gid,
             text=message,
+            files=attachment,
         )
-        return {"group": group, "sent": True}
+        answer: dict[str, Any] = {"group": group, "sent": True}
+        if attachment:
+            answer["files"] = [str(one.get("filename") or "") for one in attachment]
+        return answer
 
     return mcp
 
@@ -3378,7 +3493,12 @@ _TOOL_TEXTS: dict[str, str] = {
         "The id and `status` are about *acceptance*, not delivery: it has\n"
         "been handed to the network when this returns, so `status` is\n"
         "'unverified' until a reply arrives, and a notice arrives here if the\n"
-        "message is never acknowledged. {addressing}"
+        "message is never acknowledged. {addressing}\n"
+        "\n"
+        "`files` sends files with the message: local paths (relative to your\n"
+        "data directory) or `http(s)` URLs. A local file travels as bytes; a\n"
+        "URL travels as a reference. The receiver stores each file and gets\n"
+        "its path in the message. At most 8 files, 8 MB each, 16 MB together."
     ),
     TASK_RESPONSE: (
         "Settle the round of a task somebody sent you.\n"
@@ -3394,7 +3514,13 @@ _TOOL_TEXTS: dict[str, str] = {
         "interrupted task cannot be settled again until the peer continues it.\n"
         "\n"
         "`agent_name` is the peer the marker names. The answer says whether the\n"
-        "task is now 'closed' or still 'open'."
+        "task is now 'closed' or still 'open'.\n"
+        "\n"
+        "`files` returns files with a `completed` result: local paths or\n"
+        "`http(s)` URLs, sent as bytes or as a reference. The peer stores each\n"
+        "file and names its path in the completion line. At most 8 files, 8 MB\n"
+        "each, 16 MB together; a failure, a refusal, a question and an approval\n"
+        "carry no files."
     ),
     CONTINUE_TASK: (
         "Continue a task you sent to {them} that the peer paused for input.\n"
@@ -3406,7 +3532,11 @@ _TOOL_TEXTS: dict[str, str] = {
         "\n"
         "Only an interrupted task can be continued: a running, ended or unknown\n"
         "task is refused. The result arrives later as a {marker} of type\n"
-        "'task_response', and a notice arrives here if the peer is never reached."
+        "'task_response', and a notice arrives here if the peer is never reached.\n"
+        "\n"
+        "`files` sends files with the input — local paths or `http(s)` URLs,\n"
+        "bytes or a reference, under the same 8-file / 8 MB / 16 MB limits as\n"
+        "a first message."
     ),
     CANCEL_TASK: (
         "Withdraw a task you sent to {them}.\n"
@@ -3521,7 +3651,12 @@ _TOOL_TEXTS: dict[str, str] = {
         "task, no completion — so a member that is not on the network now may\n"
         "miss it. **A group chat is casual**: nobody has to answer, and silence\n"
         "is not 'pending' or 'undelivered'. Use `{send}` when you need an\n"
-        "answer."
+        "answer.\n"
+        "\n"
+        "`files` sends files to every other member: local paths or `http(s)`\n"
+        "URLs, under the same 8-file / 8 MB / 16 MB limits. Each recipient\n"
+        "stores the batch under its own directory and reads the paths in the\n"
+        "message. A message may be files alone."
     ),
 }
 

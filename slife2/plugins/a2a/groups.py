@@ -55,6 +55,7 @@ from slife2.libs.host import statefile
 from slife2.libs.host.config import REMOTE, Net
 from slife2.libs.host.paths import agent_dir
 from slife2.plugins.a2a.inbound_store import iso_now
+from slife2.plugins.a2a.parts import MAX_FILES
 from slife2.plugins.a2a.states import CONTROL_RE
 
 logger = logging.getLogger(__name__)
@@ -254,6 +255,10 @@ class GroupEvent:
     gid: str
     members: tuple[str, ...]
     text: str = ""
+    #: File parts the sender published with the message.  A group has no task
+    #: id, so ``event_id`` is the batch name every recipient stores under.
+    files: tuple[dict[str, Any], ...] = ()
+    event_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -291,6 +296,27 @@ def _roster(owner: str, raw_members: object) -> tuple[str, ...] | None:
     return tuple(members)
 
 
+def _file_parts(raw: object) -> tuple[dict[str, Any], ...] | None:
+    """The file parts a group message carries, or None when the shape is bad.
+
+    Same validation as a direct message's parts: a mapping with ``raw`` or
+    ``url``.  The bytes themselves are the store's to judge, but a part that is
+    not even a file part must not reach one.
+    """
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or len(raw) > MAX_FILES:
+        return None
+    found: list[dict[str, Any]] = []
+    for part in raw:
+        if not isinstance(part, dict):
+            return None
+        if not (isinstance(part.get("raw"), str) or isinstance(part.get("url"), str)):
+            return None
+        found.append(part)
+    return tuple(found)
+
+
 def parse_event(data: Mapping[str, Any]) -> GroupEvent | None:
     """Validate one raw event payload, or answer ``None``.
 
@@ -309,6 +335,8 @@ def parse_event(data: Mapping[str, Any]) -> GroupEvent | None:
     gid = data.get("gid")
     raw_members = data.get("members")
     text = data.get("text", "")
+    event_id = data.get("event_id", "")
+    raw_parts = data.get("parts", [])
     if not isinstance(sender, str) or not valid_member_name(sender):
         return None
     if not isinstance(group, str) or not valid_group_name(group):
@@ -317,11 +345,18 @@ def parse_event(data: Mapping[str, Any]) -> GroupEvent | None:
         return None
     if not isinstance(gid, str) or not gid or len(gid) > MAX_GID:
         return None
+    if not isinstance(event_id, str) or len(event_id) > MAX_GID:
+        return None
+    files = _file_parts(raw_parts) if kind == GROUP_MESSAGE else ()
+    if files is None:
+        return None
     members = _roster(owner, raw_members)
     if members is None:
         return None
     if kind == GROUP_MESSAGE:
-        if not isinstance(text, str) or not text:
+        if not isinstance(text, str):
+            return None
+        if not text and not files:
             return None
         if sender not in members:
             return None
@@ -347,6 +382,8 @@ def parse_event(data: Mapping[str, Any]) -> GroupEvent | None:
         gid=gid,
         members=members,
         text=text,
+        files=files,
+        event_id=event_id,
     )
 
 

@@ -75,6 +75,7 @@ import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, NewType
 
 import aiomqtt
@@ -101,7 +102,9 @@ from paho.mqtt.subscribeoptions import SubscribeOptions
 import slife2.helpers.timeouts as _T
 from slife2.libs.harness import notes
 from slife2.libs.host.config import A2ASettings
+from slife2.libs.host.paths import home
 from slife2.plugins.a2a import groups
+from slife2.plugins.a2a import parts as wire
 from slife2.plugins.a2a.inbound_store import InboundStore, InboundTask, iso_now
 from slife2.plugins.a2a.responder import (
     AUTH_REQUIRED,
@@ -317,6 +320,25 @@ def format_presence_line(card: AgentCard, event: str) -> str | None:
     return None
 
 
+def _with_file_parts(payload: str, files: Sequence[Mapping[str, Any]]) -> str:
+    """*payload* with *files* appended to its Message parts, or unchanged.
+
+    The SDK's `A2ARequest` knows text alone.  Adding the parts to the JSON it
+    built keeps one envelope builder rather than a second spelling of the
+    request; the same payload is republished by the retry ladder, so a file
+    rides every attempt exactly as the words do.
+    """
+    if not files:
+        return payload
+    data = json.loads(payload)
+    params = data.setdefault("params", {})
+    message = params.setdefault("message", {})
+    parts = message.setdefault("parts", [])
+    if isinstance(parts, list):
+        parts.extend(dict(one) for one in files)
+    return json.dumps(data, ensure_ascii=False)
+
+
 def _decode_payload(msg) -> dict | None:
     """Decode an MQTT payload to JSON; ``None`` when there is nothing to read.
 
@@ -360,6 +382,21 @@ class _Route:
     round: int
     agent: str = ""
     kind: str = "task"
+
+
+@dataclass(frozen=True)
+class _HeldReply:
+    """A reply's artifact held until its terminal arrives.
+
+    The profile sends the artifact before the terminal status, and the terminal
+    carries no message of its own; so the artifact's text *and what it stored*
+    wait here under the task's round.  The files are written as the artifact
+    arrives and only their paths are held — a byte copy that lived until the
+    terminal would make a slow peer's artifact an 8 MB/500-send memory cost.
+    """
+
+    text: str
+    files: tuple[wire.ReceivedFile, ...] = ()
 
 
 class _OutboundSend:
@@ -502,6 +539,12 @@ class MeshResponder(Responder):
         self._serial[task_id] = serial
         return serial
 
+    async def store_files(
+        self, task_id: str, file_parts: Sequence[Mapping[str, Any]]
+    ) -> list[wire.ReceivedFile]:
+        """The member's own store, off the event loop while it writes bytes."""
+        return await asyncio.to_thread(self._mesh.store_files, task_id, file_parts)
+
     async def _round(
         self,
         client,
@@ -510,6 +553,7 @@ class MeshResponder(Responder):
         correlation: str,
         record: InboundTask,
         continuation: bool,
+        content: str = "",
     ) -> None:
         """Persist an approval **before** the `submitted` acknowledgement.
 
@@ -533,7 +577,9 @@ class MeshResponder(Responder):
                         response_topic=reply_topic,
                         correlation=correlation,
                         request_id=req.request_id,
-                        text=req.text,
+                        # The rendered form: the durable re-offer names the
+                        # files exactly as the live delivery did.
+                        text=content or req.text,
                         variables=dict(req.variables),
                     )
                 except Exception as exc:  # noqa: BLE001 - no ack for work nothing recorded
@@ -556,7 +602,7 @@ class MeshResponder(Responder):
                     )
                     return
         await super()._round(
-            client, req, reply_topic, correlation, record, continuation
+            client, req, reply_topic, correlation, record, continuation, content
         )
 
     async def on_request(
@@ -565,9 +611,11 @@ class MeshResponder(Responder):
         stream,
         *,
         continuation: bool = False,
+        content: str = "",
     ) -> RoundOutcome:
         task_id = str(request.task_id)
         peer = request.sender or "unknown"
+        body = content or request.text
         waiter = _InboundWait()
         waiter.serial = self._next_serial(task_id)
         self._completion[task_id] = waiter
@@ -616,7 +664,7 @@ class MeshResponder(Responder):
                 self._inbound.mark_approval(task_id, approval)
                 self._mesh.on_inbound_task(
                     peer,
-                    request.text,
+                    body,
                     task_id,
                     kind="approval",
                     approval=approval,
@@ -630,11 +678,11 @@ class MeshResponder(Responder):
                 # `rejected` rather than being acknowledged as delivered.  The
                 # peer's real reply arrives as a NEW inbound message of its
                 # own.
-                self._mesh.on_inbound_task(peer, request.text, task_id, kind="message")
+                self._mesh.on_inbound_task(peer, body, task_id, kind="message")
                 return await waiter.wait()
             self._mesh.on_inbound_task(
                 peer,
-                request.text,
+                body,
                 task_id,
                 kind="task_input" if continuation else "task",
             )
@@ -874,6 +922,7 @@ class A2AMesh:
         staffing: str = "",
         durable: Any | None = None,
         persistent: bool = False,
+        root: Path | None = None,
     ) -> None:
         """*agent* and *subagent* are the conversation id this mesh is one member of.
 
@@ -893,6 +942,12 @@ class A2AMesh:
             org=config.org or "default",
             unit=config.unit or "default",
         )
+        #: The member's conversation id and home, kept because a received file
+        #: has to land under *this* member's directory — the mesh callbacks run
+        #: on a reader loop that has no call's home around it.
+        self._agent = agent
+        self._subagent = subagent
+        self._root = Path(root) if root else home()
         self.agent_name = member_name(agent, subagent)
         self._mqtt_cfg = MqttConfig(
             host=config.broker_host,
@@ -1501,7 +1556,8 @@ class A2AMesh:
         kind = data.get("kind")
         if kind == groups.GROUP_MESSAGE:
             text = data.get("text")
-            if isinstance(text, str) and text:
+            parts = data.get("parts")
+            if (isinstance(text, str) and text) or (isinstance(parts, list) and parts):
                 self.on_group_message(data)
         elif kind in groups.GROUP_KINDS:
             self.on_group_control(data)
@@ -1646,12 +1702,24 @@ class A2AMesh:
             self._forget_send(task_id)
             return
 
+        # **Files are read from the raw shape, not the classifier.**  The
+        # SDK's text rendering turns a raw part into `[binary: name]`; this
+        # side stores the bytes and names their path, so the parts are taken
+        # here and the text parts are joined without them.
+        incoming = wire.reply_files(data)
+        reply = wire.reply_text(data)
+
         # A direct Message reply is a valid answer to a SendMessage in core
         # A2A.  `classify_reply` reports it as REPLY_TEXT, the same word a
         # working status update gets, so the raw shape is what tells them apart.
         result_obj = data.get("result") if isinstance(data, dict) else None
         if isinstance(result_obj, dict) and isinstance(result_obj.get("message"), dict):
-            self._settle_direct_message(send, task_id, str(content), route)
+            received = self.received_files(task_id, incoming)
+            text = wire.with_files(
+                reply or ("" if received else str(content)),
+                received,
+            )
+            self._settle_direct_message(send, task_id, text, route)
             self._forget_send(task_id)
             return
 
@@ -1666,18 +1734,34 @@ class A2AMesh:
         key = (task_id, round_no)
         if kind == REPLY_ARTIFACT:
             # The final artifact precedes the terminal status event; hold its
-            # text so the terminal (which carries no message) has a result.
-            self._pending[key] = content
+            # text and what it stored so the terminal (which carries no message)
+            # has a result.  `reply_text` skips file parts, so the artifact's
+            # text is not polluted by `[binary: …]` placeholders; when there are
+            # files, an empty text stays empty and the file block is the result.
+            received = self.received_files(task_id, incoming)
+            self._pending[key] = _HeldReply(
+                reply or ("" if received else content), tuple(received)
+            )
             return
         if kind not in TERMINAL_KINDS:
             return
-        result = self._pending.pop(key, "") or content
+        received = self.received_files(task_id, incoming)
+        held = self._pending.pop(key, None)
+        if isinstance(held, _HeldReply):
+            result = held.text
+            files = list(held.files) + received
+            if not result and not files:
+                result = content
+        else:
+            result = content
+            files = received
         # **The wire's own ending, carried through as one word.**  A failure
         # must not collapse into "completed"; an interrupted task must not
         # collapse into "failed".
         state = _reply_state(data)
         if kind == REPLY_ERROR:
             result = _error_summary(data, result)
+        result = wire.with_files(result, files)
         if state in (INPUT_REQUIRED, AUTH_REQUIRED):
             self._interrupted(send, task_id, round_no, state, result, route)
             return
@@ -2110,6 +2194,7 @@ class A2AMesh:
         message_type: str = "task_request",
         task_id: str = "",
         variables: Mapping[str, str] | None = None,
+        files: Sequence[Mapping[str, Any]] | None = None,
     ) -> str:
         """Standard ``SendMessage`` — returns the task_id immediately.
 
@@ -2148,7 +2233,7 @@ class A2AMesh:
             task_id,
             agent,
             session,
-            request.to_json(),
+            _with_file_parts(request.to_json(), files or ()),
             record=record,
             context_id=context_id,
         )
@@ -2156,7 +2241,14 @@ class A2AMesh:
         await self._begin_send(send)
         return task_id
 
-    async def continue_task(self, agent: str, task_id: str, message: str) -> str:
+    async def continue_task(
+        self,
+        agent: str,
+        task_id: str,
+        message: str,
+        *,
+        files: Sequence[Mapping[str, Any]] | None = None,
+    ) -> str:
         """Resume an interrupted task with the same Task.id and context_id.
 
         The profile's continuation is a new ``SendMessage``: same task and
@@ -2205,7 +2297,7 @@ class A2AMesh:
             sender=self.agent_name,
             variables={"message_type": "task_input"},
         )
-        send.payload = request.to_json()
+        send.payload = _with_file_parts(request.to_json(), files or ())
         self._forget_rounds_before(task_id, send.round)
         get_store().record_resume(task_id)
         await self._begin_send(send, restore=restore)
@@ -2470,6 +2562,7 @@ class A2AMesh:
         members: Sequence[str],
         gid: str,
         text: str = "",
+        files: Sequence[Mapping[str, Any]] | None = None,
     ) -> int:
         """Publish one group event to each recipient — never to the sender.
 
@@ -2499,18 +2592,23 @@ class A2AMesh:
                 raise groups.unaddressable(raw)
             seen.add(raw)
             targets.append(raw)
-        body = json.dumps(
-            {
-                "sender": self.agent_name,
-                "kind": kind,
-                "group": group,
-                "owner": owner,
-                "gid": gid,
-                "members": list(members),
-                "text": text,
-            },
-            ensure_ascii=False,
-        )
+        payload: dict[str, Any] = {
+            "sender": self.agent_name,
+            "kind": kind,
+            "group": group,
+            "owner": owner,
+            "gid": gid,
+            "members": list(members),
+            "text": text,
+        }
+        if files:
+            # **An event id names the batch once for every recipient.**  A
+            # group message has no task id, so without one each member would
+            # invent a different directory for the same files; the sender
+            # names it and all of them agree.
+            payload["parts"] = [dict(one) for one in files]
+            payload["event_id"] = uuid.uuid4().hex
+        body = json.dumps(payload, ensure_ascii=False)
         for name in targets:
             await self._publish_plain(
                 self._topics.event(f"member:{name}"),
@@ -2609,6 +2707,45 @@ class A2AMesh:
     def inbound(self, task_id: str):
         """One inbound task's record, or None — the approval fields are here."""
         return self._inbound.get(task_id)
+
+    def store_files(
+        self, batch: str, file_parts: Sequence[Mapping[str, Any]]
+    ) -> list[wire.ReceivedFile]:
+        """Write one message's files under this member's own directory.
+
+        The batch is named by a digest of the task (or event) id rather than by
+        the id itself: a Task.id comes off the wire and is not a directory
+        name.  One file's failure is an entry with its reason, never an
+        exception — the words the peer sent still have to be delivered.
+        """
+        return wire.receive_files(
+            self._root, self._agent, self._subagent, batch, file_parts
+        )
+
+    def received_files(
+        self,
+        task_id: str,
+        file_parts: Sequence[Mapping[str, Any]],
+    ) -> list[wire.ReceivedFile]:
+        """Store a reply's files now, naming any that could not be saved.
+
+        Called as the reply arrives rather than at its terminal: an artifact's
+        bytes may be the largest thing this process holds, and only the path
+        needs to outlive the wait for the terminal.
+        """
+        if not file_parts:
+            return []
+        try:
+            return self.store_files(task_id, file_parts)
+        except Exception as exc:  # noqa: BLE001 - a reply's words are still the answer; the file is the part that failed
+            logger.error("a2a_reply_files_unstored task=%s: %s", task_id, exc)
+            return [
+                wire.ReceivedFile(
+                    wire.safe_name(part.get("filename"), f"file-{index + 1}"),
+                    error=f"could not be saved ({exc})",
+                )
+                for index, part in enumerate(file_parts)
+            ]
 
     def set_approval_level(self, task_id: str, level: str) -> None:
         """Record who may answer this approval; the writer sets it under the home."""
@@ -2771,7 +2908,13 @@ class A2AMesh:
                 )
         return sorted(rows, key=lambda row: row["since"] or "")
 
-    def task_response(self, task_id: str, outcome: str, text: str = "") -> str:
+    def task_response(
+        self,
+        task_id: str,
+        outcome: str,
+        text: str = "",
+        files: Sequence[Mapping[str, Any]] | None = None,
+    ) -> str:
         """Settle an inbound round with the model's chosen outcome."""
         if outcome not in (
             COMPLETED,
@@ -2782,7 +2925,10 @@ class A2AMesh:
             AUTH_REQUIRED,
         ):
             return f"Error: unknown outcome {outcome!r}."
-        return self._responder.resolve(task_id, RoundOutcome(outcome, text))
+        return self._responder.resolve(
+            task_id,
+            RoundOutcome(outcome, text, tuple(dict(one) for one in (files or ()))),
+        )
 
     # ── Inbound task bookkeeping ────────────────────────────────────────
 

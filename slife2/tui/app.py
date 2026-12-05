@@ -1983,11 +1983,22 @@ class SlifeApp(App[None]):
         previous = self._signature
         if previous is not None and previous.is_mounted:
             previous.remove()
-        arguments = {
+        arguments: dict[str, Any] = {
             "class": request.action_class or "(none)",
             "tool": request.tool,
-            "arguments": request.arguments,
         }
+        # The files the call is about: a name and the path this post can open.
+        # One row each, ahead of the argument dump, because for a file approval
+        # the files *are* the question and the row shows only its first six
+        # arguments.
+        for index, one in enumerate(request.files, 1):
+            name = str(one.get("name") or f"file {index}")
+            detail = str(one.get("media_type") or "")
+            where = str(one.get("path") or one.get("url") or "")
+            arguments[f"file {index}"] = (
+                f"{name} ({detail}) — {where}" if detail else f"{name} — {where}"
+            )
+        arguments["arguments"] = request.arguments
         prompt = self._active_transcript().add_approval(
             ApprovalPrompt(f"{request.requester} → {request.post}", arguments, future)
         )

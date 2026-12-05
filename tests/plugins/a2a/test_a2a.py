@@ -22,6 +22,7 @@ Nothing is written down and nothing is announced.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -580,6 +581,61 @@ async def test_a_terminal_reply_outliving_both_caches_is_still_delivered() -> No
     assert done, "the peer's terminal reached nobody"
     task_id, _result, outcome, agent, kind = done[0]
     assert (task_id, outcome, agent, kind) == (TASK, COMPLETED, PEER, "task")
+
+
+@pytest.mark.asyncio
+async def test_a_reply_with_a_file_stores_it_and_names_its_path(
+    tmp_path: Path,
+) -> None:
+    """A result's file is stored under the sender's own home and read by path."""
+    mesh = A2AMesh(default_config().peer_agent, AGENT, root=tmp_path)
+    task = "file-reply-task"
+    corr = "corr-file"
+    mesh._corr_to_task[corr] = _Route(task, 1, PEER, "task")
+
+    done: list[tuple[Any, ...]] = []
+    mesh.on_task_completion = lambda *args: done.append(args)
+    artifact = {
+        "result": {
+            "artifactUpdate": {
+                "artifact": {
+                    "artifactId": "a1",
+                    "parts": [
+                        {"text": "here it is"},
+                        {
+                            "raw": base64.b64encode(b"payload").decode("ascii"),
+                            "filename": "result.txt",
+                            "mediaType": "text/plain",
+                        },
+                    ],
+                }
+            }
+        }
+    }
+    mesh._handle_reply(
+        FakeMessage("a2a/v1/reply/jack/s1", json.dumps(artifact).encode(), corr=corr)
+    )
+    terminal = {
+        "result": {
+            "statusUpdate": {
+                "taskId": task,
+                "contextId": "ctx-file",
+                "status": {"state": "TASK_STATE_COMPLETED"},
+            }
+        }
+    }
+    mesh._handle_reply(
+        FakeMessage("a2a/v1/reply/jack/s1", json.dumps(terminal).encode(), corr=corr)
+    )
+
+    assert done, "the completion reached nobody"
+    _task_id, result, outcome, _agent, _kind = done[0]
+    assert outcome == COMPLETED
+    assert result.startswith("here it is")
+    assert "Files received" in result
+    assert "result.txt (text/plain, 7 B) — agents/jack/a2a-files/" in result
+    relative = result.split("— ")[-1].strip()
+    assert (tmp_path / relative).read_bytes() == b"payload"
 
 
 def test_the_retry_ladder_is_the_profiles_own_numbers() -> None:
@@ -2129,7 +2185,13 @@ async def test_a_refusing_window_is_a_failure_and_nothing_else_is_tried(
     caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
     settled: list[tuple[str, str, str]] = []
 
-    def task_response(self: A2AMesh, task_id: str, outcome: str, text: str = "") -> str:
+    def task_response(
+        self: A2AMesh,
+        task_id: str,
+        outcome: str,
+        text: str = "",
+        files: Any = None,
+    ) -> str:
         settled.append((task_id, outcome, text))
         return "ok"
 
@@ -2171,7 +2233,13 @@ async def test_a_bare_message_is_completed_only_when_the_window_takes_it(
     """
     settled: list[tuple[str, str, str]] = []
 
-    def task_response(self: A2AMesh, task_id: str, outcome: str, text: str = "") -> str:
+    def task_response(
+        self: A2AMesh,
+        task_id: str,
+        outcome: str,
+        text: str = "",
+        files: Any = None,
+    ) -> str:
         settled.append((task_id, outcome, text))
         return "ok"
 
@@ -2195,7 +2263,13 @@ async def test_a_bare_message_no_window_takes_is_rejected(
     caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
     settled: list[tuple[str, str, str]] = []
 
-    def task_response(self: A2AMesh, task_id: str, outcome: str, text: str = "") -> str:
+    def task_response(
+        self: A2AMesh,
+        task_id: str,
+        outcome: str,
+        text: str = "",
+        files: Any = None,
+    ) -> str:
         settled.append((task_id, outcome, text))
         return "ok"
 
@@ -2274,7 +2348,13 @@ async def test_a_hand_over_that_did_not_come_back_leaves_the_task_round_open(
     caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
     settled: list[tuple[str, str, str]] = []
 
-    def task_response(self: A2AMesh, task_id: str, outcome: str, text: str = "") -> str:
+    def task_response(
+        self: A2AMesh,
+        task_id: str,
+        outcome: str,
+        text: str = "",
+        files: Any = None,
+    ) -> str:
         settled.append((task_id, outcome, text))
         return "ok"
 
@@ -2353,7 +2433,13 @@ async def test_a_message_whose_hand_over_did_not_come_back_is_still_rejected(
     """
     settled: list[tuple[str, str, str]] = []
 
-    def task_response(self: A2AMesh, task_id: str, outcome: str, text: str = "") -> str:
+    def task_response(
+        self: A2AMesh,
+        task_id: str,
+        outcome: str,
+        text: str = "",
+        files: Any = None,
+    ) -> str:
         settled.append((task_id, outcome, text))
         return "ok"
 
@@ -2649,7 +2735,13 @@ async def test_a_task_response_settles_the_task_in_the_same_call(
     async def connect(self: Any) -> None:
         self._connected = True
 
-    def task_response(self: A2AMesh, task_id: str, outcome: str, text: str = "") -> str:
+    def task_response(
+        self: A2AMesh,
+        task_id: str,
+        outcome: str,
+        text: str = "",
+        files: Any = None,
+    ) -> str:
         settled.append((task_id, outcome, text))
         return "ok"
 
@@ -3871,7 +3963,13 @@ async def test_a_prose_answer_to_a_task_does_not_complete_it(
     """
     completed: list[tuple[str, str, str]] = []
 
-    def task_response(self: A2AMesh, task_id: str, outcome: str, text: str = "") -> str:
+    def task_response(
+        self: A2AMesh,
+        task_id: str,
+        outcome: str,
+        text: str = "",
+        files: Any = None,
+    ) -> str:
         completed.append((task_id, outcome, text))
         return "ok"
 
@@ -4445,7 +4543,12 @@ async def test_the_task_list_is_the_send_tools_own_bookkeeping(
         self._connected = True
 
     async def send(
-        self: Any, agent: str, message: str, *, message_type: str = "task_request"
+        self: Any,
+        agent: str,
+        message: str,
+        *,
+        message_type: str = "task_request",
+        files: Any = None,
     ) -> str:
         self._sends["task-1"] = _OutboundSend("task-1", agent, "session", "{}")
         self._sends["message-1"] = _OutboundSend(
@@ -4615,7 +4718,12 @@ async def test_forgetting_a_member_withdraws_the_tasks_sent_to_it(
         pass
 
     async def send_message(
-        self: Any, agent: str, message: str, *, message_type: str = "task_request"
+        self: Any,
+        agent: str,
+        message: str,
+        *,
+        message_type: str = "task_request",
+        files: Any = None,
     ) -> str:
         get_store().record_send(task, agent)
         self._sends[task] = _OutboundSend(task, agent, "session", "{}")
@@ -5220,6 +5328,49 @@ async def test_group_fanout_is_one_directed_event_per_member_never_the_sender() 
             text="hi",
         )
     assert recorder.sent == [], "a bad name must not leave a partial fan-out"
+
+
+@pytest.mark.asyncio
+async def test_a_group_message_carries_its_files_to_every_recipient() -> None:
+    """One event id names the batch, so every member stores it the same way."""
+    mesh = A2AMesh(default_config().peer_agent, AGENT)
+
+    class Recorder:
+        def __init__(self) -> None:
+            self.sent: list[dict[str, Any]] = []
+
+        async def publish(self, topic: str, payload: str, qos: int = 0) -> None:
+            self.sent.append(json.loads(payload))
+
+    recorder = Recorder()
+    mesh._outbound = recorder  # type: ignore[assignment]
+    mesh._connected = True
+    file_part = {
+        "raw": base64.b64encode(b"payload").decode("ascii"),
+        "filename": "note.txt",
+        "mediaType": "text/plain",
+    }
+
+    sent = await mesh.group_fanout(
+        [PEER, "bob"],
+        kind=group_store.GROUP_MESSAGE,
+        group=GROUP,
+        owner=PEER,
+        members=(PEER, "bob", AGENT),
+        gid=GID,
+        text="",
+        files=[file_part],
+    )
+
+    assert sent == 2
+    assert len({one["event_id"] for one in recorder.sent}) == 1
+    for one in recorder.sent:
+        assert one["text"] == ""
+        assert one["parts"] == [file_part]
+        parsed = group_store.parse_event(one)
+        assert parsed is not None
+        assert parsed.files == (file_part,)
+        assert parsed.event_id == one["event_id"]
 
 
 @pytest.mark.asyncio

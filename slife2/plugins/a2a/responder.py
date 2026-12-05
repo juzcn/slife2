@@ -34,9 +34,10 @@ import asyncio
 import json
 import logging
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 import aiomqtt
 from a2a_over_mqtt.mqtt import (
@@ -53,7 +54,6 @@ from a2a_over_mqtt.protocol import (
     A2AResponse,
     ValidationError,
     make_a2a_error,
-    make_artifact_event,
     make_status_event,
     validate_a2a_request,
 )
@@ -62,6 +62,7 @@ from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 
 import slife2.helpers.timeouts as _T
+from slife2.plugins.a2a import parts as wire
 from slife2.plugins.a2a.inbound_store import InboundStore, InboundTask
 from slife2.plugins.a2a.states import (
     CANCELLED,
@@ -119,11 +120,13 @@ class RoundOutcome:
 
     ``state`` is one of the module's outcome words; ``text`` is the artifact
     for `completed`, the reason for `failed`/`rejected`, and the question for
-    `input_required`/`auth_required`.
+    `input_required`/`auth_required`.  ``files`` are A2A Part mappings returned
+    with a completed artifact — the answering model's own attachments.
     """
 
     state: str
     text: str = ""
+    files: tuple[dict[str, Any], ...] = ()
 
 
 class StreamCallback(Protocol):
@@ -178,6 +181,37 @@ def _status_message(text: str) -> dict:
     }
 
 
+def _artifact_payload(
+    request_id: str,
+    task_id: str,
+    text: str,
+    context_id: str,
+    files: Sequence[Mapping[str, Any]] = (),
+) -> str:
+    """One ``TaskArtifactUpdateEvent`` carrying text and, when given, files.
+
+    The SDK's builder takes text alone.  A completed artifact is exactly where
+    A2A puts a result's file parts, so the event is built here: the text part
+    first (when there is one), then each file part verbatim.
+    """
+    parts: list[dict[str, Any]] = []
+    if text:
+        parts.append({"text": text})
+    parts.extend(dict(one) for one in files)
+    event = {
+        "taskId": task_id,
+        "contextId": context_id,
+        "artifact": {
+            "artifactId": uuid.uuid4().hex[:12],
+            "parts": parts,
+        },
+        "lastChunk": True,
+    }
+    return json.dumps(
+        {"jsonrpc": "2.0", "id": request_id, "result": {"artifactUpdate": event}}
+    )
+
+
 def _wire_outcome(record: InboundTask) -> str:
     """The outcome word for a record: its interrupt subtype while interrupted."""
     return record.interrupt if record.state == INTERRUPTED else record.state
@@ -219,8 +253,14 @@ class Responder:
         stream: StreamCallback,
         *,
         continuation: bool = False,
+        content: str = "",
     ) -> RoundOutcome:
         """Handle one round.  ``continuation`` is true for a resumed task.
+
+        ``content`` is the message as its conversation reads it: the text parts
+        joined, followed by the block naming the files that were stored.  It is
+        empty only for a message with neither, and ``request.text`` is then the
+        same empty answer.
 
         `MeshResponder` implements this; nothing else calls the base.
         """
@@ -228,6 +268,24 @@ class Responder:
 
     async def on_cancel(self, task_id: str, peer: str) -> None:  # noqa: B027 - a no-op default hook, not an abstract obligation
         """A peer withdrew an interrupted task; the harness may want to know."""
+
+    async def store_files(
+        self, task_id: str, file_parts: Sequence[Mapping[str, Any]]
+    ) -> list[wire.ReceivedFile]:
+        """Store the files one message carries, under this member's directory.
+
+        **The engine receives; the member owns where.**  `MeshResponder`
+        overrides this with the mesh's home and identity.  The base answers
+        with the only fact it can state alone: it has nowhere to put them, and
+        the delivered text says so per file rather than losing the message.
+        """
+        return [
+            wire.ReceivedFile(
+                wire.safe_name(part.get("filename"), f"file-{index + 1}"),
+                error="this build has nowhere to store received files",
+            )
+            for index, part in enumerate(file_parts)
+        ]
 
     async def withdraw_inbound(self, task_id: str) -> bool:
         """Settle an inbound task whose sender no longer exists.
@@ -420,6 +478,16 @@ class Responder:
             return
         req = result
         message_id, context_id = _raw_message(data)
+        # **The text is every text part, and the files are kept apart.**  The
+        # SDK's parser takes `parts[0].text`, which is empty when a peer puts
+        # its file first; this side joins the text parts in order and stores
+        # the file parts before any round sees the message.
+        params = data.get("params")
+        message = params.get("message") if isinstance(params, dict) else None
+        text, file_parts = wire.message_content(
+            message if isinstance(message, dict) else {}
+        )
+        req.text = text
         message_type = str(_variables(data).get("message_type") or "task_request")
 
         # The profile's binding property is advisory for transport visibility;
@@ -495,6 +563,7 @@ class Responder:
                 kind="task" if message_type != "message" else "message",
                 message_id=message_id,
             )
+            content = await self._accept(record, text, file_parts)
             self._start_round(
                 client,
                 req,
@@ -502,6 +571,7 @@ class Responder:
                 correlation,
                 record,
                 continuation=False,
+                content=content,
             )
             return
 
@@ -596,6 +666,7 @@ class Responder:
         self._inbound.begin_round(task_id, message_id)
         record = self._inbound.get(task_id)
         if record is not None:
+            content = await self._accept(record, text, file_parts)
             self._start_round(
                 client,
                 req,
@@ -603,9 +674,29 @@ class Responder:
                 correlation,
                 record,
                 continuation=True,
+                content=content,
             )
 
     # ── One round ────────────────────────────────────────────────────────
+
+    async def _accept(
+        self,
+        record: InboundTask,
+        text: str,
+        file_parts: Sequence[Mapping[str, Any]],
+    ) -> str:
+        """Store a message's files and answer the text its conversation reads.
+
+        Called before the round starts, so an approval's durable row is written
+        with the files already on disk and the delivered text names paths that
+        outlive this process.  A retry never reaches here — the record's
+        `message_id` check returns before a round exists.
+        """
+        received = (
+            await self.store_files(record.task_id, file_parts) if file_parts else []
+        )
+        record.files = [one.record() for one in received]
+        return wire.with_files(text, received)
 
     def _start_round(
         self,
@@ -616,6 +707,7 @@ class Responder:
         record: InboundTask,
         *,
         continuation: bool,
+        content: str = "",
     ) -> None:
         task_id = record.task_id
         old = self._rounds.pop(task_id, None)
@@ -629,6 +721,7 @@ class Responder:
                 correlation,
                 record,
                 continuation,
+                content,
             )
         )
         self._rounds[task_id] = task
@@ -647,6 +740,7 @@ class Responder:
         correlation: str,
         record: InboundTask,
         continuation: bool,
+        content: str = "",
     ) -> None:
         request_id = req.request_id
         task_id = record.task_id
@@ -692,7 +786,9 @@ class Responder:
                 submitted=True,
             )
             async with self._semaphore:
-                outcome = await self.on_request(req, stream, continuation=continuation)
+                outcome = await self.on_request(
+                    req, stream, continuation=continuation, content=content
+                )
         except asyncio.CancelledError:
             # **A cancellation by a replacement round is not a withdrawal.**
             # `_start_round` pops the old round and registers the new one before
@@ -752,13 +848,19 @@ class Responder:
             return
 
         if outcome.state == COMPLETED:
-            self._inbound.terminal(task_id, COMPLETED, outcome.text)
-            if outcome.text:
-                artifact = make_artifact_event(
+            self._inbound.terminal(
+                task_id,
+                COMPLETED,
+                outcome.text,
+                result_parts=outcome.files,
+            )
+            if outcome.text or outcome.files:
+                artifact = _artifact_payload(
                     request_id,
                     task_id,
                     outcome.text,
                     context_id,
+                    outcome.files,
                 )
                 await self._publish(client, reply_topic, correlation, artifact)
             await self._publish_status(
@@ -923,11 +1025,15 @@ class Responder:
             "contextId": record.context_id,
             "status": status,
         }
-        if state == COMPLETED and record.result:
+        if state == COMPLETED and (record.result or record.result_parts):
+            parts: list[dict[str, Any]] = []
+            if record.result:
+                parts.append({"text": record.result})
+            parts.extend(record.result_parts)
             task["artifacts"] = [
                 {
                     "artifactId": uuid.uuid4().hex[:12],
-                    "parts": [{"text": record.result}],
+                    "parts": parts,
                 }
             ]
         return task
@@ -984,12 +1090,13 @@ class Responder:
         request_id: str,
         record: InboundTask,
     ) -> None:
-        if record.state == COMPLETED and record.result:
-            artifact = make_artifact_event(
+        if record.state == COMPLETED and (record.result or record.result_parts):
+            artifact = _artifact_payload(
                 request_id,
                 record.task_id,
                 record.result,
                 record.context_id,
+                record.result_parts,
             )
             await self._publish(client, response_topic, correlation, artifact)
         await self._replay_status(

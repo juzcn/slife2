@@ -85,6 +85,36 @@ def test_an_outbound_approval_is_the_requesters_record(tmp_path: Path) -> None:
     assert store.outbound_approvals()[0].state == "answered"
 
 
+def test_files_and_result_parts_round_trip(tmp_path: Path) -> None:
+    """A re-offered approval still names the file the requester sent."""
+    store = InboxStore.open(tmp_path / "a2a-inbox.db", agent="jack")
+    record = a_record()
+    assert record.approval is not None
+    record.files = [
+        {
+            "name": "receipt.pdf",
+            "media_type": "application/pdf",
+            "size": 10,
+            "path": "agents/jack/a2a-files/x/receipt.pdf",
+        }
+    ]
+    store.record_inbound(
+        record,
+        response_topic=record.response_topic,
+        correlation=record.correlation,
+        request_id=record.request_id,
+        text="please approve",
+        variables=record.approval.to_variables(),
+    )
+
+    restored = store.pending_approvals()[0]
+    assert restored.files == record.files
+
+    restored.result_parts = [{"text": "the answer"}]
+    store.update_inbound(restored)
+    assert store.pending_approvals()[0].result_parts == [{"text": "the answer"}]
+
+
 def test_a_file_with_an_older_table_is_refused_by_name(tmp_path: Path) -> None:
     """**Damage is not an empty inbox.**  The file is named, not read as none."""
     path = tmp_path / "a2a-inbox.db"

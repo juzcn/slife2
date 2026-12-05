@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -113,6 +114,16 @@ class InboundTask:
 
     seen_ids: list[str] = field(default_factory=list)
     updated: float = field(default_factory=time.monotonic)
+
+    files: list[dict[str, Any]] = field(default_factory=list)
+    """The files this task's latest round carried, as ``ReceivedFile.record``
+    mappings: name, media type, size and the path relative to this member's
+    home.  An approval keeps them in its durable row so a re-offer can name the
+    same files to the person who signs."""
+
+    result_parts: list[dict[str, Any]] = field(default_factory=list)
+    """The file parts a completed round published with its artifact, kept for
+    the dedup replay a retrying peer asks for."""
 
     def seen(self, message_id: str) -> bool:
         """Whether this message id has already been accepted for this task."""
@@ -225,7 +236,14 @@ class InboundStore:
         task.updated = time.monotonic()
         self._persist(task)
 
-    def terminal(self, task_id: str, state: str, result: str = "") -> None:
+    def terminal(
+        self,
+        task_id: str,
+        state: str,
+        result: str = "",
+        *,
+        result_parts: Sequence[Mapping[str, Any]] = (),
+    ) -> None:
         """The task ended; the record stays for dedup until the TTL."""
         task = self._tasks.get(task_id)
         if task is None:
@@ -234,6 +252,7 @@ class InboundStore:
         task.interrupt = ""
         task.question = ""
         task.result = result or ""
+        task.result_parts = [dict(part) for part in result_parts]
         task.updated = time.monotonic()
         self._persist(task)
 

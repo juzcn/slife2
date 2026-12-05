@@ -44,7 +44,9 @@ CREATE TABLE IF NOT EXISTS inbound_tasks (
     round INTEGER NOT NULL DEFAULT 1,
     seen_ids TEXT NOT NULL DEFAULT '[]',
     result TEXT NOT NULL DEFAULT '',
+    result_parts TEXT NOT NULL DEFAULT '[]',
     question TEXT NOT NULL DEFAULT '',
+    files TEXT NOT NULL DEFAULT '[]',
     approval_level TEXT NOT NULL DEFAULT '',
     signature_required INTEGER NOT NULL DEFAULT 0,
     response_topic TEXT NOT NULL DEFAULT '',
@@ -80,7 +82,9 @@ _INBOUND_COLUMNS = frozenset(
         "round",
         "seen_ids",
         "result",
+        "result_parts",
         "question",
+        "files",
         "approval_level",
         "signature_required",
         "response_topic",
@@ -206,10 +210,14 @@ class InboxStore:
                 """
                 INSERT INTO inbound_tasks (
                     task_id, peer, context_id, kind, state, interrupt, text,
-                    variables, message_id, round, seen_ids, result, question,
-                    approval_level, signature_required, response_topic,
-                    correlation, request_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    variables, message_id, round, seen_ids, result,
+                    result_parts, question, files, approval_level,
+                    signature_required, response_topic, correlation, request_id,
+                    created_at, updated_at
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?
+                )
                 ON CONFLICT(task_id) DO UPDATE SET
                     peer=excluded.peer,
                     context_id=excluded.context_id,
@@ -221,7 +229,9 @@ class InboxStore:
                     round=excluded.round,
                     seen_ids=excluded.seen_ids,
                     result=excluded.result,
+                    result_parts=excluded.result_parts,
                     question=excluded.question,
+                    files=excluded.files,
                     approval_level=excluded.approval_level,
                     signature_required=excluded.signature_required,
                     response_topic=excluded.response_topic,
@@ -242,7 +252,9 @@ class InboxStore:
                     task.round,
                     json.dumps(task.seen_ids, ensure_ascii=True),
                     task.result,
+                    json.dumps(task.result_parts, ensure_ascii=True),
                     task.question,
+                    json.dumps(task.files, ensure_ascii=True),
                     task.approval_level,
                     int(task.signature_required),
                     response_topic,
@@ -260,7 +272,8 @@ class InboxStore:
                 """
                 UPDATE inbound_tasks SET
                     state=?, interrupt=?, round=?, seen_ids=?, result=?,
-                    question=?, approval_level=?, signature_required=?, updated_at=?
+                    result_parts=?, question=?, files=?, approval_level=?,
+                    signature_required=?, updated_at=?
                 WHERE task_id=?
                 """,
                 (
@@ -269,7 +282,9 @@ class InboxStore:
                     task.round,
                     json.dumps(task.seen_ids, ensure_ascii=True),
                     task.result,
+                    json.dumps(task.result_parts, ensure_ascii=True),
                     task.question,
+                    json.dumps(task.files, ensure_ascii=True),
                     task.approval_level,
                     int(task.signature_required),
                     iso_now(),
@@ -310,6 +325,14 @@ class InboxStore:
                 seen = json.loads(str(row["seen_ids"] or "[]"))
             except json.JSONDecodeError:
                 seen = []
+            try:
+                files = json.loads(str(row["files"] or "[]"))
+            except json.JSONDecodeError:
+                files = []
+            try:
+                result_parts = json.loads(str(row["result_parts"] or "[]"))
+            except json.JSONDecodeError:
+                result_parts = []
             found.append(
                 InboundTask(
                     str(row["task_id"]),
@@ -319,6 +342,10 @@ class InboxStore:
                     interrupt=str(row["interrupt"]),
                     question=str(row["question"]),
                     result=str(row["result"]),
+                    result_parts=(
+                        list(result_parts) if isinstance(result_parts, list) else []
+                    ),
+                    files=list(files) if isinstance(files, list) else [],
                     context_id=str(row["context_id"]),
                     kind="approval",
                     approval=info,

@@ -18,6 +18,7 @@ from slife2.libs.host.config import (
     ProfileSettings,
     default_config,
 )
+from slife2.libs.host.paths import in_home
 from slife2.libs.host.runtime import STAFFING_ATTENDED
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.plugins.a2a import server as a2a_server
@@ -43,6 +44,7 @@ def config():
 class Sent:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str, str, dict[str, str]]] = []
+        self.files: list[dict[str, Any]] = []
 
 
 async def connected(self: A2AMesh) -> None:
@@ -58,8 +60,10 @@ def a_send(sent: Sent, outcome: str, result: str):
         message_type: str = "task_request",
         task_id: str = "",
         variables: dict[str, str] | None = None,
+        files: list[dict[str, Any]] | None = None,
     ) -> str:
         sent.calls.append((agent, message, message_type, task_id, variables or {}))
+        sent.files = list(files or [])
         # The tool registers the waiter before it publishes; answer on the next
         # tick so the waiter is there.
         asyncio.get_running_loop().call_soon(
@@ -381,3 +385,25 @@ async def test_a_name_the_mesh_cannot_carry_is_refused(monkeypatch) -> None:
         with pytest.raises(ToolError, match="not a post name"):
             await ask(client, post="not a name")
     assert sent.calls == []
+
+
+@pytest.mark.asyncio
+async def test_files_the_call_names_ride_the_approval(monkeypatch, tmp_path) -> None:
+    """The private tool sends the sources it was given as wire parts."""
+    sent = Sent()
+    monkeypatch.setattr(A2AMesh, "connect", connected)
+    monkeypatch.setattr(A2AMesh, "send_message", a_send(sent, COMPLETED, "fine"))
+    source = tmp_path / "draft.md"
+    source.write_text("# draft")
+
+    async with Client(build_server(source=config, connecting=False)) as client:
+        with in_home(tmp_path):
+            answer = await ask(
+                client,
+                arguments='{"path": "draft.md"}',
+                files=["draft.md"],
+            )
+
+    assert answer.data["approved"] is True
+    assert sent.files and sent.files[0]["filename"] == "draft.md"
+    assert sent.files[0]["mediaType"] == "text/markdown"

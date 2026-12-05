@@ -22,6 +22,7 @@ over; splitting them would be four copies of that arrangement.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import time
@@ -215,6 +216,16 @@ async def test_a_peer_task_runs_a_turn_and_the_answer_returns_over_the_mesh(
             sender=REMOTE_PEER,
             variables={"message_type": "task_request"},
         )
+        # A2A's own file semantics on the real wire: a Part with `raw` (base64
+        # in JSON), `filename` and `mediaType`, beside the text part.
+        payload = json.loads(request.to_json())
+        payload["params"]["message"]["parts"].append(
+            {
+                "raw": base64.b64encode(b"the note").decode("ascii"),
+                "filename": "note.txt",
+                "mediaType": "text/plain",
+            }
+        )
         peer = Peer(
             "127.0.0.1",
             stack["broker"].port,
@@ -224,7 +235,7 @@ async def test_a_peer_task_runs_a_turn_and_the_answer_returns_over_the_mesh(
             first_reply_timeout=5.0,
             max_attempts=8,
         )
-        seen = await peer.ask(agent, request.to_json(), task_id)
+        seen = await peer.ask(agent, json.dumps(payload), task_id)
         assert (REPLY_SUBMITTED, task_id) in seen, seen
         assert (REPLY_ARTIFACT, answer) in seen, seen
         assert seen[-1][0] == REPLY_TERMINAL, seen
@@ -234,6 +245,11 @@ async def test_a_peer_task_runs_a_turn_and_the_answer_returns_over_the_mesh(
         )
         assert f'"task_id": "{task_id}"' in handover.text, handover.text[:200]
         assert "what is the number?" in handover.text
+        # The file the peer sent is on this home's disk, and the conversation
+        # was told the path it can open.
+        assert "Files received" in handover.text
+        relative = handover.text.split("— ")[-1].strip()
+        assert (stack["data"] / relative).read_bytes() == b"the note", relative
         await window.wait_reply(timeout=60)
     finally:
         holding.cancel()

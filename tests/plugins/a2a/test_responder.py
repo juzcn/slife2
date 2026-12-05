@@ -10,9 +10,11 @@ The model side is the real `MeshResponder`, resolved through `task_response`.
 from __future__ import annotations
 
 import asyncio
+import base64
 import inspect
 import json
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -81,6 +83,14 @@ def _send(
                 "variables": {"message_type": message_type},
             },
         },
+    }
+
+
+def _file_part(data: bytes, name: str = "note.txt") -> dict:
+    return {
+        "raw": base64.b64encode(data).decode("ascii"),
+        "filename": name,
+        "mediaType": "text/plain",
     }
 
 
@@ -804,3 +814,86 @@ def test_teardown_drops_working_rounds_and_keeps_interrupted_ones(
 
     assert mesh._inbound.get(working) is None
     assert mesh._inbound.get(interrupted).state == "interrupted"
+
+
+@pytest.mark.asyncio
+async def test_a_message_with_files_stores_them_before_its_round(
+    tmp_path: Path, client: RecordingClient
+) -> None:
+    """The delivered text names a path that exists when the model reads it."""
+    mesh = A2AMesh(A2ASettings(configured=True), "jack", root=tmp_path)
+    task_id = _new_task()
+    delivered: list[str] = []
+    mesh.on_inbound_task = lambda source, content, tid, kind="task", approval=None: (
+        delivered.append(content)
+    )
+    message = _send(task_id, "m1", "see the note")
+    message["params"]["message"]["parts"].append(_file_part(b"hello"))
+
+    await mesh._responder.dispatch(client, _message(message))
+    await _until(lambda: delivered, "the delivery")
+
+    assert "see the note" in delivered[0]
+    assert "Files received" in delivered[0]
+    assert "note.txt (text/plain, 5 B) — agents/jack/a2a-files/" in delivered[0]
+    relative = delivered[0].split("— ")[-1].strip()
+    assert (tmp_path / relative).read_bytes() == b"hello"
+    assert mesh._inbound.get(task_id).files[0]["path"] == relative
+    await _settle(mesh, task_id, "completed", "ok")
+
+
+@pytest.mark.asyncio
+async def test_a_completed_round_publishes_its_files_as_artifact_parts(
+    mesh: A2AMesh, client: RecordingClient
+) -> None:
+    """The answer's own files ride the artifact, as A2A puts a result's parts."""
+    task_id = _new_task()
+    await mesh._responder.dispatch(client, _message(_send(task_id, "m1", "do it")))
+    await _until(lambda: task_id in mesh._responder._completion, "the round's bridge")
+
+    assert (
+        mesh.task_response(
+            task_id,
+            "completed",
+            "here",
+            files=[_file_part(b"payload", "result.txt")],
+        )
+        == "ok"
+    )
+    await asyncio.sleep(0.01)
+
+    artifact = None
+    for payload in client.sent:
+        data = json.loads(payload)
+        if "artifactUpdate" in (data.get("result") or {}):
+            artifact = data["result"]["artifactUpdate"]["artifact"]
+    assert artifact is not None
+    assert artifact["parts"][0] == {"text": "here"}
+    assert artifact["parts"][1]["filename"] == "result.txt"
+    assert base64.b64decode(artifact["parts"][1]["raw"]) == b"payload"
+    assert mesh._inbound.get(task_id).result_parts[0]["filename"] == "result.txt"
+
+
+@pytest.mark.asyncio
+async def test_a_file_first_message_still_has_its_words(
+    tmp_path: Path, client: RecordingClient
+) -> None:
+    """A peer that puts the file before the text is still understood."""
+    mesh = A2AMesh(A2ASettings(configured=True), "jack", root=tmp_path)
+    task_id = _new_task()
+    delivered: list[str] = []
+    mesh.on_inbound_task = lambda source, content, tid, kind="task", approval=None: (
+        delivered.append(content)
+    )
+    message = _send(task_id, "m1", "")
+    message["params"]["message"]["parts"] = [
+        _file_part(b"x", "first.txt"),
+        {"text": "the words"},
+    ]
+
+    await mesh._responder.dispatch(client, _message(message))
+    await _until(lambda: delivered, "the delivery")
+
+    assert "the words" in delivered[0]
+    assert "first.txt" in delivered[0]
+    await _settle(mesh, task_id, "completed", "ok")

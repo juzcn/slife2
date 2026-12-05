@@ -79,6 +79,14 @@ async def test_a_restored_approval_is_reoffered_on_join(
         response_topic="a2a/v1/reply/acme/ops/finance/s1",
         correlation="corr-1",
         request_id="rpc-1",
+        files=[
+            {
+                "name": "receipt.pdf",
+                "media_type": "application/pdf",
+                "size": 10,
+                "path": "agents/finance/a2a-files/x/receipt.pdf",
+            }
+        ],
     )
     store = InboxStore.open(a2a_inbox_db(agent), agent=agent)
     store.record_inbound(
@@ -130,3 +138,4 @@ async def test_a_restored_approval_is_reoffered_on_join(
 
     assert signed[0]["tool"] == "pay"
     assert signed[0]["post"] == agent
+    assert [one["name"] for one in signed[0]["files"]] == ["receipt.pdf"]

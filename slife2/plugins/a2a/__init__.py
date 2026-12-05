@@ -9,7 +9,9 @@ from the SDK's responder because the profile's interrupted-task continuation
 needs a state machine the SDK does not have.  `inbound_store.py` is the
 per-agent ledger of tasks whose bridge or pause this process holds.
 `task_store.py` is the in-memory record of what we sent — and, with the ledger,
-what `task_list` reports.  `server.py` is the plugin slife2 starts: the tools,
+what `task_list` reports.  `parts.py` is the wire's file semantics — an A2A
+`Part.raw`/`Part.url`, the member's `a2a-files/` store, and the block a
+delivery names them by.  `server.py` is the plugin slife2 starts: the tools,
 one mesh per agent, and the hand-over that puts an inbound message into a
 conversation.
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -128,3 +129,25 @@ async def test_no_peer_network_is_a_refusal() -> None:
 
     assert not verdict.approved
     assert "not on the peer network" in verdict.text
+
+
+@pytest.mark.asyncio
+async def test_the_files_the_call_names_travel_with_the_question(
+    tmp_path: Path,
+) -> None:
+    """A path argument that is a real file is what a file approval is about."""
+    (tmp_path / "draft.md").write_text("# draft")
+    call = ToolCall(id="c1", name="publish", arguments={"source": "draft.md"})
+    client = FakeClient(an_answer(approved=True))
+
+    verdict = await request_approval(
+        FakeRuntime(client),
+        ("jack", ""),
+        call,
+        ApprovalRequest(post="ceo"),
+        home=str(tmp_path),
+    )
+
+    assert verdict.approved
+    _name, arguments, _kwargs = client.calls[0]
+    assert arguments["files"] == ["draft.md"]

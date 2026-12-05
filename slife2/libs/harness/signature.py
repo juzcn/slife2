@@ -24,6 +24,11 @@ class SignatureRequest:
     arguments: dict[str, Any]
     action_class: str = ""
     task_id: str = ""
+    #: Files the gated call named, already stored under this post's home: each
+    #: is `name` with an optional `media_type`, `size`, `path` (relative to the
+    #: home) or `url`.  The person reads the names and opens the paths; the
+    #: signature is still one yes or no.
+    files: tuple[dict[str, Any], ...] = ()
 
     def to_wire(self) -> dict[str, Any]:
         return {
@@ -33,6 +38,7 @@ class SignatureRequest:
             "arguments": self.arguments,
             "action_class": self.action_class,
             "task_id": self.task_id,
+            "files": [dict(one) for one in self.files],
         }
 
     @classmethod
@@ -46,6 +52,7 @@ class SignatureRequest:
         arguments = raw.get("arguments")
         action_class = raw.get("action_class", "")
         task_id = raw.get("task_id", "")
+        raw_files = raw.get("files", [])
         if not isinstance(requester, str) or not requester:
             raise ValueError("a signature request needs `requester`")
         if not isinstance(post, str) or not post:
@@ -58,6 +65,10 @@ class SignatureRequest:
             raise ValueError("`action_class` must be a string")
         if not isinstance(task_id, str):
             raise ValueError("`task_id` must be a string")
+        if not isinstance(raw_files, list) or not all(
+            isinstance(one, dict) for one in raw_files
+        ):
+            raise ValueError("`files` must be a list of mappings")
         return cls(
             requester=requester,
             post=post,
@@ -65,6 +76,7 @@ class SignatureRequest:
             arguments=arguments,
             action_class=action_class,
             task_id=task_id,
+            files=tuple(dict(one) for one in raw_files),
         )
 
 

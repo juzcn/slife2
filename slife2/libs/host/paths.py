@@ -28,6 +28,8 @@ root of its own rather than a copy per home.
                                   and images — as markdown and bytes a person
                                   can open, with the index over them
                                   (`.index.db`) inside
+                      a2a-files/  files the peer and subagent networks
+                                  delivered, one directory per message batch
                       media/      what this agent generated
                       wechat.yaml this agent's WeChat login
                       subagents/  what this agent made, one directory each —

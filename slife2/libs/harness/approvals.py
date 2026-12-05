@@ -15,13 +15,16 @@ the model is told why.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from slife2.helpers import timeouts as _T
 from slife2.libs.host.config import APPROVAL_REQUEST, REMOTE
+from slife2.libs.host.paths import home as home_dir
 from slife2.libs.plugin.audience import ConversationId, conversation_meta
 from slife2.libs.turn.tools import ApprovalRequest, ApprovalVerdict
 from slife2.plugins.a2a.approval import APPROVAL_ARGUMENT_CHARS
+from slife2.plugins.a2a.parts import argument_files
 
 if TYPE_CHECKING:
     from slife2.libs.turn.messages import ToolCall
@@ -47,6 +50,11 @@ async def request_approval(
     arguments = json.dumps(call.arguments, ensure_ascii=False, default=str)
     if len(arguments) > APPROVAL_ARGUMENT_CHARS:
         arguments = arguments[:APPROVAL_ARGUMENT_CHARS] + " …(truncated)"
+    # **A file approval carries the file.**  The arguments name paths; the ones
+    # that resolve to a real file (or an http(s) address) travel with the
+    # question, so the approver's model reads the file and a person signing it
+    # sees the path.  The full serialized arguments still go too.
+    sources = argument_files(call.arguments, Path(home) if home else home_dir())
     try:
         answer = await client.call_tool(
             REMOTE.tool(APPROVAL_REQUEST),
@@ -56,6 +64,7 @@ async def request_approval(
                 "tool": call.name,
                 "arguments": arguments,
                 "action_class": request.action_class,
+                "files": sources,
             },
             meta=conversation_meta(*identity, home=home),
             timeout=_T.timeouts.deliver.approval + _T.timeouts.deliver.reply_first,

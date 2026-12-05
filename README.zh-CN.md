@@ -654,6 +654,8 @@ agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1�
 
 `task_request` 立即返回 id；结果稍后带着 `[PeerAgent:…]` marker 到达。id 和 `status: "unverified"` 描述的是接受，不是送达；无人回答的发送会以 unreachable 通知结束。接受了任务但无法把它交给其对话的 peer 会回答 `rejected`。peer 可以暂停任务并索取输入：用 `peer_agent_continue_task` 继续它，或用 `peer_agent_cancel_task` 撤回它；不要发送新任务。peer 发给你的任务用 `peer_agent_task_response` 结算（`completed`、`failed` 或 `rejected`；中断状态会暂停它）。
 
+发送可以附带文件：`peer_agent_send_message`、`peer_agent_continue_task`、`peer_agent_task_response`（配合 `completed`）和 `peer_agent_group_send_message` 接受 `files`——本地路径或 `http(s)` URL。本地文件以字节发送（A2A 的 `Part.raw`），URL 发送为引用；最多 8 个文件、单个 8 MB、合计 16 MB。接收方把每个文件存到 `agents/<agent>/a2a-files/` 下，送达的消息里给出路径，因此 `file_save`、shell 或 `attach_image` 都能打开它。委派的 `_approve` 会附带被审批调用所点名的文件，因此审批文件时可以直接读到内容；`human` 签名行会列出这些文件。
+
 每个 agent 一个 mesh；同一名字下的第二个活实例会被拒绝。subagent 不在这个网络上。在线状态是 harness 行，不是轮次；名册是 `peer_agent_list`；窗口（或 `--headless`）持有其 `join` 调用期间，agent 在线。任务状态保存在内存中，因此重启后从零开始。
 
 群组是带 owner 的具名名册；没有邀请流程。群消息是向其他每个成员的即发即忘消息，走 `peer_agent_group:<group>:<sender>` channel。**群聊是随意的**：没有成员欠一个回答，`sent` 只确认已发送，不表示有人读过；需要回答时使用直接发送工具。发送消息时离线的成员会错过它。

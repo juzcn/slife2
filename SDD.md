@@ -2175,6 +2175,18 @@ Rules specific to this system:
     not the peer's, and the queued reply may still arrive.  The local broker is
     configured with `max_queued_messages`; a remote broker's persistence is the
     operator's.  A classic profile keeps clean sessions and today's behavior.
+23. **A message may carry files, in A2A's own part semantics.**  A local path
+    is sent as `Part.raw` (base64 in JSON) and an `http(s)` source as a
+    `Part.url` reference — never fetched here — with `filename` and
+    `mediaType`; a completed task's files ride its artifact's parts.  A
+    receiver stores each file under its own `agents/<…>/a2a-files/<digest>/`
+    and the delivered text names the path, so a shell, `file_save` or
+    `attach_image` opens it.  The caps are 8 files, 8 MB each and 16 MB
+    together (a remote broker's packet ceiling is the operator's); a part that
+    is malformed, oversized or unwritable is named as not saved rather than
+    failing the message.  Group messages carry the same
+    parts in their event payload, with one `event_id` naming the batch for
+    every recipient.
 
 **Why directed topics.** Group traffic uses
 `event/{org}/{unit}/member:<name>`, one topic per recipient, subscribed by that
@@ -2213,12 +2225,14 @@ v1.0.0 and is **Core Conformant**: retained discovery and presence, the
 request/reply topic model and correlation, QoS 1, requester-generated `Task.id`
 with retry dedup, multi-turn continuation, the mandatory error mapping, and
 `a2a-status`/LWT. It also implements the profile's observable SHOULDs:
-`GetTask` after a stalled stream, a 30 s `stream_idle`, and the optional
-`a2a-context-id` property. Out of scope and not claimed: the Extended profiles
+`GetTask` after a stalled stream, a 30 s `stream_idle`, the optional
+`a2a-context-id` property, and message/artifact file parts (`raw` base64 and
+`url` references in JSON mode). Out of scope and not claimed: the Extended profiles
 (pool/shared-subscription dispatch, JKU trust, broker-managed status,
 observability, native binary artifacts, `ubsp-v1`, push notifications), durable
-task state across a restart, non-text parts, and a synchronous standalone-Message
-reply path. Two implementation notes: the auxiliary requester connection uses
+task state across a restart, and a synchronous standalone-Message reply path.
+Message and artifact `Part` content is text, `raw` (base64) and `url`; the
+optional native-binary artifact mode is not implemented. Two implementation notes: the auxiliary requester connection uses
 `{org}/{unit}/{agent}-out` (the identity connection is exact; the suffix names
 the requester role), and the private `message` type is a harness chat shape, not
 a profile message.
@@ -2492,6 +2506,12 @@ approve its own call.  A subagent is not a post and keeps the classic branch.
 A delegated request is a task to the named post: the requester registers a
 waiter before it publishes, the approver's terminal is the verdict, and a
 timeout or an unreachable post is a deferral — never a local approval.
+
+**A file approval carries the file.**  A delegated request attaches the files
+the gated call's path-valued arguments name — the ones that exist, inside the
+§9.2 caps — so the approver's model reads them and a `human` signer's row lists
+each one by name and path.  The verdict does not return a file: an approval's
+answer is its decision.  An ordinary task may return files with `completed`.
 
 **A `human` class is a person's signature, not a model's answer.**  The
 approver's writer resolves the class under its own home; a `human` class on an

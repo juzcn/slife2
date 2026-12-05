@@ -990,6 +990,16 @@ send a new task. A task a peer sends you is settled with
 `peer_agent_task_response` (`completed`, `failed` or `rejected`; the interrupted
 states pause it).
 
+A send may carry files: `peer_agent_send_message`, `peer_agent_continue_task`,
+`peer_agent_task_response` (with `completed`) and
+`peer_agent_group_send_message` take `files` — local paths or `http(s)` URLs. A
+local file travels as bytes (A2A's `Part.raw`), a URL as a reference; at most 8
+files, 8 MB each and 16 MB together. The receiver stores each file under
+`agents/<agent>/a2a-files/` and the delivered message names its path, so a
+`file_save`, a shell or `attach_image` can open it. A delegated `_approve`
+attaches the files the gated call names, so a file can be approved by reading
+it, and a `human` signature row lists them.
+
 There is one mesh per agent; a second live instance under one name is refused. A
 subagent is not on this network. Presence is a harness line, not a turn, and the
 roster is `peer_agent_list`; an agent is online while a window (or `--headless`)
