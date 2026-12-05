@@ -226,6 +226,7 @@ def fetch_retained(
     no organization" would send the operator to fix the wrong thing.
     """
     import paho.mqtt.client as mqtt
+    from paho.mqtt.enums import CallbackAPIVersion, MQTTProtocolVersion
 
     result: dict[str, bytes] = {}
     refused: list[str] = []
@@ -241,9 +242,9 @@ def fetch_retained(
         client.disconnect()
 
     client = mqtt.Client(
-        mqtt.CallbackAPIVersion.VERSION2,
+        CallbackAPIVersion.VERSION2,
         client_id=f"slife2-org-fetch-{uuid.uuid4().hex[:8]}",
-        protocol=mqtt.MQTTv5,
+        protocol=MQTTProtocolVersion.MQTTv5,
     )
     client.on_connect = on_connect
     client.on_message = on_message
@@ -286,6 +287,7 @@ def publish_retained(
     model is told.
     """
     import paho.mqtt.client as mqtt
+    from paho.mqtt.enums import CallbackAPIVersion, MQTTProtocolVersion
 
     refused: list[str] = []
 
@@ -294,9 +296,9 @@ def publish_retained(
             refused.append(str(reason_code))
 
     client = mqtt.Client(
-        mqtt.CallbackAPIVersion.VERSION2,
+        CallbackAPIVersion.VERSION2,
         client_id=f"slife2-org-pub-{uuid.uuid4().hex[:8]}",
-        protocol=mqtt.MQTTv5,
+        protocol=MQTTProtocolVersion.MQTTv5,
     )
     client.on_connect = on_connect
     try:
