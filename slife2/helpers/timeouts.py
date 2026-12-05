@@ -450,6 +450,18 @@ class Pacing:
     loop_idle: float = 1800.0
 
 
+@dataclass(frozen=True)
+class Retain:
+    """How long a broker keeps a member's session after its window goes.
+
+    **Long enough for a shift**, and bounded by the broker's queue: a post
+    nobody is showing is the ordinary case the store-and-forward path exists
+    for, not an exception.
+    """
+
+    a2a_session: float = 86_400.0
+
+
 @dataclass
 class Timeouts:
     work: Work = field(default_factory=Work)
@@ -460,6 +472,7 @@ class Timeouts:
     stream: Stream = field(default_factory=Stream)
     deliver: Deliver = field(default_factory=Deliver)
     pacing: Pacing = field(default_factory=Pacing)
+    retain: Retain = field(default_factory=Retain)
 
 
 # ── Validation ──────────────────────────────────────────────────────────

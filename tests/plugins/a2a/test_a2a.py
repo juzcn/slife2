@@ -416,6 +416,35 @@ def test_a_peer_card_is_read_for_description_and_staffing() -> None:
     assert peer.staffing == "attended"
 
 
+def test_a_persistent_session_keeps_subscriptions_and_the_probe_does_not() -> None:
+    """**The broker holds the member's topics while the window is away.**
+
+    The name probe deliberately keeps the plain config: a throwaway client id
+    must not leave a session behind for every collision check.
+    """
+    from slife2.helpers import timeouts as _T
+    from slife2.plugins.a2a.mesh import A2AMesh
+
+    mesh = A2AMesh(settings(), AGENT, persistent=True)
+    assert mesh.session_persistent
+    kwargs = mesh._session_cfg.client_kwargs(identifier="x")
+    assert kwargs["clean_start"] is False
+    assert kwargs["properties"].SessionExpiryInterval == int(
+        _T.timeouts.retain.a2a_session
+    )
+
+    plain = A2AMesh(settings(), AGENT)
+    assert not plain.session_persistent
+    assert plain._session_cfg is plain._mqtt_cfg
+
+
+def test_the_local_broker_queues_while_a_member_is_away() -> None:
+    from slife2.plugins.a2a import broker
+
+    text = broker._CONFIG.format(port=1883, host="127.0.0.1")
+    assert "max_queued_messages 1000" in text
+
+
 def test_a_card_refresh_updates_the_roster_and_says_when_it_changed() -> None:
     from slife2.plugins.a2a.mesh import A2AMesh
 

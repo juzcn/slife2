@@ -759,10 +759,20 @@ def _wire(session: Session) -> None:
         # is the whole delivery.  A waiter whose future is already done timed
         # out a moment earlier, and its late answer falls through to the
         # ordinary line rather than disappearing.
-        waiter = session.approvals.pop(corr_id, None)
+        waiter = session.approvals.get(corr_id)
         if waiter is not None and not waiter.future.done():
+            # **A persistent session's `unreachable` is not an answer.**  The
+            # requester ladder ran out because the post was away, but the broker
+            # may still hold the request; the waiter keeps waiting for the
+            # terminal the returning post publishes.
+            if outcome == mesh.UNREACHABLE and session.mesh.session_persistent:
+                return
+            session.approvals.pop(corr_id, None)
             waiter.resolve(outcome, result, peer)
             return
+        # A waiter that timed out a moment earlier, or no waiter at all: the
+        # late answer falls through to the ordinary line.
+        session.approvals.pop(corr_id, None)
         # Nothing to say about an empty *success*.  A withdrawal, a failure and
         # an unreachable peer are worth a line even with no words in them: the
         # conversation is waiting for an answer that will not come.
@@ -1561,6 +1571,7 @@ def build_server(
         description = mesh.DEFAULT_CARD_DESCRIPTION
         staffing = ""
         durable = None
+        persistent = False
         if net is REMOTE:
             live_config = live()
             if organization_mode(live_config) == "org":
@@ -1568,6 +1579,10 @@ def build_server(
                 if post is not None:
                     description = post.description
                 staffing = staffing_of(maker)
+                # **The broker holds the session for an absent post.**  A
+                # classic profile keeps the clean session it always had; an org
+                # profile's request topic and reply topic outlive the window.
+                persistent = True
                 # **An org mode's approvals are the ones that outlive a
                 # restart.**  The file is the member's own; a damaged one fails
                 # this session by name rather than being served as empty.
@@ -1583,6 +1598,7 @@ def build_server(
             description=description,
             staffing=staffing,
             durable=durable,
+            persistent=persistent,
         )
 
     async def rebind(session: Session) -> None:

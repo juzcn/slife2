@@ -114,6 +114,9 @@ _CONFIG = """\
 # that has to bring a broker up, and nothing else reads it.
 listener {port} {host}
 allow_anonymous true
+# An org profile's members keep their subscriptions while their window is away;
+# the queue is the store-and-forward half the application inbox cannot provide.
+max_queued_messages 1000
 """
 
 

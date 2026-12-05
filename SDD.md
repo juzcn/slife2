@@ -2165,6 +2165,16 @@ Rules specific to this system:
     is recorded before the send; after its restart `peer_agent_task_list`
     names it `unknown`.  A damaged file is named and skipped for that agent,
     never served as an empty one.
+22. **An org profile's session outlives its window.**  The responder and the
+    outbound client connect with `clean_start=False` and a session expiry
+    (`timeouts.retain.a2a_session`, one day), so the broker queues a QoS 1
+    request for an absent post and replays it when the window returns; the name
+    probe keeps a clean session, because a throwaway client id must not leave a
+    session behind.  A requester's approval waiter does not treat `unreachable`
+    as an answer while its own session is persistent: the ladder's verdict is
+    not the peer's, and the queued reply may still arrive.  The local broker is
+    configured with `max_queued_messages`; a remote broker's persistence is the
+    operator's.  A classic profile keeps clean sessions and today's behavior.
 
 **Why directed topics.** Group traffic uses
 `event/{org}/{unit}/member:<name>`, one topic per recipient, subscribed by that
@@ -3172,7 +3182,7 @@ The order is a suggested priority.
 | WeChat media | Inbound image, voice note and file become an attachment, a transcription or a cabinet document; an outbound reply can carry an image or a file. | The bridge is text-only in both directions. The media server already transcribes and the cabinet already stores images, so the missing half is the bridge. |
 | A spend budget | A `budget:` section (per turn, day or conversation), a usage ledger, and a hard stop. | Usage is measured per turn and logged, but nothing bounds it. On a paid model an unbounded loop is a bill. |
 | Scheduled catch-up | A per-task policy for fires missed while no instance ran, instead of a manual `schedule_run_now`. | Cron users expect anacron-like backfill; a laptop asleep at the due moment currently loses the run. |
-| Store-and-forward on the mesh | A durable per-member inbox and read cursor — MQTT persistent sessions with QoS-1 events, or an application-level store under the member's directory — so direct messages and group fan-out are held while a member is away, replayed when it returns, and acked so a replay is not answered twice. | An agent is absent whenever no window is showing it, which is ordinary rather than exceptional. Today a group message to an absent member is lost with no trace, and a `peer_agent_send_message` call ends as `unreachable` after the retry ladder, so the sender cannot tell "not heard" from "heard and not answered". WeChat holds messages for an absent recipient; the group's casual contract is the design question this raises, because a backlog needs a rule for what a returning member answers. |
+| Store-and-forward on the mesh | A durable per-member inbox and read cursor — MQTT persistent sessions with QoS-1 events, or an application-level store under the member's directory — so direct messages and group fan-out are held while a member is away, replayed when it returns, and acked so a replay is not answered twice. | **Direct requests are held in an org profile** (§9.2, rules 21–22): MQTT persistent sessions queue them at the broker, and the per-member inbox carries an approval's state across a restart. Group fan-out is still best effort, and the casual contract is the design question a backlog raises: what does a returning member answer? |
 | Retrieval over files and dumps | Chunk and embed saved files and dumps so a search reaches their contents. | §8.3 leaves this out on purpose; documents are the largest corpus an agent saves and the one it cannot search by meaning. |
 | Sandboxed jobs | Run `jobs/` code in a child process with declared filesystem and network limits. | Jobs are arbitrary code with the caller's identity. Least privilege is the standard answer, and the plugin boundary already exists to carry it. |
 | Tool progress and cancellation | A long tool reports progress down its call; the window draws it and can cancel that call without ending the turn. | A long media or shell call is a spinner today, and the only lever is `Esc`, which ends the whole turn. |

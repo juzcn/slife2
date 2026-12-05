@@ -256,6 +256,46 @@ async def test_an_attended_human_class_signs_and_settles(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_persistent_waiter_keeps_waiting_through_unreachable() -> None:
+    """**`unreachable` is the ladder's verdict, not the peer's.**  The broker
+    may still hold the request, so a persistent waiter stays open."""
+    from slife2.libs.host.config import REMOTE
+    from slife2.plugins.a2a.approval import ApprovalWait
+    from slife2.plugins.a2a.mesh import UNREACHABLE
+    from slife2.plugins.a2a.server import _wire
+
+    mesh = A2AMesh(A2ASettings(configured=True), AGENT, persistent=True)
+    session = Session(agent=AGENT, net=REMOTE, mesh=mesh)
+    _wire(session)
+    future: asyncio.Future[dict[str, Any]] = (
+        asyncio.get_running_loop().create_future()
+    )
+    session.approvals["t1"] = ApprovalWait(
+        future, "jill", "payment", "c1", "t1"
+    )
+
+    session.mesh.on_task_completion("t1", "never reached", UNREACHABLE, "jill")
+
+    assert not future.done()
+    session.approvals.pop("t1", None)
+
+    plain = A2AMesh(A2ASettings(configured=True), AGENT)
+    plain_session = Session(agent=AGENT, net=REMOTE, mesh=plain)
+    _wire(plain_session)
+    plain_future: asyncio.Future[dict[str, Any]] = (
+        asyncio.get_running_loop().create_future()
+    )
+    plain_session.approvals["t1"] = ApprovalWait(
+        plain_future, "jill", "payment", "c1", "t1"
+    )
+    plain_session.mesh.on_task_completion(
+        "t1", "never reached", UNREACHABLE, "jill"
+    )
+    assert plain_future.done()
+    assert plain_future.result()["deferred"] is True
+
+
+@pytest.mark.asyncio
 async def test_a_restored_human_approval_is_offered_and_settled(
     monkeypatch,
 ) -> None:

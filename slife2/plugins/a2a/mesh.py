@@ -137,6 +137,26 @@ _STAFFING_EXT = "slife2/staffing"
 #: before `organization:` existed, kept for the classic profile and for peers
 #: from another implementation.
 DEFAULT_CARD_DESCRIPTION = "slife agent — A2A mesh peer"
+
+
+class _PersistentMqttConfig(MqttConfig):
+    """The MQTT config that asks the broker to keep this member's session.
+
+    **The broker is the only party that can hold a request for an absent
+    post.**  The application inbox stores what was received; a request the
+    broker never delivered to a subscription that was down is the broker's to
+    queue, and `clean_start=False` plus a session expiry is what tells it to.
+    The probe keeps the plain config: a throwaway client id must not leave a
+    session behind for every name check.
+    """
+
+    def client_kwargs(self, **overrides: Any) -> dict[str, Any]:
+        kwargs = super().client_kwargs(**overrides)
+        kwargs["clean_start"] = False
+        props = Properties(PacketTypes.CONNECT)
+        props.SessionExpiryInterval = int(_T.timeouts.retain.a2a_session)
+        kwargs["properties"] = props
+        return kwargs
 #: The profile's identifier alphabet for org/unit/agent ids.  A name outside
 #: it cannot be a topic segment or an MQTT client id, so `connect` refuses it
 #: before dialling rather than letting the broker answer with a lesser error.
@@ -850,6 +870,7 @@ class A2AMesh:
         description: str = DEFAULT_CARD_DESCRIPTION,
         staffing: str = "",
         durable: Any | None = None,
+        persistent: bool = False,
     ) -> None:
         """*agent* and *subagent* are the conversation id this mesh is one member of.
 
@@ -873,6 +894,17 @@ class A2AMesh:
         self._mqtt_cfg = MqttConfig(
             host=config.broker_host,
             port=config.broker_port,
+        )
+        #: **The member's session, not the probe's.**  The responder and the
+        #: outbound client ask the broker to keep their subscriptions while the
+        #: window is away; the name probe deliberately does not.
+        self._persistent = persistent
+        self._session_cfg = (
+            _PersistentMqttConfig(
+                host=config.broker_host, port=config.broker_port
+            )
+            if persistent
+            else self._mqtt_cfg
         )
         #: This process's A2A instance id, carried in our own card.  The card
         #: schema has no field for "which process", and the agent name cannot
@@ -902,7 +934,7 @@ class A2AMesh:
         self._inbound = InboundStore(durable)
         self._responder = MeshResponder(
             agent_id=self.agent_name,
-            mqtt=self._mqtt_cfg,
+            mqtt=self._session_cfg,
             topics=self._topics,
             card=self._card,
             inbound=self._inbound,
@@ -1302,7 +1334,7 @@ class A2AMesh:
         dropped connection is the library's to declare; everything else reaches
         the clause that logs it.
         """
-        kwargs = self._mqtt_cfg.client_kwargs(
+        kwargs = self._session_cfg.client_kwargs(
             identifier=(
                 f"{self._topics.org}/{self._topics.unit}/{self.agent_name}-out"
             ),
@@ -2587,6 +2619,11 @@ class A2AMesh:
     def durable(self) -> Any | None:
         """The approval inbox this mesh writes through, or None in classic."""
         return self._durable
+
+    @property
+    def session_persistent(self) -> bool:
+        """Whether the broker holds this member's subscriptions while it is away."""
+        return self._persistent
 
     def durable_pending(self) -> list[InboundTask]:
         """Approvals this member received before the process started."""
