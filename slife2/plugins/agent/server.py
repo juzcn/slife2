@@ -146,6 +146,7 @@ def build_server(
     cabinet_client: Client | None = None,
     window_client: Client | None = None,
     mesh_client: Client | None = None,
+    a2a_client: Client | None = None,
     source: Callable[[], Config] | None = None,
 ) -> FastMCP:
     """Build the agent MCP server.
@@ -184,6 +185,7 @@ def build_server(
         context_client=context_client,
         hub_client=hub_client,
         cabinet_client=cabinet_client,
+        a2a_client=a2a_client,
         source=source,
     )
     core = AgentCore(

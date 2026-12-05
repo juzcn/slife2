@@ -224,6 +224,10 @@ TASK_LIST = "task_list"
 #: model chooses by intent, not by a matrix of type and outcome.
 TASK_RESPONSE = "task_response"
 CONTINUE_TASK = "continue_task"
+#: **The one private verb.**  An approval is a task whose decision is its
+#: result; the `_approve` gate calls it, not the model, and it exists on the
+#: remote network only.  Its variables are `plugins/a2a/approval.py`'s.
+APPROVAL_REQUEST = "approval_request"
 
 #: The group-chat verbs, one family on both networks.  **The group is a named
 #: roster with an owner**, and these six are the whole of what a member can do

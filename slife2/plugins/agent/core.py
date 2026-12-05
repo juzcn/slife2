@@ -48,6 +48,7 @@ from slife2.clients.toolclient import (
 from slife2.helpers.clock import now
 from slife2.helpers.threads import off_loop
 from slife2.libs.harness import degrade
+from slife2.libs.harness.approvals import request_approval
 from slife2.libs.harness.async_tasks import (
     CANCEL_ASYNC,
     CHECK_ASYNC,
@@ -1357,10 +1358,12 @@ class AgentCore:
                     False,
                     "Error: a post cannot approve its own call; name another post.",
                 )
-            return ApprovalVerdict(
-                False,
-                "Error: delegated approval is not wired yet; this build has no "
-                "peer approval path.",
+            return await request_approval(
+                self.runtime,
+                (loop.agent, loop.subagent),
+                call,
+                request,
+                home=self.this_home(),
             )
 
         async def ask_surface(

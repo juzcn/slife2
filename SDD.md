@@ -2140,6 +2140,16 @@ Rules specific to this system:
     subagent is not a post. `join` refreshes the card when the charter or the
     claim changed and republishes the online card; the LWT keeps the card of
     the moment it connected, and presence is the authoritative fact.
+20. **An approval is a private task.**  The `_approve` gate calls
+    `peer_agent_approval_request` — not model-facing — with the post, the
+    call's id, name and arguments, and its class.  The plugin registers a
+    waiter before it publishes, sends a `task_request` whose variables mark it
+    as an approval, and waits for the terminal: `completed` grants,
+    `rejected`/`failed`/`cancelled` refuse, `input_required`/`auth_required`/
+    `unreachable` defer.  A completion with a live waiter resolves it and is
+    not rendered as a line; a late answer after the wait is.  A timeout
+    answers deferred and leaves the task open; a cancelled caller withdraws
+    it.  The approver's class and signature check is §10.3's other half.
 
 **Why directed topics.** Group traffic uses
 `event/{org}/{unit}/member:<name>`, one topic per recipient, subscribed by that
@@ -2454,8 +2464,11 @@ schema, org adds the post and class forms.
 an unattended post is refused at once — the sentence names the delegation
 spelling — instead of parking the turn for `deliver.approval`; a post cannot
 approve its own call.  A subagent is not a post and keeps the classic branch.
-A delegated request is a task to the named post; until the peer approval path
-lands, the build refuses it with a sentence and never reads it as local.
+A delegated request is a task to the named post: the requester registers a
+waiter before it publishes, the approver's terminal is the verdict, and a
+timeout or an unreachable post is a deferral — never a local approval.  The
+approver's class and signature check is the other half of the path (§9.2,
+rule 20).
 
 ### 10.4 Interface language
 

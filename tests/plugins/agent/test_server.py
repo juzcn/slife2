@@ -4200,6 +4200,55 @@ async def test_an_org_post_cannot_approve_its_own_call(context, hub) -> None:
     assert "cannot approve its own call" in seen
 
 
+class FakeA2A:
+    """The a2a server's private approval call, answered by the test."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], **_kwargs: Any
+    ) -> SimpleNamespace:
+        self.calls.append((name, arguments))
+        return SimpleNamespace(data=self.data)
+
+
+@pytest.mark.asyncio
+async def test_an_org_delegated_approval_calls_the_peer(context, hub) -> None:
+    fake = FakeA2A(
+        {
+            "approved": True,
+            "deferred": False,
+            "reason": "",
+            "task_id": "t1",
+            "post": "jill",
+        }
+    )
+    backend = _one_tool_call({"_approve": "jill"})
+    server = build_server(
+        _org_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=backend,
+        a2a_client=fake,
+    )
+
+    turn = await send(server, "one", watched=True)
+
+    assert turn.data["text"] == "done"
+    assert len(fake.calls) == 1
+    name, arguments = fake.calls[0]
+    assert name == "peer_agent_approval_request"
+    assert arguments["post"] == "jill"
+    assert arguments["call_id"] == "c1"
+    # The gated call ran: the model's second request is the tool's result, not
+    # the refusal sentence.
+    seen = "\n".join(prompts_seen(backend, 1))
+    assert "approval request" not in seen
+    assert "not run" not in seen
+
+
 @pytest.mark.asyncio
 async def test_report_progress_is_a_no_op_without_a_token() -> None:
     """The token, and not this module, is what decides whether a stream exists.

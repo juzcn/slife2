@@ -47,9 +47,11 @@ from slife2.libs.harness import dumps
 from slife2.libs.harness.async_tasks import Deliver
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.host.config import (
+    A2A_SERVER_NAME,
     API_SERVER_NAMES,
     CABINET_SERVER_NAME,
     CONTEXT_SERVER_NAME,
+    REMOTE,
     TOOLHUB_SERVER_NAME,
     Config,
     for_the_call,
@@ -453,6 +455,7 @@ class TurnRuntime:
         context_client: Client | None = None,
         hub_client: Client | None = None,
         cabinet_client: Client | None = None,
+        a2a_client: Client | None = None,
         source: Callable[[], Config] | None = None,
     ) -> None:
         self._config = config
@@ -471,6 +474,11 @@ class TurnRuntime:
         #: task reaches it only to resolve an `[Image:…]` key its own
         #: `attach_image` was handed.
         self._cabinet_client = cabinet_client
+        #: The peer network is the approval path's, and it is optional: a
+        #: machine without `peer_agent:` has nowhere to delegate.  Injected in
+        #: tests, opened lazily in production.
+        self._a2a_client = a2a_client
+        self._a2as: dict[str, Client] = {}
         #: One connection per **endpoint**, not one per runtime.  The config is
         #: read per call (a shared server serves several homes, and each names
         #: its own `servers:` block), so two homes may point these peers at two
@@ -609,6 +617,26 @@ class TurnRuntime:
             "cabinet",
             name=CABINET_SERVER_NAME,
             fallback_tool="dump_read",
+        )
+
+    async def a2a(self) -> Client | None:
+        """The peer network's plugin, or None when this home is not on it.
+
+        **Optional, unlike the hub.**  A machine without `peer_agent:` has no
+        post to delegate an approval to, and the caller refuses with the
+        sentence that says so rather than opening a connection to nothing.
+        An injected client belongs to whoever handed it in and wins.
+        """
+        if self._a2a_client is not None:
+            return self._a2a_client
+        if not self.current().peer_agent.configured:
+            return None
+        return await self._open_peer(
+            None,
+            self._a2as,
+            REMOTE.plugin_key,
+            name=A2A_SERVER_NAME,
+            fallback_tool=REMOTE.tool("list"),
         )
 
     def compress_for(
@@ -1547,6 +1575,9 @@ class TurnRuntime:
         for client in self._hubs.values():
             await close_server(client)
         self._hubs.clear()
+        for client in self._a2as.values():
+            await close_server(client)
+        self._a2as.clear()
         for client in self._cabinets.values():
             await close_server(client)
         self._cabinets.clear()

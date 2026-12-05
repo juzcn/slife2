@@ -73,7 +73,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NewType
 
@@ -141,6 +141,11 @@ DEFAULT_CARD_DESCRIPTION = "slife agent — A2A mesh peer"
 #: it cannot be a topic segment or an MQTT client id, so `connect` refuses it
 #: before dialling rather than letting the broker answer with a lesser error.
 _IDENTITY_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def is_member_name(name: str) -> bool:
+    """Whether *name* can be an MQTT identity on this mesh's topic space."""
+    return bool(_IDENTITY_RE.fullmatch(name))
 
 # A2A-over-MQTT requester retry profile (the profile's standard defaults,
 # implemented by the SDK's Requester — mirrored here for the push model):
@@ -1988,6 +1993,8 @@ class A2AMesh:
         message: str,
         *,
         message_type: str = "task_request",
+        task_id: str = "",
+        variables: Mapping[str, str] | None = None,
     ) -> str:
         """Standard ``SendMessage`` — returns the task_id immediately.
 
@@ -1998,17 +2005,26 @@ class A2AMesh:
         task, not a message of its own.  Delivery follows the
         requester retry profile; the result is pushed back later
         (:meth:`_handle_reply` terminal → :attr:`on_task_completion`).
+
+        **`task_id` and `variables` are the approval path's two additions.**
+        An approval request registers its waiter before it publishes, so the
+        id has to be known before the send; the extra variables classify the
+        task as an approval and carry its class and call id.  A caller that
+        supplies neither gets exactly the send this method always made.
         """
-        task_id = str(uuid.uuid4())
+        task_id = task_id or str(uuid.uuid4())
         session = uuid.uuid4().hex[:12]
         context_id = str(uuid.uuid4())
+        merged = {"message_type": message_type}
+        if variables:
+            merged.update(variables)
         request = A2ARequest(
             text=message,
             request_id=task_id,
             task_id=task_id,
             context_id=context_id,
             sender=self.agent_name,
-            variables={"message_type": message_type},
+            variables=merged,
         )
         record = message_type == "task_request"
         if record:

@@ -104,11 +104,13 @@ import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import acquire_tool, remote_tools, tool_lookup
 from slife2.helpers.clock import now
 from slife2.libs.harness import degrade
+from slife2.libs.harness.approvals import request_approval
 from slife2.libs.harness.handover import DeliveryFailed, hand_over
 from slife2.libs.host.config import (
     AGENT_TASK_SERVER_NAME,
     Config,
     load_cached,
+    organization_mode,
 )
 from slife2.libs.host.paths import home_key, subagent_file
 from slife2.libs.host.subagents import subagent_spec
@@ -152,7 +154,7 @@ from slife2.libs.turn.context import (
 )
 from slife2.libs.turn.events import TurnEvent, TurnObserver
 from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
-from slife2.libs.turn.messages import Message
+from slife2.libs.turn.messages import Message, ToolCall
 from slife2.libs.turn.prompt import opening_messages, render_instruction
 from slife2.libs.turn.runtime import (
     ModelRef,
@@ -165,7 +167,11 @@ from slife2.libs.turn.tools import (
     CONTEXT_REBUILD,
     CONTEXT_USAGE,
     LIVE_CONVERSATION_TOOLS,
+    META_PROPERTIES,
+    META_PROPERTIES_ORG,
     TURN_COMPACT,
+    ApprovalRequest,
+    ApprovalVerdict,
     CatalogueAnswer,
     Tool,
     ToolFailed,
@@ -525,6 +531,7 @@ def build_server(
     hub_client: Client | None = None,
     cabinet_client: Client | None = None,
     window_client: Client | None = None,
+    a2a_client: Client | None = None,
     source: Callable[[], Config] | None = None,
 ) -> FastMCP:
     """Build the agent-task server.
@@ -577,6 +584,7 @@ def build_server(
         context_client=context_client,
         hub_client=hub_client,
         cabinet_client=cabinet_client,
+        a2a_client=a2a_client,
         source=source,
     )
 
@@ -589,7 +597,9 @@ def build_server(
         """
         return runtime.current()
 
-    async def registry(task: AgentTask, turn: TaskTurn) -> ToolRegistry:
+    async def registry(
+        task: AgentTask, turn: TaskTurn, *, org: bool = False
+    ) -> ToolRegistry:
         """The tools a task runs with: the hub's list, bound to the maker.
 
         Bound to the maker's id, so a tool that reads this conversation's store
@@ -629,10 +639,16 @@ def build_server(
                 return Tool(spec=found.spec, run=live_bodies(task, turn)[name])
             return await acquire_tool(await runtime.hub(), name, task.identity)
 
+        # **A task made by a subagent keeps the classic schema**, like the
+        # subagent's own conversation.  A task made by a top-level agent in an
+        # org profile advertises the post and class forms, because it can
+        # delegate the same way the maker can.  The mode is the task's, read
+        # when the task started and handed in by the caller.
         return ToolRegistry(
             [local.get(tool.spec.name, tool) for tool in tools],
             exists=catalogue_has,
             acquire=catalogue_acquire,
+            meta_properties=META_PROPERTIES_ORG if org else META_PROPERTIES,
         )
 
     def live_tools(
@@ -941,15 +957,53 @@ def build_server(
             context_tokens=restored.context_tokens,
         )
 
+        #: The task's own mode: a subagent's task is classic; a top-level
+        #: agent's task follows the profile it started under.
+        org = not task.subagent and organization_mode(current) == "org"
+
+        async def approve(
+            call: ToolCall, request: ApprovalRequest
+        ) -> ApprovalVerdict:
+            """A task has no window, so its local rule is today's grant.
+
+            A top-level agent's task in an org profile may delegate; a task
+            made by a subagent keeps the classic branch, like the subagent.
+            """
+            if not org:
+                if not request.local:
+                    return ApprovalVerdict(
+                        False,
+                        "Error: this task's profile has no posts; `_approve` "
+                        "takes true.",
+                    )
+                return ApprovalVerdict(True)
+            if request.local:
+                return ApprovalVerdict(True)
+            if request.post == task.agent:
+                return ApprovalVerdict(
+                    False,
+                    "Error: a post cannot approve its own call; name another post.",
+                )
+            return await request_approval(
+                runtime,
+                (task.agent, task.subagent),
+                call,
+                request,
+                home=task.home,
+            )
+
         loop = await runtime.make_loop(
             task.identity,
             model,
-            partial(registry, task, turn),
+            partial(registry, task, turn, org=org),
             # Asked again before every model call, as the agent server asks it:
             # a tool loaded mid-task is in the next call's list rather than
             # nowhere.
-            refresh=partial(registry, task, turn),
+            refresh=partial(registry, task, turn, org=org),
             max_iterations=current.agent.max_iterations,
+            # A task's `_approve` is the task's own: a local request is granted
+            # (there is no window), and a post target is the peer path.
+            approve=approve,
             # **A task's results are fitted exactly as its maker's are**, and
             # the cabinet is the same one: a task stands in for the conversation
             # that started it — agent or subagent — so an oversized result is

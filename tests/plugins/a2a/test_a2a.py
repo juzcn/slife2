@@ -42,6 +42,7 @@ from fastmcp.exceptions import ToolError
 import slife2.helpers.timeouts as _T
 from slife2.libs.harness.handover import DeliveryFailed
 from slife2.libs.host.config import (
+    APPROVAL_REQUEST,
     BROADCAST,
     CANCEL_TASK,
     CONTINUE_TASK,
@@ -135,6 +136,7 @@ PEER_GROUP_MEMBER_LIST = REMOTE.tool(GROUP_MEMBER_LIST)
 PEER_GROUP_REMOVE = REMOTE.tool(GROUP_REMOVE)
 PEER_GROUP_LEAVE = REMOTE.tool(GROUP_LEAVE)
 PEER_GROUP_SEND_MESSAGE = REMOTE.tool(GROUP_SEND_MESSAGE)
+PEER_APPROVAL_REQUEST = REMOTE.tool(APPROVAL_REQUEST)
 
 AGENT = "jack"
 PEER = "jill"
@@ -2405,7 +2407,12 @@ async def test_the_mesh_tools_are_the_models_and_nothing_else_is() -> None:
         PEER_TASK_LIST,
         PEER_TASK_RESPONSE,
     ]
-    assert sorted(by_name) == sorted([FORGET, JOIN, *model_names])
+    # The approval verb is private: the `_approve` gate calls it, the model
+    # never does, so it is listed beside `join`/`forget` rather than among the
+    # model's tools.
+    assert sorted(by_name) == sorted(
+        [FORGET, JOIN, PEER_APPROVAL_REQUEST, *model_names]
+    )
 
     model_tools = [name for name, tool in by_name.items() if for_the_model(tool.meta)]
     assert sorted(model_tools) == sorted(model_names)

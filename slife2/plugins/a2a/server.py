@@ -69,6 +69,7 @@ import contextlib
 import json
 import logging
 import sys
+import uuid
 from collections.abc import AsyncGenerator, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -81,6 +82,7 @@ import slife2.helpers.timeouts as _T
 from slife2.libs.harness.handover import DeliveryFailed, hand_over, note_to_window
 from slife2.libs.host.config import (
     AGENT_SERVER_NAME,
+    APPROVAL_REQUEST,
     BROADCAST,
     CANCEL_TASK,
     CONTINUE_TASK,
@@ -121,6 +123,11 @@ from slife2.libs.plugin.protocol import (
 from slife2.libs.plugin.vocabulary import FORGET, JOIN
 from slife2.plugins.a2a import groups as group_store
 from slife2.plugins.a2a import mesh
+from slife2.plugins.a2a.approval import (
+    APPROVAL_ARGUMENT_CHARS,
+    ApprovalInfo,
+    ApprovalWait,
+)
 from slife2.plugins.a2a.broker import ensure as ensure_broker
 from slife2.plugins.a2a.mesh import (
     A2AMesh,
@@ -202,6 +209,9 @@ MEMBER = "member"
 #: *oldest* waiting message is dropped, which is the one whose moment has most
 #: likely passed.
 MAX_QUEUED = 500
+#: How many approvals one member may have in flight.  A bound on a requester
+#: that asks the same question in a loop; the agent server asks one at a time.
+MAX_APPROVALS = 16
 
 #: How many subagent turns may be in flight at once.  **The member road submits
 #: a turn instead of awaiting it**, so the next message is in the conversation's
@@ -341,6 +351,10 @@ class Session:
     #: reports a bare "not connected" for what is really a name collision.
     connect_error: str = ""
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(MAX_QUEUED))
+    #: The approvals this process is waiting on, by task id.  **Registered
+    #: before the publish**, so a fast approver cannot answer a task whose
+    #: waiter does not exist; the completion path pops and resolves it.
+    approvals: dict[str, ApprovalWait] = field(default_factory=dict)
     writer: asyncio.Task | None = None
     #: The departure waiting out the window's retry — see :meth:`leave_later`.
     departure: asyncio.Task | None = None
@@ -719,6 +733,15 @@ def _wire(session: Session) -> None:
         that *answered* with a failure must not render as "completed": that is
         the confident negative SDD Appendix C forbids.
         """
+        # **An approval's terminal is the parked call's answer, not a line.**
+        # The requester registered this waiter before it published; resolving it
+        # is the whole delivery.  A waiter whose future is already done timed
+        # out a moment earlier, and its late answer falls through to the
+        # ordinary line rather than disappearing.
+        waiter = session.approvals.pop(corr_id, None)
+        if waiter is not None and not waiter.future.done():
+            waiter.resolve(outcome, result, peer)
+            return
         # Nothing to say about an empty *success*.  A withdrawal, a failure and
         # an unreachable peer are worth a line even with no words in them: the
         # conversation is waiting for an answer that will not come.
@@ -2131,6 +2154,109 @@ def build_server(
             "arrives in this conversation if the peer answers, and a notice "
             "arrives here if it is never reached.",
         }
+
+    if net is REMOTE:
+
+        @mcp.tool(
+            name=net.tool(APPROVAL_REQUEST),
+            description=(
+                "Ask a post to approve one gated call.  Private: the `_approve` "
+                "gate calls it, not the model."
+            ),
+        )
+        async def peer_agent_approval_request(
+            ctx: Context,
+            post: str,
+            call_id: str,
+            tool: str,
+            arguments: str,
+            action_class: str = "",
+        ) -> dict[str, Any]:
+            """Ask *post* to decide one call, and wait for its terminal.
+
+            **The waiter is registered before the publish**, so a fast approver
+            cannot answer a task whose future does not exist yet.  The task's
+            completion resolves it (`_wire.on_task_completion`) and no ordinary
+            line is rendered; a timeout leaves the task open and answers
+            `deferred`, and a cancelled caller withdraws the task.
+            """
+            if not post or not mesh.is_member_name(post):
+                raise ToolError(
+                    f"{post!r} is not a post name — a name is letters, digits, "
+                    f"`_`, `.` and `-`."
+                )
+            if not call_id:
+                raise ToolError("call_id is required — it is the gated call.")
+            if not tool:
+                raise ToolError("tool is required — it is the call being approved.")
+            sender, mine = speaker(ctx)
+            if post == mesh.member_name(sender, mine):
+                raise ToolError(
+                    "a post cannot approve its own call; name another post."
+                )
+            session = await connected(sender, USED, mine)
+            if len(session.approvals) >= MAX_APPROVALS:
+                raise ToolError(
+                    f"too many approvals are already in flight "
+                    f"({len(session.approvals)}); wait for one to answer."
+                )
+            text = str(arguments or "{}")
+            if len(text) > APPROVAL_ARGUMENT_CHARS:
+                text = text[:APPROVAL_ARGUMENT_CHARS] + " …(truncated)"
+            task_id = str(uuid.uuid4())
+            future: asyncio.Future[dict[str, Any]] = (
+                asyncio.get_running_loop().create_future()
+            )
+            session.approvals[task_id] = ApprovalWait(
+                future=future,
+                post=post,
+                action_class=action_class,
+                call_id=call_id,
+                task_id=task_id,
+            )
+            info = ApprovalInfo(
+                requester=session.mesh.agent_name,
+                action_class=action_class,
+                call_id=call_id,
+                tool=tool,
+                arguments_text=text,
+            )
+            try:
+                await session.mesh.send_message(
+                    post,
+                    info.text(),
+                    message_type="task_request",
+                    task_id=task_id,
+                    variables=info.to_variables(),
+                )
+                return await asyncio.wait_for(
+                    future, timeout=_T.timeouts.deliver.approval
+                )
+            except TimeoutError:
+                return {
+                    "approved": False,
+                    "deferred": True,
+                    "reason": (
+                        f"{post!r} did not answer the approval in time; the "
+                        f"call was not run."
+                    ),
+                    "task_id": task_id,
+                    "post": post,
+                }
+            except asyncio.CancelledError:
+                with contextlib.suppress(Exception):
+                    await session.mesh.cancel_task(post, task_id)
+                raise
+            except Exception as exc:  # noqa: BLE001 - the gate's refusal, not the turn's
+                return {
+                    "approved": False,
+                    "deferred": False,
+                    "reason": f"the approval request to {post!r} failed: {exc}",
+                    "task_id": task_id,
+                    "post": post,
+                }
+            finally:
+                session.approvals.pop(task_id, None)
 
     @mcp.tool(
         name=net.tool(TASK_RESPONSE),
