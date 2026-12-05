@@ -29,10 +29,11 @@ Nothing here touches the disk.
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from slife2.libs.host.config import APPROVAL_HUMAN
 from slife2.plugins.a2a.capacity import prune_to_cap
@@ -47,6 +48,8 @@ MAX_INBOUND = 500
 #: How many message ids/texts a task remembers for retry detection.  A retry
 #: reuses one of these; the cap keeps a long-lived interrupted task small.
 _MAX_SEEN = 32
+
+logger = logging.getLogger(__name__)
 
 
 def iso_now() -> str:
@@ -99,6 +102,12 @@ class InboundTask:
     signature_required: bool = False
     """True for a ``human`` class: the model may not settle it; a person signs."""
 
+    #: The request's reply properties, kept so a decision reached after a
+    #: restart can publish its terminal on the topic the requester is on.
+    response_topic: str = ""
+    correlation: str = ""
+    request_id: str = ""
+
     round: int = 1
     """Which ``SendMessage`` this task is on (1 for the first)."""
 
@@ -119,8 +128,30 @@ class InboundTask:
 class InboundStore:
     """The inbound tasks one mesh is holding, keyed by ``Task.id``."""
 
-    def __init__(self) -> None:
+    def __init__(self, durable: Any | None = None) -> None:
         self._tasks: dict[str, InboundTask] = {}
+        #: The approval inbox this table mirrors, when the mesh has one.  Only
+        #: approvals are written through: their wait may outlive the process,
+        #: while an ordinary task's bridge dies with it.
+        self._durable = durable
+
+    def _persist(self, task: InboundTask) -> None:
+        """Mirror one approval transition, reporting rather than raising.
+
+        **The initial record is the writer's to fail on** (`MeshResponder._round`
+        persists before the `submitted` ack).  A later transition that cannot be
+        written is logged: the in-memory state is the live answer, and the file
+        is the durability mirror — losing a later update is a stale mirror, not
+        a wrong task.
+        """
+        if self._durable is None or task.kind != "approval":
+            return
+        try:
+            self._durable.update_inbound(task)
+        except Exception:  # noqa: BLE001 - the live record is the answer here
+            logger.exception(
+                "a2a_inbox_update_failed task=%s", task.task_id
+            )
 
     # ── Lifecycle ───────────────────────────────────────────────────────
 
@@ -169,6 +200,7 @@ class InboundStore:
         task.approval_level = level
         task.signature_required = level == APPROVAL_HUMAN
         task.updated = time.monotonic()
+        self._persist(task)
 
     def begin_round(self, task_id: str, message_id: str) -> bool:
         """Resume an interrupted task on a continuation's new round."""
@@ -181,6 +213,7 @@ class InboundStore:
         task.round += 1
         task.remember(message_id)
         task.updated = time.monotonic()
+        self._persist(task)
         return True
 
     def interrupt(self, task_id: str, interrupt: str, question: str) -> None:
@@ -192,6 +225,7 @@ class InboundStore:
         task.interrupt = interrupt
         task.question = question or ""
         task.updated = time.monotonic()
+        self._persist(task)
 
     def terminal(self, task_id: str, state: str, result: str = "") -> None:
         """The task ended; the record stays for dedup until the TTL."""
@@ -203,6 +237,7 @@ class InboundStore:
         task.question = ""
         task.result = result or ""
         task.updated = time.monotonic()
+        self._persist(task)
 
     def drop(self, task_id: str) -> None:
         """Forget one task (used by tests and by a forced cleanup)."""
@@ -214,8 +249,12 @@ class InboundStore:
         Interrupted and terminal records stay.  An interrupted task has no
         coroutine to lose, and a terminal one is what a retry replays.
         """
-        for task_id in [k for k, v in self._tasks.items() if v.state == WORKING]:
-            self._tasks.pop(task_id, None)
+        for task_id, task in list(self._tasks.items()):
+            # **An approval's bridge is the durable inbox, not this round.**
+            # Its request was received, and the next join re-offers it; dropping
+            # it here is what lost a signature on a reconnect.
+            if task.state == WORKING and task.kind != "approval":
+                self._tasks.pop(task_id, None)
 
     def get(self, task_id: str) -> InboundTask | None:
         return self._tasks.get(task_id)

@@ -24,7 +24,7 @@ from slife2.plugins.a2a import server as a2a_server
 from slife2.plugins.a2a.approval import ApprovalInfo
 from slife2.plugins.a2a.inbound_store import InboundStore
 from slife2.plugins.a2a.mesh import A2AMesh
-from slife2.plugins.a2a.server import Session, _approval, build_server
+from slife2.plugins.a2a.server import Session, _approval, _reoffer, build_server
 from slife2.plugins.a2a.states import COMPLETED, REJECTED
 
 pytestmark = pytest.mark.unit
@@ -253,6 +253,78 @@ async def test_an_attended_human_class_signs_and_settles(monkeypatch) -> None:
     assert asked[0].requester == POST
     assert asked[0].tool == "pay"
     assert asked[0].arguments == {"amount": 10}
+
+
+@pytest.mark.asyncio
+async def test_a_restored_human_approval_is_offered_and_settled(
+    monkeypatch,
+) -> None:
+    settled: list[tuple[str, str, str]] = []
+    asked: list[Any] = []
+
+    async def settle(_self, record, outcome, text=""):
+        settled.append((record.task_id, outcome, text))
+
+    async def sign(_config, _agent, request, **_kwargs):
+        asked.append(request)
+        return SignatureVerdict(True, "signed again")
+
+    monkeypatch.setattr(A2AMesh, "settle_persisted", settle)
+    monkeypatch.setattr(a2a_server, "sign_at_window", sign)
+    monkeypatch.setattr(a2a_server, "staffing_of", lambda _name: STAFFING_ATTENDED)
+    session = _an_approval_session()
+    record = session.mesh.inbound("t1")
+    assert record is not None
+    config = _org_config(approvals={"default": APPROVAL_HUMAN})
+
+    assert await _reoffer(session, config, record, None) is True
+
+    assert settled == [("t1", COMPLETED, "signed again")]
+    assert asked[0].requester == POST
+    assert asked[0].arguments == {"amount": 10}
+
+
+@pytest.mark.asyncio
+async def test_a_restored_approval_is_left_for_an_unattended_or_failed_window(
+    monkeypatch,
+) -> None:
+    settled: list[Any] = []
+    asked: list[Any] = []
+
+    async def settle(_self, record, outcome, text=""):
+        settled.append(record.task_id)
+
+    async def sign(_config, _agent, request, **_kwargs):
+        asked.append(request)
+        return SignatureVerdict(False, "no window", reached=False)
+
+    monkeypatch.setattr(A2AMesh, "settle_persisted", settle)
+    monkeypatch.setattr(a2a_server, "sign_at_window", sign)
+    session = _an_approval_session()
+    record = session.mesh.inbound("t1")
+    assert record is not None
+    config = _org_config(approvals={"default": APPROVAL_HUMAN})
+
+    monkeypatch.setattr(a2a_server, "staffing_of", lambda _name: "unattended")
+    assert await _reoffer(session, config, record, None) is False
+    assert asked == [] and settled == []
+
+    monkeypatch.setattr(a2a_server, "staffing_of", lambda _name: STAFFING_ATTENDED)
+    assert await _reoffer(session, config, record, None) is False
+    assert settled == [], "an unreachable window is not a refusal"
+
+
+@pytest.mark.asyncio
+async def test_a_restored_machine_class_is_left_pending(monkeypatch) -> None:
+    monkeypatch.setattr(
+        a2a_server, "staffing_of", lambda _name: STAFFING_ATTENDED
+    )
+    session = _an_approval_session()
+    record = session.mesh.inbound("t1")
+    assert record is not None
+    config = _org_config(approvals={"payment": "machine"})
+
+    assert await _reoffer(session, config, record, None) is False
 
 
 @pytest.mark.asyncio

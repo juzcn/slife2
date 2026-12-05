@@ -2156,6 +2156,15 @@ Rules specific to this system:
     terminal; a `machine` class becomes the ordinary turn.  The model never
     settles a `human` record — `peer_agent_task_response` refuses it — and it
     never sees the signature, which is the end of §10.3.
+21. **An approval outlives the process that received it.**  The record is
+    written before the `submitted` acknowledgment to
+    `agents/<agent>/a2a-inbox.db`; a write that fails publishes `failed`
+    instead of an acknowledgment.  On start the plugin scans every known
+    home's inbox; `join` re-offers an attended post's pending signatures, and
+    a headless post leaves them for a later join.  A requester's own approval
+    is recorded before the send; after its restart `peer_agent_task_list`
+    names it `unknown`.  A damaged file is named and skipped for that agent,
+    never served as an empty one.
 
 **Why directed topics.** Group traffic uses
 `event/{org}/{unit}/member:<name>`, one topic per recipient, subscribed by that
@@ -2742,6 +2751,9 @@ and its catalogue; the tool set is the configuration's. A name is not a property
 of a directory: `--agent jack --data-dir D` names the agent and says where its
 files go, and which directory a name used previously is not remembered.
 
+An `org` profile gives an agent a durable approval inbox beside its conversation:
+`agents/<name>/a2a-inbox.db` (§9.2). A classic profile creates none.
+
 The default location is the working directory when its `pyproject.toml` names
 this project; every other working directory is production and uses `~/.slife2`,
 and a subdirectory of a checkout is production too. A marker that cannot be read
@@ -3132,7 +3144,7 @@ The following are not implemented in this version:
 | Capability | Why deferred | Current behavior |
 |---|---|---|
 | Durable inbound WeChat messages | The bridge re-serves a batch only until its ack cursor advances; holding one without a durable queue would re-run every already-delivered message on reconnect, and that queue is a capability of its own. | The cursor advances before the hand-over, and a message past `MAX_INFLIGHT` is dropped for good; a redelivery is deduplicated only for `pacing.wechat_dedup` (30 s). |
-| Durable interrupted tasks | The continuation state is process-local, like the bridge and reply topic; the profile does not require persistence. | A restart loses a paused task; the peer can cancel or re-send. |
+| Durable interrupted tasks | The ordinary continuation state is process-local, like the bridge and reply topic; the profile does not require persistence. An approval's is the inbox's (§9.2, rule 21). | A restart loses a paused ordinary task; the peer can cancel or re-send. A paused approval is re-offered. |
 | Markdown rendering | A taste decision about the transcript, not a system gap. | Model output is plain text. |
 | Delta coalescing | One progress notification per token is acceptable on loopback. | One progress notification per token is sent. |
 | A cap on total agent-task work | `max_running` bounds concurrency; a rate is the missing number. | Total work over time is unbounded. |

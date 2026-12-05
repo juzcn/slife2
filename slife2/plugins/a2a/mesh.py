@@ -102,7 +102,7 @@ import slife2.helpers.timeouts as _T
 from slife2.libs.harness import notes
 from slife2.libs.host.config import A2ASettings
 from slife2.plugins.a2a import groups
-from slife2.plugins.a2a.inbound_store import InboundStore, iso_now
+from slife2.plugins.a2a.inbound_store import InboundStore, InboundTask, iso_now
 from slife2.plugins.a2a.responder import (
     AUTH_REQUIRED,
     INPUT_REQUIRED,
@@ -479,6 +479,63 @@ class MeshResponder(Responder):
         self._serial[task_id] = serial
         return serial
 
+    async def _round(
+        self,
+        client,
+        req: A2ARequest,
+        reply_topic: str,
+        correlation: str,
+        record: InboundTask,
+        continuation: bool,
+    ) -> None:
+        """Persist an approval **before** the `submitted` acknowledgement.
+
+        **The ordering is the durability.**  The base publishes `submitted`
+        first, and a requester that hears it stops its ladder — so a process
+        that died between that ack and a write would leave a signature nobody
+        could ever answer.  The record is written here, before `super()._round`,
+        and a write that fails publishes `failed` instead of an ack.
+        """
+        from slife2.plugins.a2a.approval import ApprovalInfo
+
+        approval = ApprovalInfo.from_variables(req.variables, record.peer)
+        if approval is not None:
+            self._inbound.mark_approval(record.task_id, approval)
+            durable = self._mesh.durable
+            if durable is not None:
+                try:
+                    await asyncio.to_thread(
+                        durable.record_inbound,
+                        record,
+                        response_topic=reply_topic,
+                        correlation=correlation,
+                        request_id=req.request_id,
+                        text=req.text,
+                        variables=dict(req.variables),
+                    )
+                except Exception as exc:  # noqa: BLE001 - no ack for work nothing recorded
+                    logger.error(
+                        "a2a_inbox_record_failed task=%s path=%s: %s",
+                        record.task_id,
+                        durable.path,
+                        exc,
+                    )
+                    await self._publish_status(
+                        client,
+                        reply_topic,
+                        correlation,
+                        req.request_id,
+                        record.task_id,
+                        FAILED,
+                        f"this member's approval inbox could not record the "
+                        f"task, so it was not accepted: {exc}",
+                        record.context_id,
+                    )
+                    return
+        await super()._round(
+            client, req, reply_topic, correlation, record, continuation
+        )
+
     async def on_request(
         self,
         request: A2ARequest,
@@ -792,6 +849,7 @@ class A2AMesh:
         subagent: str = "",
         description: str = DEFAULT_CARD_DESCRIPTION,
         staffing: str = "",
+        durable: Any | None = None,
     ) -> None:
         """*agent* and *subagent* are the conversation id this mesh is one member of.
 
@@ -833,10 +891,15 @@ class A2AMesh:
             output_modes=["text/plain"],
             extensions=extensions,
         )
+        #: The approval inbox this mesh mirrors, when this member has one.
+        #: Only approvals are written through: their wait may outlive the
+        #: process, while an ordinary task's bridge dies with it.
+        self._durable = durable
         #: Inbound tasks awaiting a result — in memory, per mesh.  A restart
         #: starts empty: the bridge died with the process, so there is nothing
-        #: left to complete and nothing to carry forward.
-        self._inbound = InboundStore()
+        #: left to complete and nothing to carry forward — except the approvals
+        #: the durable file holds.
+        self._inbound = InboundStore(durable)
         self._responder = MeshResponder(
             agent_id=self.agent_name,
             mqtt=self._mqtt_cfg,
@@ -2520,6 +2583,54 @@ class A2AMesh:
         """Record who may answer this approval; the writer sets it under the home."""
         self._inbound.set_approval_level(task_id, level)
 
+    @property
+    def durable(self) -> Any | None:
+        """The approval inbox this mesh writes through, or None in classic."""
+        return self._durable
+
+    def durable_pending(self) -> list[InboundTask]:
+        """Approvals this member received before the process started."""
+        return [] if self._durable is None else self._durable.pending_approvals()
+
+    async def settle_persisted(
+        self, record: InboundTask, outcome: str, text: str = ""
+    ) -> None:
+        """Finish a restored approval and publish on its persisted properties.
+
+        **The live responder has no round for this task** — the process that
+        received it is gone — so the terminal is published on the reply topic
+        and correlation the file kept.  A requester that also restarted has no
+        route for it; its own `task_list` shows the approval as unknown, which
+        is the honest record on that side.
+        """
+        if self._durable is not None:
+            try:
+                await asyncio.to_thread(
+                    self._durable.finish_inbound, record.task_id, outcome, text
+                )
+            except Exception as exc:  # noqa: BLE001 - the decision still stands; the file is a mirror
+                logger.error(
+                    "a2a_inbox_finish_failed task=%s: %s", record.task_id, exc
+                )
+        client = self._outbound
+        if client is None or not self._connected or not record.response_topic:
+            return
+        try:
+            await self._responder._publish_status(
+                client,
+                record.response_topic,
+                record.correlation,
+                record.request_id or record.task_id,
+                record.task_id,
+                outcome,
+                text,
+                record.context_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - a terminal that could not publish is reported
+            logger.warning(
+                "a2a_inbox_terminal_unpublished task=%s: %s", record.task_id, exc
+            )
+
     def open_tasks(self) -> list[dict]:
         """**Everything this conversation still has open**, both ways, oldest first.
 
@@ -2605,6 +2716,27 @@ class A2AMesh:
                 row["question"] = task.question
                 row["interrupt"] = task.interrupt
             rows.append(row)
+        # **A restored approval is this process's record of it.**  The live
+        # `_sends` table died with the previous process; the file remembered
+        # that this member asked, so the model can re-send or cancel instead of
+        # believing the request never existed.
+        if self._durable is not None:
+            live = {
+                row["task_id"] for row in rows if row["direction"] == "sent"
+            }
+            for record in self._durable.outbound_approvals():
+                if record.task_id in live:
+                    continue
+                rows.append(
+                    {
+                        "task_id": record.task_id,
+                        "member": safe_name(record.peer),
+                        "direction": "sent",
+                        "status": "unknown",
+                        "kind": "approval",
+                        "since": record.since,
+                    }
+                )
         return sorted(rows, key=lambda row: row["since"] or "")
 
     def task_response(self, task_id: str, outcome: str, text: str = "") -> str:

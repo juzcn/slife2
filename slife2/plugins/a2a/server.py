@@ -114,7 +114,14 @@ from slife2.libs.host.config import (
     organization_mode,
     post_for,
 )
-from slife2.libs.host.paths import home, home_key, in_home, subagent_dirs
+from slife2.libs.host.paths import (
+    a2a_inbox_db,
+    a2a_inbox_dbs,
+    home,
+    home_key,
+    in_home,
+    subagent_dirs,
+)
 from slife2.libs.host.runtime import STAFFING_ATTENDED, staffing_of
 from slife2.libs.plugin.audience import FOR_THE_MODEL
 from slife2.libs.plugin.protocol import (
@@ -129,13 +136,14 @@ from slife2.libs.plugin.protocol import (
 )
 from slife2.libs.plugin.vocabulary import FORGET, JOIN
 from slife2.plugins.a2a import groups as group_store
-from slife2.plugins.a2a import mesh
+from slife2.plugins.a2a import inbox_store, mesh
 from slife2.plugins.a2a.approval import (
     APPROVAL_ARGUMENT_CHARS,
     ApprovalInfo,
     ApprovalWait,
 )
 from slife2.plugins.a2a.broker import ensure as ensure_broker
+from slife2.plugins.a2a.inbound_store import InboundTask
 from slife2.plugins.a2a.mesh import (
     A2AMesh,
     AgentCard,
@@ -1105,8 +1113,61 @@ async def _approval(
         ),
         client=window_client,
     )
+    if not verdict.reached:
+        # **A window that could not be asked is not a "no".**  The durable
+        # inbox keeps the request for the next attended join; settling it here
+        # would lose a signature to a transport failure.
+        return True
     session.settle(
         task_id,
+        mesh.COMPLETED if verdict.approved else mesh.REJECTED,
+        verdict.reason,
+    )
+    return True
+
+
+async def _reoffer(
+    session: Session,
+    config: Config,
+    record: InboundTask,
+    window_client: Client | None,
+) -> bool:
+    """Offer one pre-restart approval to the window that has just joined.
+
+    True when the record was settled (signed or refused); False when it stays
+    pending — an unattended post, a machine class with no live round, or a
+    window that could not be asked.
+    """
+    info = record.approval
+    if info is None:
+        return False
+    post = post_for(config, session.agent)
+    if post is None:
+        return False
+    level = post.level(info.action_class)
+    if level != APPROVAL_HUMAN:
+        # A restored machine class has no live round to answer it and no model
+        # turn without a window; its requester's `task_list` names it unknown.
+        return False
+    if staffing_of(session.agent) != STAFFING_ATTENDED:
+        return False
+    verdict = await sign_at_window(
+        config,
+        session.agent,
+        SignatureRequest(
+            requester=info.requester,
+            post=session.agent,
+            tool=info.tool,
+            arguments=_signature_arguments(info.arguments_text),
+            action_class=info.action_class,
+            task_id=record.task_id,
+        ),
+        client=window_client,
+    )
+    if not verdict.reached:
+        return False
+    await session.mesh.settle_persisted(
+        record,
         mesh.COMPLETED if verdict.approved else mesh.REJECTED,
         verdict.reason,
     )
@@ -1444,6 +1505,9 @@ def build_server(
     #: One session per **(home, agent, subagent)** — see `session_of` for why
     #: neither the name alone nor the pair is the identity this process serves.
     sessions: dict[tuple[str, str, str], Session] = {}
+    #: Approvals received before this process started, by `(home, agent)`.
+    #: The lifespan fills it; `join` offers an attended post's pending list.
+    restored: dict[tuple[str, str], list[InboundTask]] = {}
 
     def mesh_settings() -> A2ASettings:
         """This network's settings, as the config has them *now*.
@@ -1496,6 +1560,7 @@ def build_server(
         """
         description = mesh.DEFAULT_CARD_DESCRIPTION
         staffing = ""
+        durable = None
         if net is REMOTE:
             live_config = live()
             if organization_mode(live_config) == "org":
@@ -1503,12 +1568,21 @@ def build_server(
                 if post is not None:
                     description = post.description
                 staffing = staffing_of(maker)
+                # **An org mode's approvals are the ones that outlive a
+                # restart.**  The file is the member's own; a damaged one fails
+                # this session by name rather than being served as empty.
+                path = a2a_inbox_db(maker)
+                try:
+                    durable = inbox_store.InboxStore.open(path, agent=maker)
+                except Exception as exc:  # noqa: BLE001 - damage is named, not healed
+                    raise ToolError(f"{path}: {exc}") from exc
         return A2AMesh(
             settings_for(maker),
             maker,
             subagent=subagent,
             description=description,
             staffing=staffing,
+            durable=durable,
         )
 
     async def rebind(session: Session) -> None:
@@ -1924,6 +1998,27 @@ def build_server(
             settings = mesh_settings()
             if connecting and settings.configured:
                 start_broker(settings)
+            # **Approvals that outlived the previous process are read now, not
+            # by the window.**  A damaged file is named and skipped for its
+            # agent; the plugin carries on for every other member.
+            for ledger in a2a_inbox_dbs():
+                try:
+                    store = inbox_store.InboxStore.open(ledger.path)
+                    agent = store.agent
+                    if not agent:
+                        logger.warning(
+                            "a2a_inbox_no_agent path=%s", ledger.path
+                        )
+                        continue
+                    pending = store.pending_approvals()
+                except Exception as exc:  # noqa: BLE001 - damage is named, not healed
+                    logger.error(
+                        "a2a_inbox_damaged path=%s: %s", ledger.path, exc
+                    )
+                    continue
+                if pending:
+                    key = (home_key(ledger.home), agent)
+                    restored.setdefault(key, []).extend(pending)
             yield {}
         finally:
             for session in sessions.values():
@@ -2013,6 +2108,23 @@ def build_server(
                             agent,
                             e,
                         )
+                # **A signature that outlived the process is offered now.**  An
+                # attended post asks its person; a headless one leaves the list
+                # for a later join.  The list keeps only records this join did
+                # not settle, so a refusal is not asked twice.
+                key = (home_key(home()), agent)
+                pending = list(restored.get(key, ()))
+                if pending:
+                    remaining = []
+                    for record in pending:
+                        if not await _reoffer(
+                            session, live_config, record, window_client
+                        ):
+                            remaining.append(record)
+                    if remaining:
+                        restored[key] = remaining
+                    else:
+                        restored.pop(key, None)
         try:
             await _hold_open(ctx)
         finally:
@@ -2303,6 +2415,26 @@ def build_server(
                 call_id=call_id,
                 task_id=task_id,
             )
+            # **The outbound record is written before the publish.**  A restart
+            # between the two would otherwise leave no trace of a question this
+            # member asked; the record is what `task_list` shows as unknown.
+            durable = session.mesh.durable
+            if durable is not None:
+                try:
+                    await asyncio.to_thread(
+                        durable.record_outbound,
+                        task_id,
+                        post,
+                        call_id=call_id,
+                        action_class=action_class,
+                        tool=tool,
+                    )
+                except Exception as exc:  # noqa: BLE001 - nothing recorded, nothing sent
+                    session.approvals.pop(task_id, None)
+                    raise ToolError(
+                        f"the approval could not be recorded, so nothing was "
+                        f"sent: {exc}"
+                    ) from exc
             info = ApprovalInfo(
                 requester=session.mesh.agent_name,
                 action_class=action_class,
@@ -2318,10 +2450,29 @@ def build_server(
                     task_id=task_id,
                     variables=info.to_variables(),
                 )
-                return await asyncio.wait_for(
+                verdict = await asyncio.wait_for(
                     future, timeout=_T.timeouts.deliver.approval
                 )
+                if durable is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(
+                            durable.update_outbound,
+                            task_id,
+                            "answered"
+                            if verdict.get("approved")
+                            else "refused",
+                            str(verdict.get("reason") or ""),
+                        )
+                return verdict
             except TimeoutError:
+                if durable is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(
+                            durable.update_outbound,
+                            task_id,
+                            "timed_out",
+                            "the approver did not answer in time",
+                        )
                 return {
                     "approved": False,
                     "deferred": True,
@@ -2337,6 +2488,14 @@ def build_server(
                     await session.mesh.cancel_task(post, task_id)
                 raise
             except Exception as exc:  # noqa: BLE001 - the gate's refusal, not the turn's
+                if durable is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(
+                            durable.update_outbound,
+                            task_id,
+                            "failed",
+                            str(exc),
+                        )
                 return {
                     "approved": False,
                     "deferred": False,

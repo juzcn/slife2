@@ -264,6 +264,59 @@ async def test_an_approval_task_is_marked_and_handed_with_its_info(
 
 
 @pytest.mark.asyncio
+async def test_an_approval_is_persisted_before_the_submitted_ack(
+    mesh: A2AMesh, client: RecordingClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**The order is the durability.**  A requester that hears `submitted`
+    stops retrying, so a write after that ack could be lost for ever."""
+    events: list[str] = []
+
+    class Durable:
+        path = "fake"
+
+        def record_inbound(
+            self,
+            task,
+            *,
+            response_topic: str,
+            correlation: str,
+            request_id: str,
+            text: str,
+            variables: dict[str, str],
+        ) -> None:
+            events.append("persist")
+
+        def update_inbound(self, task) -> None:
+            events.append("update")
+
+    mesh._durable = Durable()
+    original = client.publish
+
+    async def publish(*args, **kwargs) -> None:
+        events.append("publish")
+        await original(*args, **kwargs)
+
+    monkeypatch.setattr(client, "publish", publish)
+    task_id = _new_task()
+    message = _send(task_id, "m1", "please approve")
+    message["params"]["metadata"]["variables"] = {
+        "message_type": "task_request",
+        "approval": "1",
+        "approval_class": "payment",
+        "approval_call_id": "c1",
+        "approval_tool": "pay",
+        "approval_arguments": "{}",
+    }
+
+    await mesh._responder.dispatch(client, _message(message))
+    await _until(lambda: "publish" in events, "the submitted ack")
+
+    assert events[0] == "persist"
+    assert events[1] == "publish"
+    await _settle(mesh, task_id, "completed", "ok")
+
+
+@pytest.mark.asyncio
 async def test_an_interrupted_round_publishes_no_terminal_and_keeps_the_task(
     mesh: A2AMesh, client: RecordingClient
 ) -> None:

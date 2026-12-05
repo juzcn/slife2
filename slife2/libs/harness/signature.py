@@ -70,7 +70,14 @@ class SignatureRequest:
 
 @dataclass(frozen=True)
 class SignatureVerdict:
-    """A person's answer: signed or refused, with the reason they gave."""
+    """A person's answer: signed or refused, with the reason they gave.
+
+    `reached` is false when the window could not be asked at all — no window,
+    a dropped stream, an unreadable reply.  That is not a refusal: the request
+    stays open for the next attended join, and a writer that treats it as "no"
+    is the one that loses a signature to a transport failure.
+    """
 
     approved: bool
     reason: str = ""
+    reached: bool = True

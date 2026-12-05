@@ -341,18 +341,24 @@ async def sign_at_window(
                 logger.debug(
                     "the signature for %s could not be asked: %s", agent, exc
                 )
-                return SignatureVerdict(False, f"the window could not sign: {exc}")
+                return SignatureVerdict(
+                    False, f"the window could not sign: {exc}", reached=False
+                )
             payload = tool_payload(answer)
             approved = payload.get("approved")
             reason = payload.get("reason", "")
             if not isinstance(approved, bool):
                 return SignatureVerdict(
-                    False, "the window's signature answer was unreadable"
+                    False,
+                    "the window's signature answer was unreadable",
+                    reached=False,
                 )
             return SignatureVerdict(approved, str(reason or ""))
     except Exception as exc:  # noqa: BLE001 - the window could not be reached
         logger.debug("no window for %s could be reached: %s", agent, exc)
-        return SignatureVerdict(False, f"the window could not be reached: {exc}")
+        return SignatureVerdict(
+            False, f"the window could not be reached: {exc}", reached=False
+        )
 
 
 class DeliveryFailed(RuntimeError):

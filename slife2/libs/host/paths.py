@@ -802,6 +802,36 @@ def schedule_db(agent: str) -> Path:
     return agent_dir(agent) / _SCHEDULE_DB
 
 
+#: One member's durable approval inbox.  **The file's own name, spelt once**:
+#: `a2a_inbox_db` writes it and `a2a_inbox_dbs` walks for it.
+A2A_INBOX_DB = "a2a-inbox.db"
+
+
+def a2a_inbox_db(agent: str, subagent: str = "") -> Path:
+    """One member's durable approval inbox, in the member's own directory."""
+    return (
+        subagent_path(agent, subagent) if subagent else agent_dir(agent)
+    ) / A2A_INBOX_DB
+
+
+def a2a_inbox_dbs() -> list[Ledger]:
+    """Every member's approval inbox on this machine, each with its home.
+
+    The same road as `schedule_dbs`: a shared process finds the members it
+    serves by walking every known home.  Both layouts are walked even though
+    the remote network is the only writer today — a file a future build puts
+    under a subagent is found rather than silently ignored.
+    """
+    found: list[Ledger] = []
+    for root in known_homes():
+        agents = root / "agents"
+        for path in sorted(agents.glob(f"*/{A2A_INBOX_DB}")):
+            found.append(Ledger(home=root, path=path))
+        for path in sorted(agents.glob(f"*/{SUBAGENTS_DIR}/*/{A2A_INBOX_DB}")):
+            found.append(Ledger(home=root, path=path))
+    return found
+
+
 #: The directory an agent's subagents live in, under the agent's own — spelt once
 #: because two functions lay paths down with it (`agent_dir`, `turn_dbs`) and one
 #: walks them (`subagent_dirs`).  **The name is the relationship and the reason
