@@ -36,11 +36,18 @@ from slife2.libs.turn.events import ToolCallFinished, ToolCallStarted
 from slife2.libs.turn.loop import DENIED, AgentLoop
 from slife2.libs.turn.messages import Message, StreamChatResult, ToolCall, ToolSpec
 from slife2.libs.turn.tools import (
+    APPROVE_PARAM,
+    META_PROPERTIES,
+    META_PROPERTIES_ORG,
+    TIMEOUT_PARAM,
+    ApprovalRequest,
+    ApprovalVerdict,
     Tool,
     ToolAnswer,
     ToolFailed,
     ToolRegistry,
     bind_timeout,
+    read_approval,
     read_timeout,
 )
 
@@ -698,8 +705,10 @@ async def test_a_denied_call_runs_nothing_and_mounts_nothing() -> None:
         seen.append("ran")
         return "did it"
 
-    async def deny(_call: ToolCall) -> bool:
-        return False
+    async def deny(
+        _call: ToolCall, _request: ApprovalRequest
+    ) -> ApprovalVerdict:
+        return ApprovalVerdict(False)
 
     observer = ListObserver()
     call = ToolCall(id="1", name="sensitive", arguments={"_approve": True})
@@ -721,9 +730,9 @@ async def test_an_approved_call_runs_and_is_announced_once() -> None:
     """The gate is a pause, not a second path: everything after it is ordinary."""
     asked: list[str] = []
 
-    async def yes(call: ToolCall) -> bool:
+    async def yes(call: ToolCall, _request: ApprovalRequest) -> ApprovalVerdict:
         asked.append(call.name)
-        return True
+        return ApprovalVerdict(True)
 
     async def sensitive(_arguments: dict[str, Any]) -> str:
         return "did it"
@@ -745,9 +754,9 @@ async def test_no_approve_means_the_gate_is_never_asked() -> None:
     """An approval nobody asked for is not a confirmation."""
     asked: list[str] = []
 
-    async def yes(call: ToolCall) -> bool:
+    async def yes(call: ToolCall, _request: ApprovalRequest) -> ApprovalVerdict:
         asked.append(call.name)
-        return True
+        return ApprovalVerdict(True)
 
     async def plain(_arguments: dict[str, Any]) -> str:
         return "ran"
@@ -777,6 +786,70 @@ async def test_a_loop_with_nobody_to_ask_runs_the_call() -> None:
     await one(call, [a_tool("sensitive", sensitive)]).run_turn(messages, "hi")
 
     assert tool_message(messages) == "did it"
+
+
+def test_read_approval_parses_the_three_shapes() -> None:
+    """`true` is local; a post name delegates; `{post, class}` both."""
+    assert read_approval(None) == (None, None)
+    assert read_approval(False) == (None, None)
+    assert read_approval("") == (None, None)
+    assert read_approval(0) == (None, None)
+    assert read_approval({}) == (None, None)
+    assert read_approval([]) == (None, None)
+    assert read_approval(True) == (ApprovalRequest(), None)
+    assert read_approval("ceo") == (ApprovalRequest(post="ceo"), None)
+    assert read_approval({"post": "ceo", "class": "payment"}) == (
+        ApprovalRequest(post="ceo", action_class="payment"),
+        None,
+    )
+
+
+def test_a_bad_approval_is_a_sentence_not_a_local_approval() -> None:
+    """**A shape the reader does not understand must not become "ask me".**
+
+    The classic reading was `bool(...)`, so a list, a number, or an object with
+    a missing key would all have asked the local window — a delegated request
+    silently downgraded.  Each is a sentence now, and the loop dispatches
+    nothing.
+    """
+    for value in (
+        [1],
+        1,
+        {"post": "ceo"},
+        {"class": "payment"},
+        {"post": "ceo", "class": "payment", "extra": 1},
+    ):
+        request, error = read_approval(value)
+        assert request is None, value
+        assert error is not None and "_approve" in error, value
+
+
+@pytest.mark.asyncio
+async def test_a_bad_approve_shape_is_answered_without_dispatch() -> None:
+    seen: list[str] = []
+
+    async def sensitive(_arguments: dict[str, Any]) -> str:
+        seen.append("ran")
+        return "did it"
+
+    call = ToolCall(
+        id="1", name="sensitive", arguments={"_approve": {"post": "ceo"}}
+    )
+    messages: list[Message] = []
+    await one(call, [a_tool("sensitive", sensitive)]).run_turn(messages, "hi")
+
+    assert seen == []
+    answer = tool_message(messages)
+    assert "was not run" in answer
+    assert "_approve" in answer
+
+
+def test_the_org_schema_widens_approve_and_the_classic_one_does_not() -> None:
+    """The classic schema is the one every existing agent advertises."""
+    assert META_PROPERTIES[APPROVE_PARAM]["type"] == "boolean"
+    assert "anyOf" in META_PROPERTIES_ORG[APPROVE_PARAM]
+    # The other two fields are shared, not copied into a second shape.
+    assert META_PROPERTIES_ORG[TIMEOUT_PARAM] is META_PROPERTIES[TIMEOUT_PARAM]
 
 
 # ── a blocking surface ───────────────────────────────────────────────────────

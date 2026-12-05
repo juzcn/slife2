@@ -57,8 +57,9 @@ from slife2.libs.harness.async_tasks import (
 )
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.harness.handover import DeliveryFailed, hand_over
-from slife2.libs.host.config import Config
+from slife2.libs.host.config import Config, organization_mode
 from slife2.libs.host.paths import home, subagent_file
+from slife2.libs.host.runtime import STAFFING_ATTENDED, staffing_of
 from slife2.libs.host.subagents import subagent_spec
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
@@ -116,8 +117,12 @@ from slife2.libs.turn.tools import (
     CONTEXT_REBUILD_TEXT,
     CONTEXT_USAGE,
     CONTEXT_USAGE_TEXT,
+    META_PROPERTIES,
+    META_PROPERTIES_ORG,
     TURN_COMPACT,
     TURN_COMPACT_TEXT,
+    ApprovalRequest,
+    ApprovalVerdict,
     CatalogueAnswer,
     Tool,
     ToolFailed,
@@ -649,15 +654,34 @@ class AgentCore:
                 observer,
                 ToolsCounted(total=found.total, loaded=len(found.tools)),
             )
+        # **The meta-parameter set is the conversation's profile.**  A classic
+        # profile advertises the boolean `_approve` it always did; an `org`
+        # profile advertises the union that names a post and a class.  Read
+        # from the conversation's own mode, not the live config: the registry
+        # is rebuilt per turn, and a profile edit must not change the terms of
+        # a conversation whose prompt was rendered under the old one.
+        key = conversation_key(conversation_id[0], conversation_id[1])
+        conversation = self.conversations.get(key)
+        meta = (
+            META_PROPERTIES_ORG
+            if conversation is not None and conversation.org_mode == "org"
+            else META_PROPERTIES
+        )
         return ToolRegistry(
-            found.tools, exists=catalogue_has, acquire=catalogue_acquire
+            found.tools,
+            exists=catalogue_has,
+            acquire=catalogue_acquire,
+            meta_properties=meta,
         )
 
     async def loop_for(
         self,
         loop: Loop,
         conversation_id: ConversationId,
-        approve: Callable[[ToolCall], Awaitable[bool]] | None = None,
+        approve: Callable[
+            [ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]
+        ]
+        | None = None,
         deliver: Deliver | None = None,
         compressor: Compressor | None = None,
         observer: TurnObserver | None = None,
@@ -801,6 +825,10 @@ class AgentCore:
             # sense: an edit reaches the next conversation, not a turn already
             # running under the old number.
             compact_at=live.agent.compact_at,
+            # The organization profile's mode, read at the same moment and for
+            # the same reason: the tool schema and the approval route must not
+            # change under a conversation whose prompt was rendered classic.
+            org_mode=organization_mode(live),
             messages=messages,
             lock=asyncio.Lock(),
             last_used=time.monotonic(),
@@ -1224,8 +1252,8 @@ class AgentCore:
             # answer, which is the model's to read.)
             logger.warning("attachment not attached: %s", refusal)
 
-        async def ask(call: ToolCall) -> bool:
-            """Hand one `_approve` request to whoever is watching, and wait.
+        async def ask_local(call: ToolCall) -> ApprovalVerdict:
+            """Hand one `_approve` request to the window, and wait.
 
             **The wait is on a future in the loop's own `approvals`**, because
             the answer does not come back on this call: the observer's stream
@@ -1270,10 +1298,11 @@ class AgentCore:
                         call.id,
                         call.name,
                     )
-                    return False
-                return await asyncio.wait_for(
+                    return ApprovalVerdict(False)
+                approved = await asyncio.wait_for(
                     future, timeout=_T.timeouts.deliver.approval
                 )
+                return ApprovalVerdict(bool(approved))
             except TimeoutError:
                 logger.error(
                     "the approval request for %s (%s) was not answered in %.0f "
@@ -1282,9 +1311,57 @@ class AgentCore:
                     call.name,
                     _T.timeouts.deliver.approval,
                 )
-                return False
+                return ApprovalVerdict(False)
             finally:
                 loop.approvals.pop(call.id, None)
+
+        async def ask(call: ToolCall, request: ApprovalRequest) -> ApprovalVerdict:
+            """Answer one `_approve` request: the local window, or a post.
+
+            **The classic profile is today's behavior, exactly.**  A local
+            request on an unwatched turn has nobody to ask and the call runs; a
+            watched one asks its window.  A post target is not advertised in
+            classic and is refused rather than read as a local approval.
+
+            **An org profile adds two facts.**  A local request from an
+            unattended post is refused at once — nobody is there, and the
+            sentence names the delegation spelling — instead of parking the
+            turn for the approval deadline.  A post target is delegated; until
+            the peer approval path is wired, the sentence says so.  A subagent
+            is not a post and keeps the classic branch even in an org profile,
+            which is the user's rule.
+            """
+            org = not loop.subagent and loop.org_mode == "org"
+            if not org:
+                if not request.local:
+                    return ApprovalVerdict(
+                        False,
+                        "Error: this conversation's profile has no posts; "
+                        "`_approve` takes true.",
+                    )
+                if not item.watched:
+                    return ApprovalVerdict(True)
+                return await ask_local(call)
+            if request.local:
+                if not item.watched:
+                    return ApprovalVerdict(True)
+                if staffing_of(loop.agent) != STAFFING_ATTENDED:
+                    return ApprovalVerdict(
+                        False,
+                        f"Error: {loop.agent!r} is unattended, so there is no "
+                        f'one to ask; delegate with `_approve: "<post>"`.',
+                    )
+                return await ask_local(call)
+            if request.post == loop.agent:
+                return ApprovalVerdict(
+                    False,
+                    "Error: a post cannot approve its own call; name another post.",
+                )
+            return ApprovalVerdict(
+                False,
+                "Error: delegated approval is not wired yet; this build has no "
+                "peer approval path.",
+            )
 
         async def ask_surface(
             call: ToolCall, surface: dict[str, Any]
@@ -1403,11 +1480,12 @@ class AgentCore:
             agent_loop = await self.loop_for(
                 loop,
                 (loop.agent, loop.subagent),
-                # Only a caller that said it can be asked is asked (see
-                # `Pending.watched`).  With None the loop grants the request and
-                # the call runs, which is the rule for a turn with nobody behind
-                # it.
-                ask if item.watched else None,
+                # **The callback is always installed.**  The org profile's local
+                # decision has to run on an unwatched turn too: it grants a
+                # local request (today's rule) and refuses an unattended post's
+                # local request with a sentence.  The classic profile's callback
+                # grants an unwatched local request exactly as a None would.
+                ask,
                 deliver,
                 # Every turn's results are fitted, not only the ones a window
                 # has anything to say about: the callback's first act is to

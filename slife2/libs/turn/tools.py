@@ -436,8 +436,37 @@ META_PROPERTIES: dict[str, Any] = {
     },
 }
 
+#: What an `org` profile's tools advertise: the same three, with `_approve`
+#: widened to the three shapes a post-aware model may write.  **The classic set
+#: is the default**, so a machine without `organization:` advertises exactly
+#: the schema it did before.
+META_PROPERTIES_ORG: dict[str, Any] = {
+    **META_PROPERTIES,
+    APPROVE_PARAM: {
+        "description": (
+            "Ask before running: true asks the local window; a post name asks "
+            "that post; {post, class} also declares the action's class."
+        ),
+        "anyOf": [
+            {"type": "boolean"},
+            {"type": "string"},
+            {
+                "type": "object",
+                "properties": {
+                    "post": {"type": "string"},
+                    "class": {"type": "string"},
+                },
+                "required": ["post", "class"],
+                "additionalProperties": False,
+            },
+        ],
+    },
+}
 
-def advertised(spec: ToolSpec) -> ToolSpec:
+
+def advertised(
+    spec: ToolSpec, *, meta_properties: Mapping[str, Any] = META_PROPERTIES
+) -> ToolSpec:
     """A tool's schema as the model is given it: its own, plus the three.
 
     **Kept apart from `Tool.spec` rather than merged into it**, and the split is
@@ -446,6 +475,10 @@ def advertised(spec: ToolSpec) -> ToolSpec:
     every function tool look like one that declares its own bound.  One view is
     what the tool says about itself; this one is what every function tool is
     also offered.
+
+    **The set is the conversation's, not the library's.**  A classic profile
+    advertises the boolean `_approve` it always did; an `org` profile passes
+    `META_PROPERTIES_ORG`, whose `_approve` also names a post and a class.
     """
     # **A harness tool takes none of the three.**  The machinery calls these
     # (`_check_new_input`, `_func_tool_unload`) and the design says a harness
@@ -462,13 +495,44 @@ def advertised(spec: ToolSpec) -> ToolSpec:
     properties.update(
         {
             name: field
-            for name, field in META_PROPERTIES.items()
+            for name, field in meta_properties.items()
             if name not in properties
         }
     )
     parameters["properties"] = properties
     parameters.setdefault("type", "object")
     return ToolSpec(name=spec.name, description=spec.description, parameters=parameters)
+
+
+@dataclass(frozen=True)
+class ApprovalRequest:
+    """One call's `_approve`: the local window, a post, or a post and a class.
+
+    **The empty post is the local window**, which is the only shape the
+    classic profile advertises.  A post name delegates, and a class is what the
+    approver's charter maps to `machine` or `human`.
+    """
+
+    post: str = ""
+    action_class: str = ""
+
+    @property
+    def local(self) -> bool:
+        return not self.post
+
+
+@dataclass(frozen=True)
+class ApprovalVerdict:
+    """What an approval callback answers: granted, refused, or deferred.
+
+    `deferred` is not a denial: the call did not run, but the reason is "not
+    decided yet" — an unattended signature request waiting for a person — and
+    the model reads `text` to know what to do next.
+    """
+
+    approved: bool
+    text: str = ""
+    deferred: bool = False
 
 
 @dataclass(frozen=True)
@@ -487,13 +551,69 @@ class Meta:
     #: direction — `"false"` is a string, and backgrounding a call the model
     #: meant to wait for is recoverable where the reverse is not.
     background: bool
-    #: Ask before running.  Truthiness for the same reason, and it fails the
-    #: same safe way: anything the model wrote that is not empty asks.
-    approve: bool
+    #: The approval this call asked for, or None.  A request is not a boolean:
+    #: `post` names who is asked, and `action_class` is what the approver's
+    #: charter maps to `machine` or `human`.
+    approval: ApprovalRequest | None
     #: Why a `_timeout` that was written cannot be honoured, or None.  A call
     #: with this set is answered by the loop with the sentence and is never
     #: dispatched (`read_timeout`).
     timeout_error: str | None = None
+    #: Why a written `_approve` cannot be honoured, or None.  Like a bad
+    #: `_timeout`, the call is answered with the sentence and never dispatched;
+    #: a typo must not silently become a local approval.
+    approval_error: str | None = None
+
+
+def read_approval(value: Any) -> tuple[ApprovalRequest | None, str | None]:
+    """One call's `_approve`, as a request or a sentence saying why not.
+
+    `(None, None)` is "nobody asked".  `true` asks the local window; a post
+    name delegates; `{"post": ..., "class": ...}` delegates and declares the
+    action's class.  Everything else — a list, a number, an object with a
+    missing or unknown key — is refused, and the call is answered without
+    dispatch the way a bad `_timeout` is.  The safe direction matters: a shape
+    this reader does not understand must not become a local approval.
+    """
+    if value is None or value is False or value == "" or value == 0:
+        return None, None
+    if isinstance(value, (list, tuple, dict)) and not value:
+        return None, None
+    if value is True:
+        return ApprovalRequest(), None
+    if isinstance(value, str):
+        post = value.strip()
+        if not post:
+            return None, None
+        return ApprovalRequest(post=post), None
+    if isinstance(value, dict):
+        post = value.get("post")
+        action_class = value.get("class")
+        if not isinstance(post, str) or not post.strip():
+            return None, (
+                f"{APPROVE_PARAM}: a delegated approval needs a non-empty `post`"
+            )
+        if not isinstance(action_class, str) or not action_class.strip():
+            return None, (
+                f"{APPROVE_PARAM}: `class` must be a non-empty string — write "
+                f'{{"post": {post!r}, "class": "..."}}'
+            )
+        extra = set(value) - {"post", "class"}
+        if extra:
+            return None, (
+                f"{APPROVE_PARAM}: unknown key(s) {', '.join(sorted(extra))} — "
+                f"a delegated approval takes `post` and `class`"
+            )
+        return (
+            ApprovalRequest(
+                post=post.strip(), action_class=action_class.strip()
+            ),
+            None,
+        )
+    return None, (
+        f"{APPROVE_PARAM}: {value!r} is not an approval — write true, a post "
+        f'name, or {{"post": "...", "class": "..."}}'
+    )
 
 
 def split_meta(arguments: Mapping[str, Any]) -> tuple[dict[str, Any], Meta]:
@@ -511,17 +631,20 @@ def split_meta(arguments: Mapping[str, Any]) -> tuple[dict[str, Any], Meta]:
     honour is a bad call, and a bad call is the model's to correct
     (SDD Appendix C: the call is not dispatched, and the error is its answer).
 
-    `_async` and `_approve` keep their truthy reading.  A boolean cannot be
-    misread the way a number can, and the direction is the safe one: anything
-    written there asks.
+    `_async` keeps its truthy reading.  `_approve` is parsed as a request: a
+    boolean asks the local window, a string names a post, an object names a
+    post and a class; anything else is `Meta.approval_error`, and the loop
+    answers the call without dispatching it.
     """
     rest = {name: value for name, value in arguments.items() if name not in META_PARAMS}
     timeout, timeout_error = read_timeout(arguments.get(TIMEOUT_PARAM))
+    approval, approval_error = read_approval(arguments.get(APPROVE_PARAM))
     return rest, Meta(
         timeout=timeout,
         background=bool(arguments.get(BACKGROUND_PARAM)),
-        approve=bool(arguments.get(APPROVE_PARAM)),
+        approval=approval,
         timeout_error=timeout_error,
+        approval_error=approval_error,
     )
 
 
@@ -693,8 +816,13 @@ class ToolRegistry:
         *,
         exists: Callable[[str], Awaitable[CatalogueAnswer]] | None = None,
         acquire: Callable[[str], Awaitable[Tool | None]] | None = None,
+        meta_properties: Mapping[str, Any] = META_PROPERTIES,
     ) -> None:
         self._tools: dict[str, Tool] = {t.spec.name: t for t in tools or []}
+        #: The meta-parameter schemas this conversation advertises.  The
+        #: classic set is the default; the agent server passes the org set for
+        #: an `org` profile, so the union is never offered where it cannot work.
+        self._meta = dict(meta_properties)
         #: How to ask the catalogue about a name outside this request's list —
         #: the hub's answer, asked only when the model calls such a name.  `None`
         #: is a caller with no hub (a unit test), which keeps the sentence that
@@ -710,7 +838,8 @@ class ToolRegistry:
         #: turn: augmenting sixty schemas per request would be paying the
         #: per-request tax this design already pays twice (see `META_PROPERTIES`).
         self._advertised: list[ToolSpec] = [
-            advertised(t.spec) for t in self._tools.values()
+            advertised(t.spec, meta_properties=self._meta)
+            for t in self._tools.values()
         ]
 
     @property
@@ -759,7 +888,9 @@ class ToolRegistry:
         if found is None:
             return False
         self._tools[found.spec.name] = found
-        self._advertised.append(advertised(found.spec))
+        self._advertised.append(
+            advertised(found.spec, meta_properties=self._meta)
+        )
         logger.info("acquired %r for a call outside the request's list", name)
         return True
 

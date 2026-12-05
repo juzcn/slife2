@@ -83,6 +83,8 @@ from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_REBUILD,
     TURN_COMPACT,
+    ApprovalRequest,
+    ApprovalVerdict,
     ToolRegistry,
     is_harness_call,
 )
@@ -1477,7 +1479,10 @@ class TurnRuntime:
         *,
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
         max_iterations: int,
-        approve: Callable[[ToolCall], Awaitable[bool]] | None = None,
+        approve: Callable[
+            [ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]
+        ]
+        | None = None,
         surface: Callable[[ToolCall, dict[str, Any]], Awaitable[tuple[str, bool]]]
         | None = None,
         deliver: Deliver | None = None,

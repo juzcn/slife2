@@ -1700,7 +1700,7 @@ advertised schema and stripped before dispatch, so no tool server sees them.
 |---|---|
 | `_timeout` | Seconds for this call: a positive, finite number, overriding the tool's default. Any other value — `0`, negative, text, `inf` — fails the call with an error the model reads; the value is never read as "no limit" or as the default. A tool that declares its own `timeout` argument enforces it itself. With neither, the call runs until it finishes. There is no default budget. |
 | `_async` | Run the call in the background. The model receives a task id; the result is handed back into the conversation. The result is still bound by `tool_result.bytes`. An agent task is one turn: its prompt tells the model not to use `_async` or start another task. |
-| `_approve` | Ask the user before running. The terminal draws an inline row and answers through `answer_approval`. A channel with no person behind it does not ask; the call runs. A caller that can answer declares `watched=true`. |
+| `_approve` | Ask before running: `true` asks the local window; a post name delegates; `{"post": ..., "class": ...}` delegates and declares the action's class. A classic profile advertises `true` only, and a post target there is refused rather than read as a local approval. Any other shape is answered by the loop with its sentence and the call is not dispatched. The terminal draws an inline row and answers through `answer_approval`; a channel with no person behind it does not ask and the call runs. A caller that can answer declares `watched=true`. |
 
 The loop reads these parameters off the call and strips them before dispatch. The
 strip is a copy: the tool is dispatched with one dict and the history keeps the
@@ -2442,6 +2442,20 @@ it and never answers is bounded by the approval deadline; both refuse the call
 and leave the turn running. The row is mounted on the screen in front, so a
 watch screen does not hide the question it covers. **A turn's end settles the
 row it left pending** — a finish, a cancellation and a failure alike.
+
+**A `_approve` value that is not one of the three shapes is the call's
+answer.**  A list, a number, or an object with a missing or unknown key is
+refused before dispatch, the same rule a bad `_timeout` follows; a shape the
+reader does not understand must not become a local approval.  The `_approve`
+set a conversation advertises is its profile's: classic keeps the boolean
+schema, org adds the post and class forms.
+
+**In an `org` profile the local request reads staffing.**  A local request on
+an unattended post is refused at once — the sentence names the delegation
+spelling — instead of parking the turn for `deliver.approval`; a post cannot
+approve its own call.  A subagent is not a post and keeps the classic branch.
+A delegated request is a task to the named post; until the peer approval path
+lands, the build refuses it with a sentence and never reads it as local.
 
 ### 10.4 Interface language
 

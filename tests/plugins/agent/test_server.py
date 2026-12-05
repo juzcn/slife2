@@ -55,6 +55,8 @@ from slife2.libs.host.config import (
     LOCAL_AGENT,
     A2ASettings,
     ModelSettings,
+    OrganizationSettings,
+    ProfileSettings,
     default_config,
 )
 from slife2.libs.host.paths import agents_dir, subagent_dirs, subagent_file
@@ -4112,6 +4114,90 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
             {"agent": DEFAULT_AGENT, "call_id": "c1", "approved": True},
         )
     assert answer.data["answered"] is False, "a future was left waiting"
+
+
+def _org_config():
+    return replace(
+        config(),
+        organization=OrganizationSettings(
+            active="acme",
+            profiles={"acme": ProfileSettings(mode="org")},
+        ),
+    )
+
+
+def _one_tool_call(arguments: dict[str, Any]) -> FakeBackend:
+    return FakeBackend(
+        ScriptedTurn(
+            result=StreamChatResult(
+                text="checking",
+                tool_calls=(
+                    ToolCall(id="c1", name="skill_list", arguments=arguments),
+                ),
+                stop_reason="tool_calls",
+            ),
+            chunks=[Chunk(text="checking")],
+        ),
+        text_turn("done"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_classic_post_target_is_refused_not_asked_locally(context, hub) -> None:
+    """**A classic profile has no posts**, and a string must not become "ask me".
+
+    The classic schema advertises a boolean; a model that writes a post name
+    anyway gets a sentence, and no local window is bothered.
+    """
+    backend = _one_tool_call({"_approve": "ceo"})
+    server = build_server(
+        config(), context_client=context, hub_client=hub, backend=backend
+    )
+
+    turn = await send(server, "one", watched=True)
+
+    assert turn.data["text"] == "done"
+    seen = "\n".join(prompts_seen(backend, 1))
+    assert "has no posts" in seen
+
+
+@pytest.mark.asyncio
+async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -> None:
+    """**Nobody is there, so the call is not parked for ten minutes.**
+
+    The org profile reads the staffing fact at the approval: a headless claim
+    refuses the local request immediately and names the delegation spelling.
+    """
+    from slife2.libs.host.runtime import AgentClaim, clear_claim, write_claim
+
+    backend = _one_tool_call({"_approve": True})
+    server = build_server(
+        _org_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    write_claim(AgentClaim.now(DEFAULT_AGENT, headless=True))
+    try:
+        turn = await asyncio.wait_for(send(server, "one", watched=True), timeout=5)
+    finally:
+        clear_claim(DEFAULT_AGENT)
+
+    assert turn.data["text"] == "done"
+    seen = "\n".join(prompts_seen(backend, 1))
+    assert "unattended" in seen
+    assert 'delegate with `_approve: "<post>"`' in seen
+
+
+@pytest.mark.asyncio
+async def test_an_org_post_cannot_approve_its_own_call(context, hub) -> None:
+    backend = _one_tool_call({"_approve": DEFAULT_AGENT})
+    server = build_server(
+        _org_config(), context_client=context, hub_client=hub, backend=backend
+    )
+
+    turn = await send(server, "one", watched=True)
+
+    assert turn.data["text"] == "done"
+    seen = "\n".join(prompts_seen(backend, 1))
+    assert "cannot approve its own call" in seen
 
 
 @pytest.mark.asyncio

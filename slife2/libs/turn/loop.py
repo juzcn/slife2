@@ -44,6 +44,8 @@ from slife2.libs.turn.tools import (
     HARNESS_CALL_PREFIX,
     HARNESS_PREFIX,
     INTERRUPTED,
+    ApprovalRequest,
+    ApprovalVerdict,
     Meta,
     ToolAnswer,
     ToolRegistry,
@@ -206,7 +208,10 @@ class AgentLoop:
         *,
         max_iterations: int = 0,
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
-        approve: Callable[[ToolCall], Awaitable[bool]] | None = None,
+        approve: Callable[
+            [ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]
+        ]
+        | None = None,
         surface: Callable[[ToolCall, dict[str, Any]], Awaitable[tuple[str, bool]]]
         | None = None,
         deliver: Deliver | None = None,
@@ -231,7 +236,10 @@ class AgentLoop:
         #: itself — it asks the thing that does, and a caller that has nobody to
         #: ask passes None.  None means the model's `_approve` is granted rather
         #: than refused, which is the safe direction: refusing would turn "nobody
-        #: is here to say yes" into a tool the model can never use.
+        #: is here to say yes" into a tool the model can never use.  The request
+        #: says *who* is asked (the local window, or a post) and its class; the
+        #: verdict says granted, refused, or deferred, and carries the sentence
+        #: the model reads when the call did not run.
         self._approve = approve
         #: How a blocking surface is shown and answered, or None when nobody
         #: can see one.  **The same shape as `approve`**: the loop is pure over
@@ -834,9 +842,13 @@ class AgentLoop:
             # them anyway — and it is what keeps a `_check_new_input` from
             # running in the background, where its take could be credited to
             # whichever foreground call was running when it landed.
-            meta = Meta(timeout=None, background=False, approve=False)
+            meta = Meta(timeout=None, background=False, approval=None)
         if meta.timeout_error is not None:
             return await self._tools.execute(_not_run(call, meta.timeout_error))
+        if meta.approval_error is not None:
+            return await self._tools.execute(
+                _not_run(call, meta.approval_error)
+            )
         # **A name outside the list is resolved before the timeout is bound**,
         # because whether the tool declares its own `timeout` is a fact about
         # its schema, and a tool this request did not carry has no schema here
@@ -854,9 +866,15 @@ class AgentLoop:
             return await self._tools.execute(_not_run(call, timeout_error))
         dispatch = replace(call, arguments=arguments)
 
-        if meta.approve and self._approve is not None and not await self._approve(call):
-            logger.info("tool_denied name=%s", call.name)
-            return DENIED, False
+        # **The approval sees the call the tool will run**, not the model's
+        # `_approve` spelling: `dispatch` is the stripped copy.  The verdict's
+        # own sentence is the call's answer when it is not granted; a refusal
+        # that says nothing keeps the one sentence every refusal used.
+        if meta.approval is not None and self._approve is not None:
+            verdict = await self._approve(dispatch, meta.approval)
+            if not verdict.approved:
+                logger.info("tool_denied name=%s", call.name)
+                return verdict.text or DENIED, False
 
         await emit(
             observer,
