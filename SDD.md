@@ -2153,10 +2153,15 @@ Rules specific to this system:
     `--post` written into the claim before the process connected. **A post
     change is announced** (`⚑ jill takes the post coder`) even when presence is
     not: who holds which role is the organization's shared fact, and an
-    approval names a post, so a peer that holds a post learns it from the line
-    without re-reading the roster. **The line is the organization's**: a
-    classic run has no posts and no delegated `_approve`, so it caches the card
-    but is not told. `organization_list` answers what the line does not: every
+    approval names a post, so a member learns it without re-reading the roster.
+    **It is a PeerAgent-channel message, not a note**: the prompt's staffing
+    sentence is re-rendered at a turn boundary, so the announcement is a turn —
+    otherwise a leader would read the previous roster until somebody happened
+    to speak to it. **The announcement is the organization's**: the card carries
+    `slife2/profile`, and only members of that profile are woken. A classic run
+    has no posts and no delegated `_approve`, and another profile sharing the
+    mesh is somebody else's organization — both cache the card but are not
+    woken. `organization_list` answers what the line does not: every
     post in the run's organization with its holder, or `unfilled`; `waiting_for`
     is the posts nobody is on duty for, and `staffed` is true only when every
     post has an online holder — the condition a leader gates work on.

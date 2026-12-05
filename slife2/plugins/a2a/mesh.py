@@ -140,6 +140,12 @@ _STAFFING_EXT = "slife2/staffing"
 #: the agent's name.  An approval names a post; the requester resolves it to the
 #: agent advertising it here, so the two can be different words.
 _POST_EXT = "slife2/post"
+#: The card extension key naming the **organization** the taken post belongs
+#: to.  The post name alone is not unique across profiles that meet in one
+#: mesh namespace, and a staffing change is only the organization's members'
+#: news — this is what lets a receiver tell "our coder" from another
+#: profile's.
+_PROFILE_EXT = "slife2/profile"
 #: What a card says when its post has no charter — the word every card carried
 #: before `organization:` existed, kept for the classic profile and for peers
 #: from another implementation.
@@ -292,6 +298,10 @@ class AgentCard:
     #: it into the agent holding it.  Empty for a classic run and for a peer
     #: that does not publish the extension.
     post: str = ""
+    #: The organization (profile) the post belongs to.  A post name is not
+    #: unique across profiles sharing one mesh, and a staffing change is only
+    #: the organization's members' news.
+    profile: str = ""
     #: "attended" or "unattended" when the card says; empty when it does not.
     #: This is the fact a requester reads to know whether the post can sign.
     staffing: str = ""
@@ -787,6 +797,7 @@ class _PresencePeer:
         "description",
         "staffing",
         "post",
+        "profile",
     )
 
     def __init__(
@@ -797,6 +808,7 @@ class _PresencePeer:
         description: str = "",
         staffing: str = "",
         post: str = "",
+        profile: str = "",
     ) -> None:
         self.name = name
         self.status = status  # "online" | "offline"
@@ -805,6 +817,7 @@ class _PresencePeer:
         self.description = description
         self.staffing = staffing
         self.post = post
+        self.profile = profile
 
 
 def _presence_status(props) -> tuple[str, bool]:
@@ -866,6 +879,17 @@ def _card_post(data: dict | None) -> str:
     for ext in caps.get("extensions") or []:
         if isinstance(ext, dict) and _POST_EXT in ext:
             return str(ext[_POST_EXT] or "")
+    return ""
+
+
+def _card_profile(data: dict | None) -> str:
+    """The organization (profile) extension a card carries, or ``""``."""
+    caps = (data or {}).get("capabilities")
+    if not isinstance(caps, dict):
+        return ""
+    for ext in caps.get("extensions") or []:
+        if isinstance(ext, dict) and _PROFILE_EXT in ext:
+            return str(ext[_PROFILE_EXT] or "")
     return ""
 
 
@@ -955,6 +979,7 @@ class A2AMesh:
         description: str = DEFAULT_CARD_DESCRIPTION,
         staffing: str = "",
         post: str = "",
+        post_profile: str = "",
         durable: Any | None = None,
         persistent: bool = False,
         root: Path | None = None,
@@ -1008,6 +1033,8 @@ class A2AMesh:
             extensions.append({_STAFFING_EXT: staffing})
         if post:
             extensions.append({_POST_EXT: post})
+            if post_profile:
+                extensions.append({_PROFILE_EXT: post_profile})
         self._card = build_card(
             name=self.agent_name,
             description=description,
@@ -1651,6 +1678,7 @@ class A2AMesh:
         description = str((data or {}).get("description") or "")
         staffing = _card_staffing(data)
         post = _card_post(data)
+        profile = _card_profile(data)
         status, assumed = _presence_status(msg.properties)
         prev = self._peers.get(agent_id)
         # **A card refresh is not a presence transition.**  The description,
@@ -1665,9 +1693,11 @@ class A2AMesh:
         # holds which role is the domain's fact — an approval names a post and
         # this is where a peer learns which agent now answers to it — so the
         # line is drawn beside a presence transition, not instead of one.
-        post_changed = prev is not None and prev.post != post
+        post_changed = prev is not None and (
+            prev.post != post or prev.profile != profile
+        )
         self._peers[agent_id] = _PresencePeer(
-            agent_id, status, assumed, description, staffing, post
+            agent_id, status, assumed, description, staffing, post, profile
         )
         # **The roster is written on every card, not only transitions.**  A
         # cold retained offline card is cached and never announced, but it is
@@ -1683,6 +1713,7 @@ class A2AMesh:
                     description=description,
                     staffing=staffing,
                     post=post,
+                    profile=profile,
                 ),
                 "post",
             )
@@ -2710,6 +2741,7 @@ class A2AMesh:
                 description=str(self._card.get("description") or ""),
                 staffing=_card_staffing(self._card),
                 post=_card_post(self._card),
+                profile=_card_profile(self._card),
             )
         ]
         for peer in sorted(self._peers.values(), key=lambda p: p.name):
@@ -2721,44 +2753,57 @@ class A2AMesh:
                     description=peer.description,
                     staffing=peer.staffing,
                     post=peer.post,
+                    profile=peer.profile,
                 )
             )
         return cards
 
-    def refresh_card(self, *, description: str, staffing: str, post: str) -> bool:
+    def refresh_card(
+        self,
+        *,
+        description: str,
+        staffing: str,
+        post: str,
+        post_profile: str = "",
+    ) -> bool:
         """Update the card's post facts; True when anything changed.
 
         **The card is a payload, not a connection setting.**  A charter edit or
         a window handing the same name to a headless instance changes neither
         the broker nor the namespace, so the mesh is not rebuilt: the card the
         responder publishes on its next connect is updated here, and a live
-        connection republishes it (`republish_card`).  `post` rides beside the
-        description because it is what a peer resolves an approval name to.
+        connection republishes it (`republish_card`).  `post` and its
+        organization ride beside the description because they are what a peer
+        resolves an approval name to and what scopes the staffing news.
         """
         before = (
             str(self._card.get("description") or ""),
             _card_staffing(self._card),
             _card_post(self._card),
+            _card_profile(self._card),
         )
         caps = self._card.setdefault("capabilities", {})
         extensions = [
             ext
             for ext in caps.get("extensions") or []
             if not (
-                isinstance(ext, dict) and (_STAFFING_EXT in ext or _POST_EXT in ext)
+                isinstance(ext, dict)
+                and (_STAFFING_EXT in ext or _POST_EXT in ext or _PROFILE_EXT in ext)
             )
         ]
         if staffing:
             extensions.append({_STAFFING_EXT: staffing})
         if post:
             extensions.append({_POST_EXT: post})
+            if post_profile:
+                extensions.append({_PROFILE_EXT: post_profile})
         self._card["description"] = description
         caps["extensions"] = extensions
         # The SDK responder holds this same dict; keeping its reference in step
         # is what makes a reconnect publish the new card.
         self._responder._card = self._card
         self.on_roster()
-        return before != (description, staffing, post)
+        return before != (description, staffing, post, post_profile)
 
     async def republish_card(self) -> None:
         """Publish the current card online, if this mesh is connected.

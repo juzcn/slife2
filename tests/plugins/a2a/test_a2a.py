@@ -330,32 +330,64 @@ def test_a_post_change_is_drawn_as_a_role_line() -> None:
 @pytest.mark.asyncio
 async def test_a_classic_agent_ignores_a_peer_post_change(window) -> None:
     """**A role change belongs to the organization, not every peer.**  A
-    classic run has no posts and no delegated approvals, so the line is not
-    drawn in its window; the card is still cached for the roster."""
+    classic run has no posts and no delegated approvals, so it is not woken;
+    the card is still cached for the roster."""
     session = wired(window=window)
     session.mesh.on_agent_change(
         AgentCard(agent_name=AgentName(PEER), status="online", post="coder"),
         "post",
     )
     await drain_until_idle(session, window=window)
+    assert window.handed == []
     assert window.noted == []
 
 
 @pytest.mark.asyncio
-async def test_an_org_agent_draws_a_peer_post_change(window) -> None:
-    """The member's window gets the line, because it names the role it may
-    approve through."""
+async def test_a_member_is_not_woken_by_another_organizations_post_change(
+    window,
+) -> None:
+    """**Two profiles can share one mesh namespace**, and a role change in one
+    is not the other's news.  The card's profile is the filter."""
     from slife2.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now(AGENT, post="reviewer", post_profile="dev"))
     session = wired(window=window)
     session.mesh.on_agent_change(
-        AgentCard(agent_name=AgentName(PEER), status="online", post="coder"),
+        AgentCard(
+            agent_name=AgentName(PEER),
+            status="online",
+            post="coder",
+            profile="ops",
+        ),
         "post",
     )
     await drain_until_idle(session, window=window)
-    assert window.noted
-    assert "takes the post coder" in window.noted[-1]["text"]
+    assert window.handed == []
+    assert window.noted == []
+
+
+@pytest.mark.asyncio
+async def test_an_org_agent_is_woken_by_a_peer_post_change(window) -> None:
+    """**A turn, not a note.**  The prompt's staffing sentence is re-rendered
+    at a turn boundary, so a member is handed a message — the next turn is
+    where it reads the new roster."""
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(AgentClaim.now(AGENT, post="reviewer", post_profile="dev"))
+    session = wired(window=window)
+    session.mesh.on_agent_change(
+        AgentCard(
+            agent_name=AgentName(PEER),
+            status="online",
+            post="coder",
+            profile="dev",
+        ),
+        "post",
+    )
+    await drain_until_idle(session, window=window)
+    assert window.noted == []
+    assert window.handed
+    assert "takes the post coder" in window.handed[-1]["text"]
 
 
 # ── the small readers the driver is built out of ────────────────────────────
@@ -2945,7 +2977,9 @@ async def test_a_post_already_taken_cannot_be_taken_again(monkeypatch) -> None:
 
     def list_agents(self):
         cards = real(self)
-        cards.append(AgentCard(agent_name="jill", status="online", post="coder"))
+        cards.append(
+            AgentCard(agent_name="jill", status="online", post="coder", profile="acme")
+        )
         return cards
 
     monkeypatch.setattr(A2AMesh, "list_agents", list_agents)

@@ -636,7 +636,7 @@ agent-task:
 
 **岗位是角色，不是 agent 名。** `organization:` 的每个 profile 是一个组织的岗位目录，每个岗位带 description、可选的 principal 和审批类别。一次运行用 `--post coder.dev` 上岗（profile `dev` 的 `coder` 岗位）；**没有 `--post` 就是 classic**：没有章程、没有审批规则，行为与本手册其他部分完全相同。agent 名是它的记忆和 mesh 身份，岗位只是这次运行担任的角色，两者可以独立变化。运行中的 agent 用 `peer_agent_take_post` 上岗，用 `peer_agent_leave_post` 下班；下一轮的提示词、卡片、花名册和 `_approve` schema 随之更新。
 
-`_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 agent，由该 agent 的章程决定是机器裁决还是必须由人签名。`peer_agent_list` 的每一行带上岗位的 description、staffing（`attended` / `unattended`）和岗位名。**一个岗位同时只有一个担任者**：如果别处 online 的卡片已经占着这个岗位，无论是启动时的 `--post` 还是运行中的 `peer_agent_take_post` 都会被拒绝，必须等对方先下班。上岗/下班都会重新发布 retained 卡片，变化以 `⚑` 行出现在持有岗位的 agent 的窗口里——classic peer 只缓存卡片，不被打扰。`organization_list` 直接给出 `holders`（每个岗位的担任者与状态）、`waiting_for`（还没人值守的岗位）和 `staffed`（本组织所有岗位都有 online 担任者）——这正是 leader 在分配工作前等待的条件。`organization_*` 工具负责列出、读取、修改和删除岗位；一个域只有一个发布 home。没有该节时没有岗位，所有运行都是 classic，除非显式点名一个。
+`_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 agent，由该 agent 的章程决定是机器裁决还是必须由人签名。`peer_agent_list` 的每一行带上岗位的 description、staffing（`attended` / `unattended`）和岗位名。**一个岗位同时只有一个担任者**：如果别处 online 的卡片已经占着这个岗位，无论是启动时的 `--post` 还是运行中的 `peer_agent_take_post` 都会被拒绝，必须等对方先下班。上岗/下班都会重新发布 retained 卡片，harness 以 `⚑` 的 PeerAgent channel 消息推送给**同一组织（profile）里持有岗位的 agent**——这是一轮 turn，提示词里的值守句子随之重渲染，不必等别人先来消息。classic peer，或共用同一 mesh 的另一 profile 成员，只缓存卡片，不会被唤醒。`organization_list` 直接给出 `holders`（每个岗位的担任者与状态）、`waiting_for`（还没人值守的岗位）和 `staffed`（本组织所有岗位都有 online 担任者）——这正是 leader 在分配工作前等待的条件。`organization_*` 工具负责列出、读取、修改和删除岗位；一个域只有一个发布 home。没有该节时没有岗位，所有运行都是 classic，除非显式点名一个。
 
 agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1，基于 A2A v1.0.0）访问。人在 `slife2.yaml` 中写入 `peer_agent:`；模型看到 `peer_agent_*` 工具，而协议名不会出现在它读到的任何内容中。
 

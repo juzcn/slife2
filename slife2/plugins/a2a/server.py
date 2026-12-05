@@ -900,12 +900,27 @@ def _wire(session: Session) -> None:
         # would otherwise hand to a window it does not have.
         if session.net is LOCAL:
             return
-        # **A role change is the organization's news, not every peer's.**  A
-        # classic run has no posts and no delegated `_approve`, so the line
-        # would name a role it cannot act on; the card is still cached for the
-        # roster, and `organization_list` is where an org member reads the
-        # holders.
-        if event == "post" and not post_of(session.agent)[0]:
+        # **A role change is the organization's news, and it is a turn.**
+        # A classic run has no posts and no delegated `_approve`, so it is not
+        # told; a member is, because the prompt's staffing sentence only
+        # re-renders at a turn boundary — a note would leave the leader reading
+        # yesterday's roster until somebody happened to speak to it.
+        if event == "post":
+            own_post, own_profile = post_of(session.agent)
+            if not own_post or card.profile != own_profile:
+                # **Only this organization's members are woken.**  A post name
+                # can exist in two profiles meeting in one mesh; the card's
+                # profile is what tells "our coder" from another's.
+                return
+            text = format_presence_line(card, event)
+            if text is None:
+                return
+            name = safe_name(card.agent_name)
+            session.post(
+                f"{text} The organization's staffing changed.",
+                name,
+                f"{name} changed its post",
+            )
             return
         text = format_presence_line(card, event)
         if text is None:
@@ -1664,6 +1679,7 @@ def build_server(
         durable = None
         persistent = False
         post_name = ""
+        post_profile = ""
         if net is REMOTE:
             live_config = live()
             post_name, post_profile = post_of(maker)
@@ -1691,6 +1707,7 @@ def build_server(
             description=description,
             staffing=staffing,
             post=post_name,
+            post_profile=post_profile,
             durable=durable,
             persistent=persistent,
             root=root,
@@ -1709,7 +1726,7 @@ def build_server(
         More than one holder is refused: an approval has one approver, and
         picking one of two is a decision this build must not make silently.
         """
-        own_post, _ = post_of(session.agent)
+        own_post, own_profile = post_of(session.agent)
         if own_post == post:
             raise ToolError("a post cannot approve its own call; name another post.")
         deadline = asyncio.get_running_loop().time() + _T.timeouts.ready.probe
@@ -1718,7 +1735,9 @@ def build_server(
             holders = [
                 str(card.agent_name)
                 for card in cards
-                if str(card.agent_name) != session.agent and card.post == post
+                if str(card.agent_name) != session.agent
+                and card.post == post
+                and card.profile == own_profile
             ]
             if len(holders) == 1:
                 return holders[0]
@@ -1849,7 +1868,11 @@ def build_server(
         }
 
     async def post_taken_by(
-        session: Session, post: str, *, timeout: float | None = None
+        session: Session,
+        post: str,
+        *,
+        timeout: float | None = None,
+        profile: str = "",
     ) -> str:
         """The online peer holding *post*, or `""` when it is free.
 
@@ -1871,6 +1894,7 @@ def build_server(
                     str(card.agent_name) != session.mesh.agent_name
                     and card.status == "online"
                     and card.post == post
+                    and card.profile == profile
                 ):
                     return str(card.agent_name)
             if asyncio.get_running_loop().time() >= deadline:
@@ -1914,7 +1938,7 @@ def build_server(
         if session is None:
             session = await connected(agent, USED, "")
         if desired:
-            holder = await post_taken_by(session, desired)
+            holder = await post_taken_by(session, desired, profile=profile)
             if holder:
                 raise ToolError(
                     f"the post {desired!r} is already taken by {holder!r}; it "
@@ -1946,6 +1970,7 @@ def build_server(
                 description=description,
                 staffing=staffing_of(agent),
                 post=desired,
+                post_profile=profile,
             )
         if changed:
             try:
@@ -2060,7 +2085,9 @@ def build_server(
                     return
                 settings = settings_for(session.agent)
                 held = {
-                    card.post: card for card in session.mesh.list_agents() if card.post
+                    card.post: card
+                    for card in session.mesh.list_agents()
+                    if card.post and card.profile == post_profile
                 }
                 posts = {
                     safe_name(name): (
@@ -2740,12 +2767,13 @@ def build_server(
         # holding the same role refuses the join, and our own card is retracted
         # rather than left advertising a role two agents claim.
         if net is REMOTE:
-            own_post, _ = post_of(agent)
+            own_post, own_profile = post_of(agent)
             if own_post:
                 holder = await post_taken_by(
                     session,
                     own_post,
                     timeout=_T.timeouts.deliver.name_probe,
+                    profile=own_profile,
                 )
                 if holder:
                     with contextlib.suppress(Exception):
@@ -2775,6 +2803,7 @@ def build_server(
                         description=description,
                         staffing=staffing_of(agent),
                         post=post_name,
+                        post_profile=post_profile,
                     )
                 if changed:
                     try:
@@ -3267,7 +3296,7 @@ def build_server(
                     held = {
                         card.post: card
                         for card in session.mesh.list_agents()
-                        if card.post
+                        if card.post and card.profile == post_profile
                     }
                     holders = {
                         name: (

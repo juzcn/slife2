@@ -57,7 +57,9 @@ def a_peer_holding_the_post(monkeypatch) -> None:
     def list_agents(self):
         cards = real(self)
         if not any(str(card.agent_name) == POST for card in cards):
-            cards.append(AgentCard(agent_name=POST, status="online", post=POST))
+            cards.append(
+                AgentCard(agent_name=POST, status="online", post=POST, profile="acme")
+            )
         return cards
 
     monkeypatch.setattr(A2AMesh, "list_agents", list_agents)

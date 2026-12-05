@@ -983,9 +983,11 @@ description, staffing (`attended` / `unattended`) and the post name. **A post
 has one holder at a time**: taking one whose card is online elsewhere is
 refused, whether the take came from `--post` at launch or from
 `peer_agent_take_post`; the other agent has to leave it first. Taking or leaving
-publishes the retained card again, and the change is drawn as a `⚑` line in the
-windows of agents that hold a post — a classic peer caches the card but is not
-told. `organization_list` answers which posts are filled and by whom: `holders`
+publishes the retained card again, and the harness pushes the change as a `⚑`
+PeerAgent-channel message to the agents that hold a post **in the same
+organization (profile)** — a turn, so the prompt's staffing sentence is
+re-rendered without waiting for somebody to speak to them. A classic peer, or a
+member of another profile sharing the mesh, caches the card but is not woken. `organization_list` answers which posts are filled and by whom: `holders`
 names each post's agent and status, `waiting_for` lists the posts nobody is on
 duty for, and `staffed` is true only when every post in the run's organization
 has an online holder — the gate a leader waits on before distributing work. The
