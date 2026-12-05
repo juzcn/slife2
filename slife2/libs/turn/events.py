@@ -160,6 +160,22 @@ class ToolApprovalRequested:
 
 
 @dataclass(frozen=True)
+class ApprovalDelegated:
+    """A tool call is waiting for another post's decision.
+
+    **The turn is parked, and nobody here can answer.**  The line tells the
+    window which post was asked, for which call, and its class; the verdict
+    arrives as the call's own result, so there is no answer to this event.
+    """
+
+    call_id: str
+    name: str
+    post: str
+    action_class: str = ""
+    arguments: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class SurfaceRequested:
     """A tool produced a blocking surface, and a window must show it.
 
@@ -249,6 +265,7 @@ TurnEvent = (
     | ThinkingDelta
     | ToolCallStarted
     | ToolApprovalRequested
+    | ApprovalDelegated
     | SurfaceRequested
     | ToolCallFinished
     | MessageCutIn
@@ -364,6 +381,17 @@ def encode(event: TurnEvent) -> str:
                 "id": call_id,
                 "name": name,
                 **({"args": arguments} if arguments else {}),
+            }
+        case ApprovalDelegated(
+            call_id=call_id, name=name, post=post, action_class=action_class
+        ):
+            payload = {
+                "t": "approval_delegated",
+                "id": call_id,
+                "name": name,
+                "post": post,
+                **({"class": action_class} if action_class else {}),
+                **({"args": event.arguments} if event.arguments else {}),
             }
         case SurfaceRequested(call_id=call_id, name=name, surface=surface):
             payload = {
@@ -508,6 +536,20 @@ def decode(message: str) -> TurnEvent | None:
             return ToolApprovalRequested(
                 call_id=payload["id"],
                 name=payload["name"],
+                arguments=arguments,
+            )
+        case "approval_delegated" if _strings_ok(payload, "id", "name", "post"):
+            arguments = payload.get("args", {})
+            if not isinstance(arguments, dict):
+                return None
+            action_class = payload.get("class", "")
+            if not isinstance(action_class, str):
+                return None
+            return ApprovalDelegated(
+                call_id=payload["id"],
+                name=payload["name"],
+                post=payload["post"],
+                action_class=action_class,
                 arguments=arguments,
             )
         case "surface" if _strings_ok(payload, "id", "name"):

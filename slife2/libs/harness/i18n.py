@@ -501,6 +501,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "denied",
         "zh": "已拒绝",
     },
+    "approval_delegated": {
+        "en": "waiting for {post} to approve {name}",
+        "zh": "等待 {post} 审批 {name}",
+    },
     # ── what a model *is* (the picker's note, and the status bar) ─────────
     "model_context": {
         "en": "ctx {n:,}",

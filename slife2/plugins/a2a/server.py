@@ -1363,9 +1363,15 @@ async def _drain(
         finally:
             member_turns.discard(asyncio.current_task())
 
+    #: One held delivery, retried ahead of the queue.  A window that is away is
+    #: not a reason to settle the peer's task; the writer waits for it, and the
+    #: order is kept because the next arrival goes behind this one.
+    retry: tuple[str, str, str, bool, str, str, str] | None = None
     try:
         while True:
-            text, peer, what, note, group, task_id, kind = await session.queue.get()
+            item = retry if retry is not None else await session.queue.get()
+            retry = None
+            text, peer, what, note, group, task_id, kind = item
             try:
                 if note:
                     if session.subagent:
@@ -1443,6 +1449,24 @@ async def _drain(
                         window_client=window_client,
                     )
                 except DeliveryFailed as exc:
+                    if (
+                        session.mesh.session_persistent
+                        and kind != "message"
+                        and not exc.unknown
+                    ):
+                        # **The window is away, not the post.**  The task stays
+                        # open and this writer retries it; the broker queues
+                        # what it never delivered.  An unknown write may have
+                        # landed, and retrying that is how one task runs twice.
+                        logger.info(
+                            "a2a_delivery_held agent=%s task=%s: the window is "
+                            "away",
+                            describe((session.agent, session.subagent)),
+                            task_id,
+                        )
+                        retry = item
+                        await asyncio.sleep(_T.timeouts.pacing.reconnect)
+                        continue
                     _delivery_failed(session, task_id, kind, exc, peer=peer, text=text)
                 else:
                     if kind == "message":

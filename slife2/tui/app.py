@@ -75,6 +75,7 @@ from slife2.libs.harness.signature import SignatureRequest
 from slife2.libs.host.config import DEFAULT_AGENT, prompt_budget
 from slife2.libs.plugin.vocabulary import NOTE, RUNNING, SIGN, Handover
 from slife2.libs.turn.events import (
+    ApprovalDelegated,
     MessageCutIn,
     SurfaceRequested,
     ToolApprovalRequested,
@@ -1360,6 +1361,17 @@ class SlifeApp(App[None]):
             # **The turn is parked on this**, so it is answered off the message
             # pump rather than in it — see `_ask_approval`.
             self._ask_approval(event.call_id, event.name, event.arguments)
+            return
+        if isinstance(event, ApprovalDelegated):
+            # **A wait with no answer here.**  The post decides; the call's
+            # result is the verdict.  A late line for a turn that is over is
+            # not news.
+            if self._turn is None or self._turn_over:
+                return
+            line = t("approval_delegated", post=event.post, name=event.name)
+            if event.action_class:
+                line = f"{line} ({event.action_class})"
+            self._transcript.add_note(line)
             return
         if isinstance(event, SurfaceRequested):
             # A late surface is the same non-question a late approval is: the

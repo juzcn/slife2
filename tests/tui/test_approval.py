@@ -32,7 +32,12 @@ from textual.app import App
 
 from slife2.libs.harness.signature import SignatureRequest
 from slife2.libs.plugin.vocabulary import SIGN, Handover
-from slife2.libs.turn.events import ToolApprovalRequested
+from slife2.libs.turn.events import (
+    ApprovalDelegated,
+    ToolApprovalRequested,
+    TurnFinished,
+)
+from slife2.libs.turn.messages import Usage
 from slife2.tui.app import SlifeApp
 from slife2.tui.watch import WatchScreen
 from slife2.tui.widgets import (
@@ -136,6 +141,41 @@ async def submit(pilot, text: str) -> None:
     pilot.app.query_one(HistoryInput).text = text
     await pilot.press("enter")
     await pilot.pause()
+
+
+# ── a delegated wait ─────────────────────────────────────────────────────────
+
+
+async def test_a_delegated_approval_draws_a_waiting_line() -> None:
+    """The window is not asked: the post decides, and the line says who."""
+
+    def respond(_prompt: str, on_event) -> str:
+        on_event(
+            ApprovalDelegated("c1", "pay", "ceo", "payment", {"amount": 10})
+        )
+        on_event(
+            TurnFinished(
+                text="done",
+                usage=Usage(),
+                last_usage=Usage(),
+                iterations=1,
+                stop_reason="stop",
+            )
+        )
+        return "done"
+
+    app, _client = make_app(respond)
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await submit(pilot, "go")
+        await wait_for(
+            pilot,
+            lambda: len(app.query(".system-message")) > 0,
+            "no delegated line was drawn",
+        )
+        notes = [str(widget.render()) for widget in app.query(".system-message")]
+
+    assert any("waiting for ceo to approve pay" in text for text in notes)
 
 
 # ── the signature row ────────────────────────────────────────────────────────

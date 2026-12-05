@@ -14,7 +14,14 @@ import json
 
 import pytest
 
-from slife2.libs.turn.events import ToolsCounted, TurnFinished, UsageReported, decode
+from slife2.libs.turn.events import (
+    ApprovalDelegated,
+    ToolsCounted,
+    TurnFinished,
+    UsageReported,
+    decode,
+    encode,
+)
 from slife2.libs.turn.messages import Usage
 
 pytestmark = pytest.mark.unit
@@ -23,6 +30,16 @@ pytestmark = pytest.mark.unit
 def test_a_known_line_is_decoded() -> None:
     assert decode(json.dumps({"t": "tools", "n": 2, "l": 1})) == ToolsCounted(
         total=2, loaded=1
+    )
+
+
+def test_an_approval_delegation_round_trips() -> None:
+    event = ApprovalDelegated("c1", "pay", "ceo", "payment", {"amount": 10})
+    assert decode(encode(event)) == event
+    # A line with no post is not a delegation to the local window.
+    assert (
+        decode(json.dumps({"t": "approval_delegated", "id": "c1", "name": "pay"}))
+        is None
     )
 
 

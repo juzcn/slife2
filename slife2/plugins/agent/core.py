@@ -93,6 +93,7 @@ from slife2.libs.turn.context import (
     without_lead,
 )
 from slife2.libs.turn.events import (
+    ApprovalDelegated,
     SurfaceRequested,
     ToolApprovalRequested,
     ToolsCounted,
@@ -1357,6 +1358,20 @@ class AgentCore:
                 return ApprovalVerdict(
                     False,
                     "Error: a post cannot approve its own call; name another post.",
+                )
+            # **The wait is visible, and it is not answerable here.**  The
+            # window draws which post was asked; the verdict arrives as the
+            # call's own result.
+            if observer is not None:
+                await emit(
+                    observer,
+                    ApprovalDelegated(
+                        call.id,
+                        call.name,
+                        request.post,
+                        request.action_class,
+                        dict(call.arguments),
+                    ),
                 )
             return await request_approval(
                 self.runtime,
