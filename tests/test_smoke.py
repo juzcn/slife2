@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import signal
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -1116,9 +1115,9 @@ def test_headless_reaches_the_driver_and_the_claim(
 
     assert code == 0
     assert seen["ran"] is True, "the driver was not told to write nothing"
-    assert seen["mouse"] is (sys.platform != "win32"), (
-        "mouse tracking is off on Windows: a terminal left in it after a hard "
-        "kill feeds the shell"
+    assert seen["mouse"] is True, (
+        "mouse reporting is on; the Windows driver limits it to button and "
+        "wheel events rather than any-motion"
     )
     assert "headless" not in seen, "the window is the same window"
     claim = seen["claim"]

@@ -260,16 +260,23 @@ _Choice = TypeVar("_Choice")
 
 
 def _windows_driver_class() -> type[Driver] | None:
-    """The Windows driver, with the kitty keyboard protocol popped at once.
+    """The Windows driver, quieter in the modes a hard kill would leave on.
 
-    **The protocol's enable is unconditional in Textual's Windows driver.**
-    VS Code's integrated terminal answers it with malformed key events, and a
-    terminal left in the mode after a hard kill then sends `CSI … u` reports
-    to the shell — the wall of gibberish on the command line.  This app does
-    not need the protocol: Shift+Enter reads the modifier from Win32
+    **Kitty is popped at once.**  The protocol's enable is unconditional in
+    Textual's Windows driver; VS Code's integrated terminal answers it with
+    malformed key events, and a terminal left in the mode after a hard kill
+    then sends `CSI … u` reports to the shell.  This app does not need the
+    protocol: Shift+Enter reads the modifier from Win32
     (`slife2.tui.widgets._shift_held`).  Popping it immediately keeps the
     terminal out of the mode even when the process is killed before its
     shutdown path runs.
+
+    **Mouse reporting is button and wheel only.**  Textual also enables
+    `SET_ANY_EVENT_MOUSE` (1003), which reports every pointer move; a terminal
+    left in that mode after a hard kill floods the shell with motion escape
+    sequences.  `VT200_MOUSE` (1000) plus SGR encoding (1006) still delivers
+    the wheel and clicks, while a terminal left in it reports on an action
+    rather than on every movement.
     """
     if sys.platform != "win32":
         return None
@@ -279,6 +286,20 @@ def _windows_driver_class() -> type[Driver] | None:
         def start_application_mode(self) -> None:
             super().start_application_mode()
             self.write("\x1b[<u")
+            self.flush()
+
+        def _enable_mouse_support(self) -> None:
+            if not self._mouse:
+                return
+            self.write("\x1b[?1000h")  # press/release + wheel, not any motion
+            self.write("\x1b[?1006h")  # SGR encoding
+            self.flush()
+
+        def _disable_mouse_support(self) -> None:
+            if not self._mouse:
+                return
+            self.write("\x1b[?1000l")
+            self.write("\x1b[?1006l")
             self.flush()
 
     return _QuietWindowsDriver
@@ -325,7 +346,8 @@ class SlifeApp(App[None]):
         # bargain — the transcript gets the obvious keys, the draft keeps a way
         # to reach the line's ends — is affordable.
         # PageUp/PageDown need no binding here: they are taken on the prompt
-        # itself, because `TextArea` claims them and nothing else can.
+        # itself, because `TextArea` claims them; an expanded tool panel keeps
+        # them when its own result is what is being paged.
         Binding("home", "scroll_home", "Scroll to top", priority=True),
         Binding("end", "scroll_end", "Scroll to bottom", priority=True),
         # The approval row's answers, kept here so they survive a blur: every
