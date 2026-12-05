@@ -1,6 +1,6 @@
 # 通用 Agent SLIFE2 的设计特色
 
-SLIFE2 是一个终端里的通用 Agent：它和语言模型对话，通过 MCP 把工具交给模型，并经由本机的插件进程触达外部世界。它的设计不追求堆叠框架，而是围绕一个判断收敛——**智能属于模型，系统只守边界**。下面十项特色，是这个判断在不同层面的展开。
+SLIFE2 是一个终端里的通用 Agent：它和语言模型对话，通过 MCP 把工具交给模型，并经由本机的插件进程触达外部世界。它的设计不追求堆叠框架，而是围绕一个判断收敛——**智能属于模型，系统只守边界**。下面十一项特色，是这个判断在不同层面的展开。
 
 ## 一、插件化架构：一套能力，多个 Agent
 
@@ -100,6 +100,30 @@ SLIFE2 的"计划模式"几乎没有模式：没有开关、没有状态机，�
 
 这条路线有明确的前提：它要求 DeepSeek 或同等及以上能力的模型。上下文决策、审批判断、计划维护都由模型完成，harness 不替它兜底。模型越强，这套设计越简洁；模型越弱，它越没有藏身之处。
 
+## 十一、组织模式：岗位、值守和两层审批
+
+组织模式把 Agent 之间的 peer 关系提升为组织：**岗位是一个 agent 身份加它在 home 里的章程**——description、principal（超出自己权限时找哪个岗位）和 approvals（每个动作类别 `machine` 或 `human`）。它是 opt-in 的：没有 `organization:` 段就是内置的 classic profile，行为与本文件其他部分完全相同。
+
+- **同一岗位，两种值守。** `slife2 --agent finance` 是一个人坐在窗口前；`slife2 --agent finance --headless` 是同一条窗口、同一个身份、同一套 turn，只是没有人。岗位的记忆（turn log、plan、cabinet、已加载工具集）跟着名字走，所以换班不换地址，岗位比人活得久。
+- **审批找岗位，不找人。** `_approve` 可以是 `true`（本地窗口）、`"ceo"`（委托给岗位）或 `{"post": "ceo", "class": "payment"}`（带类别）。审批请求是一条私有的 A2A task：发起方的调用挂起，审批岗位按自己的章程裁决；`machine` 类别可以由机岗答，`human` 类别必须由有人值守的岗位在终端签名。有效级别只升不降：发起方可以要求人签，审批方能升级，谁都不能把 human 降成 machine。
+- **签名是人的，不是模型的。** `human` 类别由审批岗位的窗口画出签名行，人在终端 `y`/`n`；harness 在答复时读该岗位的 claim，headless 或无人值守的岗位拒绝签名，模型自己的 `task_response` 也不能替人签。
+- **换班和缺席有持久化。** 审批请求在 `submitted` 之前写进 `agents/<name>/a2a-inbox.db`；重启后，有人值守的岗位重新收到待签的请求。组织 profile 的 MQTT 会话是持久的（`clean_start=false` 加一天过期），岗位不在时 broker 会替它排队，回来再送。
+- **组织图是可读的。** `peer_agent_list` 的每一行带岗位的 description 和 staffing（`attended` / `unattended`）；group 是团队，subagent 是岗位自己的班子。多个组织用 `organization.profiles` + `active` 配置，`--org NAME` 为一次运行选择；不同信任域的组织应该分 home，因为 profile 共享同一个岗位的记忆。
+
+```yaml
+organization:
+  active: acme
+  profiles:
+    acme:
+      mode: org
+      mesh: {org: acme, unit: ops}
+      posts:
+        finance:
+          description: 费用审核与报销
+          principal: ceo
+          approvals: {default: human, expense: machine}
+```
+
 ---
 
-**一句话概括**：SLIFE2 把智能留给模型，把边界留给系统——插件划定进程与凭据的边界，工具加载与 dump 划定上下文的边界，A2A 划定 Agent 之间的边界，harness 只守住那些对每一种选择都成立的少数不变量。
+**一句话概括**：SLIFE2 把智能留给模型，把边界留给系统——插件划定进程与凭据的边界，工具加载与 dump 划定上下文的边界，A2A 划定 Agent 之间的边界，组织模式把这条 peer 关系变成岗位、值守和可签名的授权边界，harness 只守住那些对每一种选择都成立的少数不变量。
