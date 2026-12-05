@@ -78,7 +78,12 @@ import slife2.helpers.timeouts as _T
 from slife2.libs.harness import notes
 from slife2.libs.harness.handover import hand_over, note_to_window
 from slife2.libs.host import statefile
-from slife2.libs.host.config import WECHAT_SERVER_NAME, Config
+from slife2.libs.host.config import (
+    WECHAT_SERVER_NAME,
+    Config,
+    for_the_call,
+    load_cached,
+)
 from slife2.libs.host.paths import agent_dir, home_key, in_home, known_homes
 from slife2.libs.host.paths import home as home_dir
 from slife2.libs.plugin.audience import FOR_THE_MODEL, unaddressed
@@ -491,12 +496,18 @@ class Wechat:
         self,
         config: Config,
         *,
+        source: Callable[[], Config] | None = None,
         http: Http = ilink.request,
         deliver: Deliver | None = None,
         note: Note | None = None,
         directory: Path | None = None,
     ) -> None:
+        #: The config this process started on, and the reader that makes a
+        #: call's own home the one it is served from: the sessions are already
+        #: per home, and delivery must address **that home's** window and
+        #: agent server rather than the first home's.
         self._config = config
+        self._source = source
         self._http = http
         self._deliver = deliver or self._deliver_to_window
         self._note = note or self._note_window
@@ -791,6 +802,15 @@ class Wechat:
         logger.info("wechat %s: login resumed", session.agent)
         return True
 
+    def _call_config(self) -> Config:
+        """The config of the home the work in front of us belongs to.
+
+        A poll loop runs under `_spawn_in_home(session.home)`, and a tool call
+        under the caller's home; `for_the_call` is what makes each of them
+        read **that** file rather than the one this process was started on.
+        """
+        return for_the_call(self._source, self._config)
+
     # ── Polling ──────────────────────────────────────────────────────────
 
     async def _note_window(self, agent: str, line: str) -> None:
@@ -806,7 +826,7 @@ class Wechat:
         line no window took is a line nobody needs, and it is not said again
         (`Note`).
         """
-        await note_to_window(self._config, agent, line)
+        await note_to_window(self._call_config(), agent, line)
 
     @staticmethod
     def _state(session: Session) -> str:
@@ -1164,7 +1184,7 @@ class Wechat:
         whose whole point is the terminal must not do (`slife2.libs.harness.handover`).
         """
         await hand_over(
-            self._config, agent, prompt, CONFIG_KEY, what="a WeChat message"
+            self._call_config(), agent, prompt, CONFIG_KEY, what="a WeChat message"
         )
 
     # ── The QR login ─────────────────────────────────────────────────────
@@ -1755,6 +1775,7 @@ class Wechat:
 def build_server(
     config: Config,
     *,
+    source: Callable[[], Config] | None = None,
     http: Http = ilink.request,
     deliver: Deliver | None = None,
     note: Note | None = None,
@@ -1767,7 +1788,7 @@ def build_server(
     replaceable, so a test drives the whole login, poll, delivery, reply and
     link-announcement path with neither a socket, an agent nor a terminal.
     """
-    plugin = Wechat(config, http=http, deliver=deliver, note=note)
+    plugin = Wechat(config, source=source, http=http, deliver=deliver, note=note)
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP):
@@ -1879,7 +1900,7 @@ def main(argv: list[str] | None = None) -> int:
         argv,
         server_name=SERVER_NAME,
         config_key=CONFIG_KEY,
-        build=build_server,
+        build=lambda config: build_server(config, source=load_cached),
         logger=logger,
         # What this process has, said where every server says what it is doing:
         # there is no section to describe, and the *number of saved logins* is

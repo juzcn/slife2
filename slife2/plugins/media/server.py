@@ -48,7 +48,8 @@ from slife2.libs.host.config import (
     Config,
     ConfigError,
     MediaProviderSettings,
-    MediaSettings,
+    for_the_call,
+    load_cached,
 )
 from slife2.libs.host.paths import local_path, work_dir
 from slife2.libs.plugin.audience import FOR_THE_MODEL
@@ -125,17 +126,43 @@ class Media:
     """
 
     def __init__(
-        self, config: Config, *, adapters: dict[str, MediaAdapter] | None = None
+        self,
+        config: Config,
+        *,
+        source: Callable[[], Config] | None = None,
+        adapters: dict[str, MediaAdapter] | None = None,
     ) -> None:
-        self._settings: MediaSettings = config.media
-        self._adapters: dict[str, MediaAdapter] = dict(adapters or {})
+        #: The config this process started on; `source` is what makes the
+        #: **caller's** home's `media:` the one a call is served from.  A
+        #: shared server started in one home must not answer another home's
+        #: call with the first home's providers.
+        self._config = config
+        self._source = source
+        self._injected = dict(adapters or {})
+        #: `(config object, provider name)` -> adapter.  The key carries the
+        #: config because two homes may name a provider the same and mean
+        #: different endpoints or keys; one client per name would cross them.
+        self._adapters: dict[tuple[int, str], MediaAdapter] = {}
+        #: Keep each config alive while its adapters are held: `id` is the key,
+        #: and a collected object could hand its id to the next home's config.
+        self._held: dict[int, Config] = {}
+
+    def _current(self) -> Config:
+        """The config this call is served from — the caller's home's."""
+        config = for_the_call(self._source, self._config)
+        self._held[id(config)] = config
+        return config
 
     def adapter(self, provider: MediaProviderSettings) -> MediaAdapter:
-        """The adapter for one provider, built on first use."""
-        found = self._adapters.get(provider.name)
+        """The adapter for one provider in one config, built on first use."""
+        if (injected := self._injected.get(provider.name)) is not None:
+            return injected
+        config = self._current()
+        key = (id(config), provider.name)
+        found = self._adapters.get(key)
         if found is None:
             found = create_adapter(provider)
-            self._adapters[provider.name] = found
+            self._adapters[key] = found
         return found
 
     def resolve(self, kind: str, model: str) -> tuple[MediaProviderSettings, Any]:
@@ -146,7 +173,7 @@ class Media:
         asked, and the config's own words for it are already the right ones.
         """
         try:
-            return self._settings.resolve(kind, model)
+            return self._current().media.resolve(kind, model)
         except ConfigError as exc:
             raise ToolError(str(exc)) from exc
 
@@ -248,7 +275,10 @@ async def _place(written: str, target: Path) -> None:
 
 
 def build_server(
-    config: Config, *, adapters: dict[str, MediaAdapter] | None = None
+    config: Config,
+    *,
+    source: Callable[[], Config] | None = None,
+    adapters: dict[str, MediaAdapter] | None = None,
 ) -> FastMCP:
     """Build the media server.
 
@@ -258,7 +288,7 @@ def build_server(
     HTTP anywhere.  The adapters' own shapes are tested against a fake transport in
     `tests/plugins/media/test_media.py`, which is the other half.
     """
-    media = Media(config, adapters=adapters)
+    media = Media(config, source=source, adapters=adapters)
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP):
@@ -577,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
         argv,
         server_name=SERVER_NAME,
         config_key=CONFIG_KEY,
-        build=build_server,
+        build=lambda config: build_server(config, source=load_cached),
         logger=logger,
         note=lambda config: (
             f"{len(config.media.providers)} media provider(s)"

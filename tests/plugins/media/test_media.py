@@ -31,6 +31,7 @@ from slife2.libs.host.config import (
 from slife2.libs.host.paths import agent_dir
 from slife2.libs.plugin.audience import conversation_meta, for_the_model
 from slife2.plugins.media import adapters
+from slife2.plugins.media import server as media_server
 from slife2.plugins.media.adapters import (
     DashScopeAIGCAdapter,
     MediaAdapterError,
@@ -38,6 +39,7 @@ from slife2.plugins.media.adapters import (
     merge_params,
 )
 from slife2.plugins.media.server import (
+    Media,
     _place,
     _replace_text,
     build_server,
@@ -65,6 +67,21 @@ SECTION = {
                 {"model": "say", "kind": "tts", "voice": "v1"},
                 {"model": "hear", "kind": "asr"},
             ],
+        }
+    },
+}
+
+
+#: The same provider name, a different model and endpoint — a second home's
+#: `media:` section.  A shared server must answer each home with its own.
+THEIRS = {
+    "defaults": {"image": "test/theirs"},
+    "providers": {
+        "test": {
+            "api": "dashscope-aigc",
+            "base_url": "https://theirs.test/api/v1/",
+            "api_key": "k2",
+            "models": [{"model": "theirs", "kind": "image"}],
         }
     },
 }
@@ -661,6 +678,59 @@ def test_a_stale_default_is_refused_rather_than_replaced() -> None:
 def test_the_kinds_are_what_a_provider_declares() -> None:
     kinds = dict.fromkeys(entry.kind for entry in settings().providers["test"].models)
     assert tuple(kinds) == ("image", "video", "tts", "asr")
+
+
+@pytest.mark.asyncio
+async def test_the_media_providers_are_the_callers_not_the_starters() -> None:
+    """**A shared server answers with the caller's `media:`.**
+
+    The startup snapshot this replaced served the first home's providers to
+    every other home sharing the process — the exact leak a shared plugin
+    must not have.
+    """
+    starter = replace(load(), media=settings())
+    theirs = replace(load(), media=settings(THEIRS))
+    adapter = Writing()
+    server = build_server(starter, source=lambda: theirs, adapters={"test": adapter})
+
+    async with Client(server) as client:
+        await client.call_tool(
+            "generate_image",
+            {"prompt": "a house"},
+            meta=conversation_meta("jack"),
+        )
+
+    assert adapter.calls["image"]["model"] == "theirs"
+
+
+def test_an_adapter_is_not_shared_across_configs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The adapter cache is keyed by the config, not only by the provider name.
+
+    Two homes may both call a provider `test` and mean different endpoints;
+    one HTTP client per name would send one home's key to the other's host.
+    """
+    made: list[str] = []
+
+    def build(provider: MediaProviderSettings) -> FakeAdapter:
+        made.append(provider.base_url)
+        return FakeAdapter()
+
+    monkeypatch.setattr(media_server, "create_adapter", build)
+    starter = replace(load(), media=settings())
+    theirs = replace(load(), media=settings(THEIRS))
+    current = {"config": starter}
+    media = Media(starter, source=lambda: current["config"])
+
+    media.adapter(starter.media.resolve("image", "")[0])
+    current["config"] = theirs
+    media.adapter(theirs.media.resolve("image", "")[0])
+
+    assert made == [
+        "https://example.test/api/v1",
+        "https://theirs.test/api/v1",
+    ]
 
 
 def test_parameters_merge_with_the_call_winning() -> None:

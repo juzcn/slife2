@@ -20,7 +20,7 @@ import json
 import logging
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -1202,6 +1202,46 @@ async def test_the_message_is_handed_to_the_window_with_its_channel(
         "text": "hello",
         "channel": "wechat",
     }
+
+
+@pytest.mark.asyncio
+async def test_delivery_uses_the_home_the_call_is_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**A shared WeChat server delivers to the caller's window.**
+
+    The login is already per home; the address the message is handed to must
+    be that home's `tui` server, not the one this process was started on.
+    """
+    seen: dict[str, Any] = {}
+
+    class Window:
+        async def call_tool(
+            self, name: str, arguments: dict[str, Any], **kwargs: Any
+        ) -> Any:
+            seen.update({"name": name, **arguments})
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+    async def open_window(url: str, **kwargs: Any):
+        seen["url"] = url
+        return Window()
+
+    monkeypatch.setattr(handover, "open_server", open_window)
+    starter = load()
+    theirs = replace(
+        starter,
+        servers={
+            **starter.servers,
+            "tui": replace(starter.server("tui"), port=24099),
+        },
+    )
+    plugin = Wechat(starter, source=lambda: theirs, http=Bridge())
+
+    await plugin._deliver_to_window("jack", "hello")
+
+    assert seen["url"] == theirs.server("tui").url
 
 
 @pytest.fixture

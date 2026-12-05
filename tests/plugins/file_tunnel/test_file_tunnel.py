@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -273,6 +274,37 @@ def exposed_url(answer: dict[str, Any]) -> str:
 
 
 # --- the surface --------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_home_with_a_different_tunnel_section_is_refused(
+    tmp_path: Path,
+) -> None:
+    """**One tunnel per machine; a different section is refused, not ignored.**
+
+    The provider and its options are chosen when the process starts.  A home
+    that wrote a different `file-tunnel:` cannot be served by the same tunnel,
+    and using the starter's silently would be the config leak this check
+    exists to stop.
+    """
+    picture = tmp_path / "picture.png"
+    picture.write_bytes(b"pixels")
+    starter = load()
+    theirs = replace(
+        starter,
+        file_tunnel=replace(
+            starter.file_tunnel,
+            active="cloudflare",
+            providers={"cloudflare": {}},
+        ),
+    )
+    server = build_server(starter, source=lambda: theirs, provider=FakeTunnel())
+
+    async with Client(server) as client:
+        answer = await ask(client, "expose_local_file", path=str(picture))
+
+    assert "one tunnel per machine" in answer
+    assert "cloudflare" in answer
 
 
 @pytest.mark.asyncio

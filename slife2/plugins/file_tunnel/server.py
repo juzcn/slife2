@@ -42,6 +42,7 @@ import re
 import secrets
 import socket
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -56,7 +57,12 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 import slife2.helpers.timeouts as _T
-from slife2.libs.host.config import FILE_TUNNEL_SERVER_NAME, Config
+from slife2.libs.host.config import (
+    FILE_TUNNEL_SERVER_NAME,
+    Config,
+    for_the_call,
+    load_cached,
+)
 from slife2.libs.host.paths import local_path
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
@@ -582,7 +588,12 @@ class ShareListener:
 # ═══════════════════════════════════════════════════════════════════════
 
 
-def build_server(config: Config, *, provider: TunnelProvider | None = None) -> FastMCP:
+def build_server(
+    config: Config,
+    *,
+    source: Callable[[], Config] | None = None,
+    provider: TunnelProvider | None = None,
+) -> FastMCP:
     """Build the file-tunnel server.
 
     `provider` is the seam, and it is the one worth having: every test of the
@@ -600,10 +611,26 @@ def build_server(config: Config, *, provider: TunnelProvider | None = None) -> F
     moves the MCP server without moving the tunnel.
     """
     exposed = Exposed()
+    #: What this process's one tunnel was started with.  **A tunnel is a
+    #: machine-level resource**, so a second home's `file-tunnel:` cannot be
+    #: honoured by this process; the check below refuses that home rather than
+    #: silently using this one's provider and credentials.
+    started_tunnel = (config.file_tunnel.active, config.file_tunnel.providers)
     tunnel = provider or create_provider(
         config.file_tunnel.active,
         config.file_tunnel.options_for(config.file_tunnel.active),
     )
+
+    def refuse_a_foreign_tunnel() -> None:
+        """Refuse a home whose `file-tunnel:` is not the one this process runs."""
+        caller = for_the_call(source, config).file_tunnel
+        if (caller.active, caller.providers) != started_tunnel:
+            raise ToolError(
+                f"this `{CONFIG_KEY}:` plugin is one tunnel per machine, started "
+                f"with provider {started_tunnel[0]!r}; this home's section is "
+                f"{caller.active!r} (or has different options). Align the two "
+                f"files, or start a separate stack for this home."
+            )
     share = ShareListener(share_app(exposed))
 
     @asynccontextmanager
@@ -678,6 +705,7 @@ def build_server(config: Config, *, provider: TunnelProvider | None = None) -> F
             liveness probe could not answer: it says the URL is handed out
             without proof that it is served.
         """
+        refuse_a_foreign_tunnel()
         if not path.strip():
             raise ToolError("no file was named — pass the path of the file to publish.")
         try:
@@ -782,6 +810,7 @@ def build_server(config: Config, *, provider: TunnelProvider | None = None) -> F
             `token` — the link that was withdrawn, whether it arrived as a bare
             token or as a whole share URL. From here that URL answers 403.
         """
+        refuse_a_foreign_tunnel()
         wanted = token.strip().rstrip("/").rsplit("/", 1)[-1]
         if not wanted:
             raise ToolError(
@@ -816,6 +845,7 @@ def build_server(config: Config, *, provider: TunnelProvider | None = None) -> F
         program is running: a CLI provider resolves its binary on PATH
         (`shutil.which`), and the resolved path is otherwise invisible.
         """
+        refuse_a_foreign_tunnel()
         state = tunnel.status()
         edge_ip = tunnel.edge_ip
         binary = tunnel.binary_path
@@ -915,7 +945,7 @@ def main(argv: list[str] | None = None) -> int:
         argv,
         server_name=SERVER_NAME,
         config_key=CONFIG_KEY,
-        build=build_server,
+        build=lambda config: build_server(config, source=load_cached),
         logger=logger,
         note=lambda config: (
             f"exposing through {config.file_tunnel.active}"

@@ -2013,8 +2013,10 @@ it confirmed is not reset to waiting behind a code nobody has to scan.
 
 A message from WeChat becomes a turn in the agent's conversation, recorded with
 channel `wechat` and a `[Wechat:{…}]` marker naming the sender. Answering is the
-model's job; nothing auto-dispatches a reply. While the turn runs, the other
-person sees a typing indicator. Each agent logs in separately and has its own
+model's job; nothing auto-dispatches a reply. The session is keyed by
+`(home, agent)`, and delivery addresses the `tui` server of the home the
+session belongs to — not the one this process was started on. While the turn
+runs, the other person sees a typing indicator. Each agent logs in separately and has its own
 file and poll loop; a subagent does not, and the plugin is one shared process.
 The connection's arrival and departure are drawn as harness lines
 (`[⚡ Wechat online]`, `[✗ Wechat offline]`), not turns.
@@ -2997,6 +2999,11 @@ other process's, and this process's tokens are not in that listener's map —
 Load and the health monitor therefore start nothing for an inherited URL and
 never write the variable the parent passed down.
 
+**A tunnel is one per machine.** The plugin is shared, and the provider is
+chosen when the process starts; a call from a home whose `file-tunnel:` section
+differs is refused, naming the provider the process was started with. Silently
+using the starter's would publish through a tunnel that home did not choose.
+
 The tunnel is pointed at a loopback listener that serves `GET /share/{token}`
 and nothing else, on a port of its own; the MCP endpoint keeps
 `servers.file-tunnel.port` and is not on the public hostname. A tunnel forwards
@@ -3008,6 +3015,10 @@ the tunnel's URL is a 404. The 30-hex-character token is the whole capability.
 A media provider is not a chat provider. Its models are declared per kind: image,
 video, tts, asr. A vendor may serve several kinds, so `kind` is a fact about the
 model and `api:` selects the wire adapter.
+
+**The `media:` section is the caller's.** The plugin is shared; each call
+resolves the section from the home the call came from, and an adapter is cached
+per (config, provider) so two homes' same-named providers never share a client.
 
 `media.defaults:` names a `provider/model` per kind. A name that does not resolve
 — an unknown provider, an unknown model, or one of another kind — is refused at
