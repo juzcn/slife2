@@ -256,7 +256,9 @@ def test_the_org_post_gate_is_run_only(
     """
     (tmp_path / "slife2.yaml").write_text(ORG_WITH_ONE_POST, encoding="utf-8")
     ran: list[str] = []
-    monkeypatch.setattr(slife2, "_status", lambda *args, **kwargs: ran.append("status") or 0)
+    monkeypatch.setattr(
+        slife2, "_status", lambda *args, **kwargs: ran.append("status") or 0
+    )
 
     assert main(["status", "--data-dir", str(tmp_path)]) == 0
     assert ran == ["status"]

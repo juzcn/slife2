@@ -582,9 +582,7 @@ class ShareListener:
 # ═══════════════════════════════════════════════════════════════════════
 
 
-def build_server(
-    config: Config, *, provider: TunnelProvider | None = None
-) -> FastMCP:
+def build_server(config: Config, *, provider: TunnelProvider | None = None) -> FastMCP:
     """Build the file-tunnel server.
 
     `provider` is the seam, and it is the one worth having: every test of the

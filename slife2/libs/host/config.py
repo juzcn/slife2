@@ -3610,9 +3610,7 @@ def _refuse_machine_provider(value: Any, where: str) -> None:
 
 _PROVIDER_FIELD = Field("provider", _read_broker_provider)
 _ORG_FIELD = Field("org", read_text)
-_BROKER_FIELD = Field(
-    "broker", _read_broker, attrs=("broker_host", "broker_port")
-)
+_BROKER_FIELD = Field("broker", _read_broker, attrs=("broker_host", "broker_port"))
 
 #: `unit:` is the remote namespace's second segment.  The local network refuses
 #: it: a subagent mesh is one per agent, so its unit is the agent's own name and
@@ -3753,9 +3751,7 @@ def _subagent(
     if broker is not None:
         base = replace(
             base,
-            network=replace(
-                base.network, broker_host=broker[0], broker_port=broker[1]
-            ),
+            network=replace(base.network, broker_host=broker[0], broker_port=broker[1]),
         )
     if raw is None:
         return base

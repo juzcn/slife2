@@ -299,9 +299,7 @@ async def stack(
         # names now gets a port nobody else is on, which is what `_config_text`'s
         # own comment promises.
         ports = _free_ports((*LOCAL_SERVERS, "openai-completions"))
-        home_text, machine_text = _config_text(
-            provider.base_url, ports, broker.port
-        )
+        home_text, machine_text = _config_text(provider.base_url, ports, broker.port)
         (tmp_path / "slife2.yaml").write_text(home_text, encoding="utf-8")
         (tmp_path / "machine.yaml").write_text(machine_text, encoding="utf-8")
         config = load()
