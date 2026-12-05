@@ -18,19 +18,25 @@ import slife2.libs.host.config
 from slife2.libs.host.config import (
     A2A_BROKER_ENV_VAR,
     API_BACKENDS,
+    APPROVAL_HUMAN,
+    APPROVAL_MACHINE,
     DEFAULT_TOOL_RESULT_BYTES,
     LOCAL,
     MIN_TOOL_RESULT_BYTES,
+    ORG_ENV_VAR,
     PLUGINS,
     REMOTE,
     ConfigError,
     ModelSettings,
+    active_profile,
     default_config,
     find_config_path,
     first_reference,
     load,
     load_cached,
     net_settings,
+    organization_mode,
+    post_for,
     resolve_secret,
 )
 from slife2.libs.host.paths import DATA_ENV_VAR
@@ -2743,3 +2749,304 @@ def test_status_warnings_name_a_bad_log_level_and_a_wsl_guess(
     monkeypatch.delenv("SLIFE2_LOG_LEVEL")
     monkeypatch.setattr(config, "_WSINFO_GUESSED", False)
     assert config.warnings() == []
+
+
+# --- the organization model ---------------------------------------------------
+
+A_ORGANIZATION = """
+organization:
+  active: acme
+  profiles:
+    acme:
+      mode: org
+      mesh: {org: acme, unit: ops}
+      posts:
+        finance:
+          description: the finance post
+          principal: ceo
+          approvals:
+            default: human
+            expense: machine
+"""
+
+
+def test_an_organization_profile_selects_posts_and_the_mesh_namespace(
+    tmp_path,
+) -> None:
+    """The active profile is the organization's: its mode, mesh and posts."""
+    config = load(write(tmp_path, A_ORGANIZATION))
+
+    assert config.organization.active == "acme"
+    assert not config.organization.overridden
+    assert organization_mode(config) == "org"
+    assert active_profile(config) is config.organization.profiles["acme"]
+    assert (config.peer_agent.org, config.peer_agent.unit) == ("acme", "ops")
+
+    post = post_for(config, "finance")
+    assert post is not None
+    assert post.description == "the finance post"
+    assert post.principal == "ceo"
+    assert post.level("expense") == APPROVAL_MACHINE
+    # A class nobody wrote is not a grant to a machine.
+    assert post.level("payment") == APPROVAL_HUMAN
+    assert post.level("anything") == APPROVAL_HUMAN
+
+
+def test_no_organization_section_is_the_built_in_classic_profile(tmp_path) -> None:
+    config = load(write(tmp_path, ""))
+
+    assert config.organization.profiles == {}
+    assert config.organization.active == ""
+    assert organization_mode(config) == "classic"
+    assert active_profile(config) is None
+    assert post_for(config, "finance") is None
+    assert (config.peer_agent.org, config.peer_agent.unit) == ("default", "default")
+
+
+def test_a_classic_profile_refuses_posts(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="classic profile has no posts"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  profiles:
+    personal:
+      mode: classic
+      posts:
+        finance: {description: x}
+""",
+            )
+        )
+
+
+def test_a_classic_profile_refuses_a_mesh_override(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="classic profile has no mesh"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  profiles:
+    personal:
+      mode: classic
+      mesh: {org: personal, unit: me}
+""",
+            )
+        )
+
+
+def test_a_post_needs_a_description(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="needs a description"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  profiles:
+    acme:
+      mode: org
+      posts:
+        finance: {principal: ceo}
+""",
+            )
+        )
+
+
+def test_an_approval_level_is_machine_or_human(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="not machine or human"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  profiles:
+    acme:
+      mode: org
+      posts:
+        finance:
+          description: x
+          approvals: {payment: robot}
+""",
+            )
+        )
+
+
+def test_a_post_with_no_approvals_needs_a_person_for_every_class(tmp_path) -> None:
+    config = load(
+        write(
+            tmp_path,
+            """
+organization:
+  profiles:
+    acme:
+      mode: org
+      posts:
+        finance: {description: x}
+""",
+        )
+    )
+    post = post_for(config, "finance")
+    assert post is not None
+    assert post.level("payment") == APPROVAL_HUMAN
+
+
+def test_an_empty_approvals_map_is_a_policy_not_a_level(tmp_path) -> None:
+    config = load(
+        write(
+            tmp_path,
+            """
+organization:
+  profiles:
+    acme:
+      mode: org
+      posts:
+        finance:
+          description: x
+          approvals: {default: machine, payment: human}
+""",
+        )
+    )
+    post = post_for(config, "finance")
+    assert post is not None
+    assert post.level("expense") == APPROVAL_MACHINE
+    assert post.level("payment") == APPROVAL_HUMAN
+
+
+def test_several_profiles_need_an_active_one(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="organization.active"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  profiles:
+    acme: {mode: org}
+    personal: {mode: classic}
+""",
+            )
+        )
+
+
+def test_one_profile_is_active_without_writing_active(tmp_path) -> None:
+    config = load(
+        write(
+            tmp_path,
+            """
+organization:
+  profiles:
+    acme: {mode: org}
+""",
+        )
+    )
+    assert config.organization.active == "acme"
+
+
+def test_the_org_flag_selects_a_profile(tmp_path, monkeypatch) -> None:
+    """`--org` is the environment's, the way `--a2a-broker` is."""
+    text = """
+organization:
+  active: acme
+  profiles:
+    acme:
+      mode: org
+      posts: {finance: {description: finance}}
+    personal: {mode: classic}
+"""
+    config = load(write(tmp_path, text))
+    assert config.organization.active == "acme"
+    assert not config.organization.overridden
+
+    monkeypatch.setenv(ORG_ENV_VAR, "personal")
+    config = load(write(tmp_path, text))
+    assert config.organization.active == "personal"
+    assert config.organization.overridden
+    assert organization_mode(config) == "classic"
+    assert post_for(config, "finance") is None
+
+
+def test_an_unknown_org_override_leaves_the_file_active(tmp_path, monkeypatch) -> None:
+    """The loader serves every home; the command that owns the flag refuses it."""
+    monkeypatch.setenv(ORG_ENV_VAR, "does-not-exist")
+    config = load(
+        write(
+            tmp_path,
+            """
+organization:
+  profiles:
+    acme: {mode: org}
+""",
+        )
+    )
+    assert config.organization.active == "acme"
+    assert not config.organization.overridden
+
+
+def test_a_profile_mode_is_classic_or_org(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="is not classic or org"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  profiles:
+    acme: {mode: hybrid}
+""",
+            )
+        )
+
+
+def test_an_organization_entry_refuses_an_unknown_key(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="unknown key"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  profiles:
+    acme:
+      mode: org
+      post: {finance: {description: x}}
+""",
+            )
+        )
+
+
+def test_a_profile_mesh_half_inherits_peer_agent(tmp_path) -> None:
+    config = load(
+        write(
+            tmp_path,
+            """
+peer_agent:
+  org: default-org
+  unit: default-unit
+organization:
+  active: acme
+  profiles:
+    acme:
+      mode: org
+      mesh: {org: acme}
+""",
+        )
+    )
+    assert (config.peer_agent.org, config.peer_agent.unit) == (
+        "acme",
+        "default-unit",
+    )
+
+
+def test_a_classic_profile_keeps_the_peer_agent_namespace(tmp_path) -> None:
+    config = load(
+        write(
+            tmp_path,
+            """
+peer_agent:
+  org: an-org
+  unit: a-unit
+organization:
+  profiles:
+    personal: {mode: classic}
+""",
+        )
+    )
+    assert (config.peer_agent.org, config.peer_agent.unit) == ("an-org", "a-unit")

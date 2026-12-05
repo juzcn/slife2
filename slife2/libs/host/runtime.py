@@ -501,6 +501,32 @@ def read_claim(name: str) -> AgentClaim | None:
     )
 
 
+#: The three words a post's staffing is read as.  `unknown` is a claim that
+#: exists and cannot be read: not "attended", and not "unattended" either.
+STAFFING_ATTENDED = "attended"
+STAFFING_UNATTENDED = "unattended"
+STAFFING_UNKNOWN = "unknown"
+
+
+def staffing_of(name: str) -> str:
+    """Whether *name* is held by a person, by a headless instance, or unknown.
+
+    **No claim is unattended**, which is the same reading the system prompt
+    already takes: nobody is there to answer.  A claim that exists and cannot be
+    read is `unknown` — damage is not an empty record — and every caller that
+    needs a person (the signature path) treats `unknown` as unattended, because
+    an unreadable claim is not a signature.
+    """
+    try:
+        claim = read_claim(name)
+    except DamagedRecord as exc:
+        logger.error("agent_claim_damaged name=%s path=%s", name, exc)
+        return STAFFING_UNKNOWN
+    if claim is None or claim.headless:
+        return STAFFING_UNATTENDED
+    return STAFFING_ATTENDED
+
+
 def write_claim(claim: AgentClaim) -> None:
     """Claim an agent name, atomically; **a claim that did not land fails**.
 

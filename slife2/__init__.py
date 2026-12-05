@@ -79,13 +79,16 @@ import truststore
 from slife2.helpers import timeouts as _T
 from slife2.libs.host.config import (
     A2A_SERVER_NAME,
+    AGENT_SERVER_NAME,
     DEFAULT_AGENT,
     REMOTE,
     Config,
     ConfigError,
     ModelSettings,
     add_a2a_broker_argument,
+    add_org_argument,
     apply_a2a_broker,
+    apply_org,
     find_config_path,
     load,
 )
@@ -179,6 +182,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     # useful case is somebody else's: a broker to join for a session rather than
     # a file to edit for every session (`slife2.libs.host.config.A2ASettings`).
     add_a2a_broker_argument(parser)
+    # The organization profile selector, for the same reason and through the
+    # same environment a server reads: a profile can name the remote mesh's
+    # namespace, and the plugin is the party that dials.
+    add_org_argument(parser)
     parser.add_argument(
         "--agent",
         # None until the validation below has seen it: a flag that was written
@@ -316,6 +323,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         args.agent = DEFAULT_AGENT
     apply_data_dir(args)
     apply_a2a_broker(args)
+    apply_org(args)
     return args
 
 
@@ -349,6 +357,25 @@ def _report(
     """
     time_column = f"  {_duration(seconds):>6}" if seconds else ""
     print(f"  {name:<14} {url:<28} {prefix}{detail}{time_column}".rstrip())
+
+
+def _org_not_honoured(config: Config) -> int:
+    """`--org` named a profile this command cannot put the mesh on.
+
+    The same failure `_broker_not_honoured` states, for the same reason: a
+    profile can select the remote mesh's namespace, and a process that is
+    already running is in the namespace it was started with.  Two rather than
+    a traceback, because nothing has been drawn yet.
+    """
+    print(
+        f"slife2: --org {config.organization.active} cannot be honoured: the a2a "
+        f"or agent server is already running, and the profile it reads is the one "
+        f"it was started with.\n"
+        f"  Stop it with `slife2 down` and start again, or drop the flag to use "
+        f"the running one.",
+        file=sys.stderr,
+    )
+    return 2
 
 
 def _broker_not_honoured(config: Config) -> int:
@@ -402,14 +429,14 @@ def _ensure(config: Config, config_path) -> int:
     #: server that was already up is on whatever broker it was started with —
     #: and `--a2a-broker` can only be honoured by the command that starts one.
     mesh_is_ours = True
+    agent_is_ours = True
     for outcome in ensure_all(config, config_path=config_path):
         count += 1
-        if (
-            outcome.spec.expected_name == A2A_SERVER_NAME
-            and outcome.ok
-            and outcome.status is not Status.STARTED
-        ):
-            mesh_is_ours = False
+        if outcome.ok and outcome.status is not Status.STARTED:
+            if outcome.spec.expected_name == A2A_SERVER_NAME:
+                mesh_is_ours = False
+            if outcome.spec.expected_name == AGENT_SERVER_NAME:
+                agent_is_ours = False
         if outcome.status is Status.STARTED:
             _report(
                 "starting -> ",
@@ -448,6 +475,8 @@ def _ensure(config: Config, config_path) -> int:
 
     if config.peer_agent.overridden and not mesh_is_ours:
         return _broker_not_honoured(config)
+    if config.organization.overridden and not (mesh_is_ours and agent_is_ours):
+        return _org_not_honoured(config)
 
     if failed:
         print("\nslife2: could not start:", file=sys.stderr)
@@ -1155,6 +1184,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config_path = find_config_path()
         config: Config = load()
+        if args.org and args.org not in config.organization.profiles:
+            known = (
+                f" (known: {', '.join(sorted(config.organization.profiles))})"
+                if config.organization.profiles
+                else ""
+            )
+            print(
+                f"slife2: --org {args.org} names an organization profile, but "
+                f"{config_path} does not define it{known}",
+                file=sys.stderr,
+            )
+            return 2
         if args.a2a_broker and not config.peer_agent.configured:
             # **The flag cannot make a mesh**, because the section's presence is
             # the switch (`A2ASettings`).  Refused here, against the file this

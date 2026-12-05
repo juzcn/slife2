@@ -68,6 +68,10 @@ reviewers checking a change against the invariants.
 | Term | Definition |
 |---|---|
 | **Agent** | An identity named by `--agent NAME`, claimed once per machine. It is not a process, a port, or a data directory. |
+| **Post** | An agent identity plus its home charter — the unit of the organization model. A subagent is not a post. |
+| **Charter** | A post's `organization.profiles.<name>.posts.<agent>` entry: `description`, `principal`, and `approvals`. |
+| **Staffing** | Whether a person is at a post: `attended` (a live claim that is not headless), `unattended` (headless or no claim), or `unknown` (a claim that cannot be read). |
+| **Approval level** | `machine` or `human`, per action class; a class nobody writes takes the default, and a missing default is `human`. |
 | **Conversation id** | The pair `(agent, subagent)` identifying the conversation a call is for; the subagent component is empty for an agent's own conversation. |
 | **Conversation key** | `(home, agent, subagent)`: the identity a shared server keys per-conversation state by; unique on a machine. |
 | **Home** | A data directory holding `slife2.yaml`, `AGENTS.md`, `skills/`, `jobs/`, and `agents/`. A home may contain several agents. |
@@ -571,6 +575,16 @@ releases if the holder dies; there is no stale-lock protocol.
 - Which data directory a name used previously is not remembered.
 - A sanitized name becomes a filename; a name that reduces to nothing is
   refused.
+
+**A post is the agent identity plus its charter.** The active `organization:`
+profile may name a `posts:` entry for the agent; the entry's description is the
+card's and the prompt's, its principal is the post to delegate to, and its
+`approvals` maps an action class to `machine` or `human`. The charter is per
+home and per post; a name absent from the active profile has no charter.
+**Staffing is a fact, not a setting**: `staffing_of` reads the claim and answers
+`attended`, `unattended` or `unknown`, and the prompt, card and approval path
+share that one reader. **A subagent is not a post**: it keeps `subagent.j2`, has
+no charter, and never reads one.
 
 ### 4.4 `status`, `down`, and `logs`
 
@@ -2117,6 +2131,15 @@ Rules specific to this system:
     mesh built for the old address is torn down and a new one is built on the
     address the config names now. A roster read follows the same rule. The old
     address's outstanding sends end like any teardown's.
+19. **A card's post facts are the remote network's, and an `org` profile's.**
+    The card's description is the post's description and
+    `capabilities.extensions` carries `slife2/staffing`
+    (`attended`/`unattended`); a `peer_agent_list` row carries the same two
+    fields, with `unknown` for a card that has no staffing. A classic profile
+    and the local subagent network keep the card and roster they had: a
+    subagent is not a post. `join` refreshes the card when the charter or the
+    claim changed and republishes the online card; the LWT keeps the card of
+    the moment it connected, and presence is the authoritative fact.
 
 **Why directed topics.** Group traffic uses
 `event/{org}/{unit}/member:<name>`, one topic per recipient, subscribed by that
@@ -2558,6 +2581,7 @@ One `slife2.yaml` inside a home. Its sections are the system's vocabulary:
 | `media:` | `slife2-media` |
 | `file-tunnel:` | `slife2-file-tunnel`; `file-tunnel.default:` selects the provider |
 | `peer_agent:` | `slife2-a2a`, the terminal, and the CLI |
+| `organization:` | The agent server (the prompt), `slife2-a2a` (the card and the remote mesh namespace), and the CLI (`--org`) |
 
 `default:` is a key of the section it chooses from — `providers.default`,
 `embeddings.default`, `file-tunnel.default` — never a section of its own. Every
@@ -2583,6 +2607,21 @@ An absent section takes its built-in default, not an error. For a capability
 whose default is empty that means *off*: no `peer_agent:` means the machine is
 not on the peer network; no `media:` providers means the four media tools are
 present but refuse, saying what to add.
+
+`organization:` is the one section whose absent default is a **profile**: the
+built-in classic profile, which is today's behavior — no posts, no mesh
+override, and no card or roster change. A profile has `mode: classic | org`, an
+optional `mesh: {org, unit}` (org only), and `posts:` keyed by agent name; a
+post has a required `description`, an optional `principal`, and `approvals:
+{class: machine|human, default: ...}`. A classic profile refuses `posts` and
+`mesh` by name; an approval level is one of the two words, and a class nobody
+writes takes the default (`human` when no default is written). `active:`
+selects a profile; `--org NAME` overrides it through the environment for one
+run, cannot enable a profile the file lacks, and is refused when the a2a or
+agent server was not started by this command. The active profile's `mesh`
+overrides `peer_agent.org/unit` for the remote network only; the subagent
+network's unit stays the agent's name. The section is read per call by its
+readers.
 
 `providers:` and `embeddings:` are not switches and have no defaults. The file
 must name at least one provider and at least one embedding provider; an absent or

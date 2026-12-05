@@ -102,8 +102,11 @@ from slife2.libs.host.config import (
     Net,
     load_cached,
     net_settings,
+    organization_mode,
+    post_for,
 )
 from slife2.libs.host.paths import home, home_key, in_home, subagent_dirs
+from slife2.libs.host.runtime import staffing_of
 from slife2.libs.plugin.audience import FOR_THE_MODEL
 from slife2.libs.plugin.protocol import (
     close_server,
@@ -1373,8 +1376,28 @@ def build_server(
         (`session_of`), and the mesh's own `connect` is what joins — so building
         one for a name that never joins is a card and an in-flight table, not a
         connection.
+
+        **The card's post facts are the remote network's and only in `org`
+        mode.**  A subagent is not a post, and the classic profile keeps the
+        card today's peers already know: the default description and no
+        staffing extension.
         """
-        return A2AMesh(settings_for(maker), maker, subagent=subagent)
+        description = mesh.DEFAULT_CARD_DESCRIPTION
+        staffing = ""
+        if net is REMOTE:
+            live_config = live()
+            if organization_mode(live_config) == "org":
+                post = post_for(live_config, maker)
+                if post is not None:
+                    description = post.description
+                staffing = staffing_of(maker)
+        return A2AMesh(
+            settings_for(maker),
+            maker,
+            subagent=subagent,
+            description=description,
+            staffing=staffing,
+        )
 
     async def rebind(session: Session) -> None:
         """Move a member onto the address the config names now, if it moved.
@@ -1850,6 +1873,34 @@ def build_server(
                 per attempt: the reason does not change between them.
         """
         session = await connected(agent, WINDOW)
+        # **The card is refreshed on the one call that says a window is here.**
+        # A rejoin after the claim changed (attended <-> headless) or after the
+        # charter was edited finds the session it built before, whose card is
+        # stale; the mesh is not rebuilt for a payload, so the card is updated
+        # and — when this mesh is live — republished.  A subagent and a classic
+        # profile never reach this: their card is the one they always had.
+        if net is REMOTE:
+            live_config = live()
+            if organization_mode(live_config) == "org":
+                post = post_for(live_config, agent)
+                description = (
+                    post.description
+                    if post is not None
+                    else mesh.DEFAULT_CARD_DESCRIPTION
+                )
+                async with session.lock:
+                    changed = session.mesh.refresh_card(
+                        description=description, staffing=staffing_of(agent)
+                    )
+                if changed:
+                    try:
+                        await session.mesh.republish_card()
+                    except Exception as e:  # noqa: BLE001 - the card is a hint; the roster read republishes the next time, and a peer seeing yesterday's staffing is reported rather than swallowed
+                        logger.warning(
+                            "a2a card refresh for %s could not be republished: %s",
+                            agent,
+                            e,
+                        )
         try:
             await _hold_open(ctx)
         finally:
@@ -2318,10 +2369,17 @@ def build_server(
         # The status and whether it was assumed from an absent `a2a-status`;
         # a reader that can tell a claim from an assumption is owed the
         # difference (`AgentCard.presence_assumed`).
+        # **The description and staffing are the organization model's, and the
+        # subagent network keeps the roster it always had.**  A classic profile
+        # also keeps it: the fields are what a post publishes, and a machine
+        # without `organization:` is not an organization.
+        show_org = net is REMOTE and organization_mode(live()) == "org"
         found = {
             safe_name(card.agent_name): (
                 safe_name(card.status),
                 bool(card.presence_assumed),
+                safe_name(card.description),
+                safe_name(card.staffing) or "unknown",
             )
             for card in peers
         }
@@ -2351,17 +2409,25 @@ def build_server(
                     # A member nothing has woken has no card: `offline` is
                     # this roster's word for it, and it was not assumed from a
                     # card at all.
-                    found.setdefault(safe_name(name), ("offline", False))
-        cards = [
-            {"agent_name": safe_name(own.agent_name), "status": safe_name(own.status)}
-        ] + [
-            {
-                "agent_name": name,
-                "status": status,
-                **({"presence": "assumed"} if assumed else {}),
-            }
-            for name, (status, assumed) in sorted(found.items())
-        ]
+                    found.setdefault(
+                        safe_name(name), ("offline", False, "", "unknown")
+                    )
+        own_row: dict[str, Any] = {
+            "agent_name": safe_name(own.agent_name),
+            "status": safe_name(own.status),
+        }
+        if show_org:
+            own_row["description"] = safe_name(own.description)
+            own_row["staffing"] = safe_name(own.staffing) or "unknown"
+        cards = [own_row]
+        for name, (status, assumed, description, staffing) in sorted(found.items()):
+            row: dict[str, Any] = {"agent_name": name, "status": status}
+            if assumed:
+                row["presence"] = "assumed"
+            if show_org:
+                row["description"] = description
+                row["staffing"] = staffing
+            cards.append(row)
         error = mesh.collision or session.connect_error
         if not mesh.is_connected and not error:
             error = f"not connected to the broker at {settings.address}"

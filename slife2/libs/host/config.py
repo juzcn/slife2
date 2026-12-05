@@ -2247,6 +2247,30 @@ def apply_a2a_broker(args: argparse.Namespace) -> None:
         os.environ[A2A_BROKER_ENV_VAR] = args.a2a_broker
 
 
+def add_org_argument(parser: argparse.ArgumentParser) -> None:
+    """Add `--org`, which selects one of the file's organization profiles.
+
+    A flag for the same reason `--a2a-broker` is one: the profile can select
+    the remote mesh's namespace, and the plugin is the party that dials, so the
+    choice has to reach a process this one may not be starting.
+    """
+    parser.add_argument(
+        "--org",
+        default=None,
+        metavar="NAME",
+        help=(
+            "use this organization profile for this run instead of "
+            "organization.active"
+        ),
+    )
+
+
+def apply_org(args: argparse.Namespace) -> None:
+    """Honour `--org` by putting the profile name in the environment."""
+    if getattr(args, "org", None):
+        os.environ[ORG_ENV_VAR] = args.org
+
+
 def broker_address(text: str) -> tuple[str, int]:
     """`host:port` as a broker's host and port, or a `ConfigError` saying why not.
 
@@ -2280,6 +2304,79 @@ def broker_address(text: str) -> tuple[str, int]:
             f"--a2a-broker {text!r}: {port!r} is not a port number (1-65535)"
         )
     return host, number
+
+
+#: The two approval levels a post's charter may write.  They are the words the
+#: model reads in the prompt and the config writes; anything else is refused at
+#: load rather than read as one of them.
+APPROVAL_MACHINE = "machine"
+APPROVAL_HUMAN = "human"
+APPROVAL_LEVELS = (APPROVAL_MACHINE, APPROVAL_HUMAN)
+
+#: Where `--org` puts the profile it was given, for the servers that have to
+#: read the same organization.  The same mechanism as `--a2a-broker`, because a
+#: profile can select the mesh namespace and the plugin is the party that dials.
+ORG_ENV_VAR = "SLIFE2_ORG"
+
+
+@dataclass(frozen=True)
+class PostSettings:
+    """One post's charter: what it is, whom it answers to, and what needs a person.
+
+    **`approvals` has exactly two values per class** (`machine` / `human`) and
+    one policy word, `default`.  A class nobody wrote, and a class the file
+    misspells, both take the default — which is `human` when the file writes no
+    default at all, because an approval authority that was never written down is
+    not a grant to a machine.
+    """
+
+    description: str = ""
+    principal: str = ""
+    #: class -> "machine" | "human", plus the optional `default` key.
+    approvals: dict[str, str] = field(default_factory=dict)
+
+    def level(self, action_class: str) -> str:
+        """The approval level for *action_class*: its rule, else the default."""
+        return self.approvals.get(
+            action_class, self.approvals.get("default", APPROVAL_HUMAN)
+        )
+
+
+@dataclass(frozen=True)
+class MeshNamespace:
+    """A profile's optional `mesh:` override; empty halves inherit `peer_agent:`."""
+
+    org: str = ""
+    unit: str = ""
+
+
+@dataclass(frozen=True)
+class ProfileSettings:
+    """One organization profile: a mode, an optional mesh namespace, and posts."""
+
+    #: `classic` keeps today's behavior; `org` enables the organization model.
+    mode: str = "classic"
+    mesh: MeshNamespace = field(default_factory=MeshNamespace)
+    #: Post name (the agent name) -> its charter.  Only an `org` profile has any.
+    posts: dict[str, PostSettings] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OrganizationSettings:
+    """The `organization:` section: named profiles, one of them active.
+
+    An absent section is the built-in classic profile: no posts, no mesh
+    override, and every reader falls back to `classic`.  That is why the section
+    is optional and why `organization_mode` has a default rather than a
+    required key.
+    """
+
+    active: str = ""
+    profiles: dict[str, ProfileSettings] = field(default_factory=dict)
+    #: Whether `active` came from `--org` / `SLIFE2_ORG` rather than the file.
+    #: Read by the command that owns the flag, which is the only party that can
+    #: tell whether a server it did not start is on the profile it asked for.
+    overridden: bool = False
 
 
 @dataclass(frozen=True)
@@ -2335,6 +2432,11 @@ class Config:
     #: renderer, which loads the same document.  v1 ships the `terminal`
     #: catalog; a path names a custom one.
     a2ui: A2uiSettings = field(default_factory=A2uiSettings)
+    #: The organization profiles, from `organization:`.  Read by the agent
+    #: server (the charter paragraph in the prompt) and by the peer network
+    #: (the card's description and the mesh namespace).  Absent means the
+    #: built-in classic profile: no posts, no mesh override.
+    organization: OrganizationSettings = field(default_factory=OrganizationSettings)
     #: The endpoints vectors come from, and which one is in use.  Its own
     #: section rather than entries under `providers:`, for the reason
     #: `EmbeddingProviderSettings` gives.
@@ -2497,6 +2599,38 @@ def default_config() -> Config:
         ),
         default="deepseek/deepseek-flash",
     )
+
+
+def active_profile(config: Config) -> ProfileSettings | None:
+    """The profile `organization.active` names, or None for the built-in classic."""
+    org = config.organization
+    if not org.profiles:
+        return None
+    return org.profiles.get(org.active)
+
+
+def organization_mode(config: Config) -> str:
+    """`org` or `classic`: what the active profile turns on.
+
+    The built-in profile — the one a file without `organization:` has — is
+    classic, which is the compatibility rule: an old file keeps the old
+    behavior without writing anything.
+    """
+    profile = active_profile(config)
+    return profile.mode if profile is not None else "classic"
+
+
+def post_for(config: Config, agent: str) -> PostSettings | None:
+    """*agent*'s charter in the active profile, or None.
+
+    Only an `org` profile has posts, and only a top-level agent has one: a
+    subagent is not a post and never reads this (the caller is the agent
+    server's opening-prompt path, which asks for an agent, not a member).
+    """
+    profile = active_profile(config)
+    if profile is None or profile.mode != "org":
+        return None
+    return profile.posts.get(agent)
 
 
 #: The default shift when WSL2's mirrored networking shares loopback with
@@ -2876,6 +3010,7 @@ _TOP_LEVEL_KEYS = (
     "tool_load",
     "tool_result",
     "a2ui",
+    "organization",
     "mcp",
     "rest-api",
     "cli",
@@ -2904,6 +3039,141 @@ def _build(
         return _assemble(raw, config_dir, source)
     except SectionError as exc:
         raise ConfigError(str(exc)) from exc
+
+
+#: One tuple per level of `organization:`; each is also that level's allow-list.
+_ORGANIZATION_KEYS = ("active", "profiles")
+_PROFILE_KEYS = ("mode", "mesh", "posts")
+_POST_KEYS = ("description", "principal", "approvals")
+_MESH_NAMESPACE_KEYS = ("org", "unit")
+
+
+def _organization(raw: Any) -> OrganizationSettings:
+    """The `organization:` section: named profiles, one of them active.
+
+    **An absent section is the built-in classic profile**, not an error: the
+    organization model is opt-in, and a file that never writes the section
+    keeps every reader on `classic` — no posts, no mesh override, and every
+    existing behavior unchanged.
+
+    **`--org` selects a profile through the environment, the way
+    `--a2a-broker` names the broker.**  The loader applies it only when the
+    file holds that profile; a shared daemon loads every home's config and
+    must not fail one home's file because another home passed a flag.  The
+    command that owns the flag refuses it against its own config instead.
+    """
+    if raw is None:
+        return OrganizationSettings()
+    section = read_mapping(raw, "organization")
+    refuse_unknown(section, "organization", _ORGANIZATION_KEYS)
+    profiles_raw = read_mapping(section.get("profiles"), "organization.profiles")
+    profiles = {
+        str(name): _profile(spec, f"organization.profiles.{name}")
+        for name, spec in profiles_raw.items()
+    }
+    if not profiles:
+        raise ConfigError(
+            "organization.profiles: needs at least one profile — name one and "
+            "select it with organization.active"
+        )
+    active = read_text(section.get("active"), "organization.active") or ""
+    override = os.environ.get(ORG_ENV_VAR, "").strip()
+    overridden = bool(override and override in profiles)
+    if overridden:
+        active = override
+    if not active:
+        if len(profiles) != 1:
+            raise ConfigError(
+                "organization.active: name the profile to use — known profiles "
+                f"are {', '.join(sorted(profiles))}"
+            )
+        active = next(iter(profiles))
+    elif active not in profiles:
+        raise ConfigError(
+            f"organization.active: {active!r} is not a profile in this file "
+            f"(known: {', '.join(sorted(profiles))})"
+        )
+    return OrganizationSettings(
+        active=active, profiles=profiles, overridden=overridden
+    )
+
+
+def _profile(raw: Any, where: str) -> ProfileSettings:
+    """One profile: its mode, an optional mesh namespace, and its posts."""
+    section = read_mapping(raw, where)
+    refuse_unknown(section, where, _PROFILE_KEYS)
+    mode = read_text(section.get("mode"), f"{where}.mode") or "classic"
+    if mode not in ("classic", "org"):
+        raise ConfigError(f"{where}.mode: {mode!r} is not classic or org")
+    if mode == "classic":
+        # **A classic profile is the current behavior.**  A mesh override or a
+        # post would be a fact nothing in classic reads; refusing them by name
+        # is the difference between a switch that does nothing and a mistake.
+        for key in ("mesh", "posts"):
+            if key in section:
+                raise ConfigError(
+                    f"{where}.{key}: a classic profile has no {key} — set "
+                    f"{where}.mode: org to use the organization model"
+                )
+    posts_raw = read_mapping(section.get("posts"), f"{where}.posts")
+    posts = {
+        str(name): _post(spec, f"{where}.posts.{name}")
+        for name, spec in posts_raw.items()
+    }
+    mesh = (
+        _mesh_namespace(section.get("mesh"), f"{where}.mesh")
+        if "mesh" in section
+        else MeshNamespace()
+    )
+    return ProfileSettings(mode=mode, mesh=mesh, posts=posts)
+
+
+def _post(raw: Any, where: str) -> PostSettings:
+    """One post's charter; a description is the one thing it cannot do without."""
+    section = read_mapping(raw, where)
+    refuse_unknown(section, where, _POST_KEYS)
+    description = read_text(section.get("description"), f"{where}.description")
+    if not description:
+        raise ConfigError(
+            f"{where}: a post needs a description — the card and the prompt "
+            f"show it"
+        )
+    principal = read_text(section.get("principal"), f"{where}.principal") or ""
+    return PostSettings(
+        description=description,
+        principal=principal,
+        approvals=_approvals(section.get("approvals"), f"{where}.approvals"),
+    )
+
+
+def _approvals(raw: Any, where: str) -> dict[str, str]:
+    """A post's approval rules: class -> machine/human, plus `default`."""
+    if raw is None:
+        return {}
+    section = read_mapping(raw, where)
+    found: dict[str, str] = {}
+    for name, value in section.items():
+        key = str(name).strip()
+        if not key:
+            raise ConfigError(f"{where}: an approval class needs a name")
+        level = read_text(value, f"{where}.{key}")
+        if level not in APPROVAL_LEVELS:
+            raise ConfigError(
+                f"{where}.{key}: {level!r} is not machine or human — an "
+                f"approval level is one of those two words"
+            )
+        found[key] = level
+    return found
+
+
+def _mesh_namespace(raw: Any, where: str) -> MeshNamespace:
+    """A profile's optional mesh namespace; an empty half inherits `peer_agent:`."""
+    section = read_mapping(raw, where)
+    refuse_unknown(section, where, _MESH_NAMESPACE_KEYS)
+    return MeshNamespace(
+        org=read_text(section.get("org"), f"{where}.org") or "",
+        unit=read_text(section.get("unit"), f"{where}.unit") or "",
+    )
 
 
 def _assemble(
@@ -2998,6 +3268,32 @@ def _assemble(
     # `peer_agent:` section that names a broker keeps it (`--a2a-broker`, somebody else's,
     # likewise: it is applied inside `_a2a`, after this).
     subagent = _subagent(raw.get("subagent"), base.subagent)
+    organization = _organization(raw.get("organization"))
+    peer_agent = _a2a(
+        raw.get(PEER_AGENT_KEY),
+        base.peer_agent,
+        override=A2A_BROKER_ENV_VAR,
+        default_address=(
+            subagent.network.broker_host,
+            subagent.network.broker_port,
+        ),
+    )
+    # **The active profile may name the remote mesh's namespace.**  The name is
+    # the organization's, and a profile that leaves a half out inherits the
+    # `peer_agent:` value — one section states the default, the profile states
+    # the one it selects.  The subagent network is deliberately untouched: its
+    # unit is the agent's name, and its members keep today's behavior.
+    profile = (
+        organization.profiles.get(organization.active)
+        if organization.profiles
+        else None
+    )
+    if profile is not None and profile.mode == "org":
+        peer_agent = replace(
+            peer_agent,
+            org=profile.mesh.org or peer_agent.org,
+            unit=profile.mesh.unit or peer_agent.unit,
+        )
     config = Config(
         servers=servers,
         providers=providers,
@@ -3012,18 +3308,11 @@ def _assemble(
         tool_load=_tool_load(raw.get("tool_load"), base.tool_load),
         tool_result=_tool_result(raw.get("tool_result"), base.tool_result),
         a2ui=_a2ui(raw.get("a2ui"), base.a2ui),
+        organization=organization,
         embeddings=_embeddings(raw.get("embeddings")),
         media=_media(raw.get("media"), base.media),
         file_tunnel=_file_tunnel(raw.get("file-tunnel"), base.file_tunnel),
-        peer_agent=_a2a(
-            raw.get(PEER_AGENT_KEY),
-            base.peer_agent,
-            override=A2A_BROKER_ENV_VAR,
-            default_address=(
-                subagent.network.broker_host,
-                subagent.network.broker_port,
-            ),
-        ),
+        peer_agent=peer_agent,
         default=str(nested_default or first_reference(providers_raw)),
     )
     return _with_port_offset(config, port_offset(raw.get("wsl_port_offset")))

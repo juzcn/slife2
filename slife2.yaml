@@ -323,6 +323,26 @@ agent:
   # A Jinja2 template beside this file; omit for the shipped one.
   # system_prompt: prompts/jack.j2
 
+# The organization model, opt-in.  With no section the built-in classic profile
+# keeps today's behavior; `mode: org` enables posts, their charters, and the
+# remote mesh namespace.  `active` picks a profile; `--org NAME` overrides it
+# for one run.  A profile's posts are keyed by agent name; an approval class is
+# `machine` (a machine-staffed post may decide) or `human` (a person at the
+# approver's post must sign), and a class nobody writes takes the default.
+# organization:
+#   active: acme
+#   profiles:
+#     acme:
+#       mode: org
+#       mesh: {org: acme, unit: ops}
+#       posts:
+#         finance:
+#           description: 费用审核与报销
+#           principal: ceo
+#           approvals:
+#             default: human
+#             expense: machine
+
 # A2UI: the catalog the model draws interactive surfaces with.  `terminal` is
 # the shipped terminal catalog; a path names a custom JSON document (its
 # components must be among the terminal's ten).

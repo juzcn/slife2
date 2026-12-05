@@ -291,6 +291,22 @@ def test_a_claim_with_a_pid_the_kernel_cannot_hold_is_damage(pid: str) -> None:
         runtime.read_claim("alpha")
 
 
+def test_staffing_is_the_claims_read_and_damage_is_unknown() -> None:
+    """**No claim is unattended; a damaged claim is unknown, not empty.**
+
+    The signature path treats `unknown` as unattended (fail closed), but the
+    roster shows the difference: an unreadable claim is not a claim that said
+    "headless".
+    """
+    assert runtime.staffing_of("alpha") == runtime.STAFFING_UNATTENDED
+    runtime.write_claim(runtime.AgentClaim.now("alpha"))
+    assert runtime.staffing_of("alpha") == runtime.STAFFING_ATTENDED
+    runtime.write_claim(runtime.AgentClaim.now("alpha", headless=True))
+    assert runtime.staffing_of("alpha") == runtime.STAFFING_UNATTENDED
+    runtime.agent_claim_path("alpha").write_text("{ not json", encoding="utf-8")
+    assert runtime.staffing_of("alpha") == runtime.STAFFING_UNKNOWN
+
+
 # --- the client count the shared servers rest on ------------------------------
 
 

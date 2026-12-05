@@ -43,7 +43,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, TemplateError, select_autoescape
 
-from slife2.libs.host.config import Config, ConfigError
+from slife2.libs.host.config import Config, ConfigError, post_for
 from slife2.libs.host.paths import AGENTS_DOC, agents_doc
 from slife2.libs.host.runtime import read_claim
 from slife2.libs.host.subagents import SubagentSpec
@@ -262,5 +262,9 @@ def opening_messages(
             live.agent.system_prompt,
             agent_name=agent,
             headless=claim is None or claim.headless,
+            # **A subagent never reads this.**  The branch above is a
+            # subagent's whole prompt; a post is an agent's charter, and the
+            # user's rule is that subagents keep today's behavior.
+            post=post_for(live, agent),
         )
     return [Message(role="system", content=system)] if system else []

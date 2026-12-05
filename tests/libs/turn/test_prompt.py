@@ -10,12 +10,24 @@ a blank section.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from slife2.libs.host.config import ConfigError
-from slife2.libs.turn.prompt import render_instruction, render_system_prompt
+from slife2.libs.host.config import (
+    ConfigError,
+    OrganizationSettings,
+    PostSettings,
+    ProfileSettings,
+    default_config,
+)
+from slife2.libs.host.subagents import SubagentSpec
+from slife2.libs.turn.prompt import (
+    opening_messages,
+    render_instruction,
+    render_system_prompt,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -106,3 +118,67 @@ def test_an_instruction_template_that_asks_for_the_guide_is_refused(
 
     with pytest.raises(ConfigError, match="render_system_prompt"):
         render_instruction(template)
+
+
+def test_a_post_charter_is_rendered_into_the_system_prompt(
+    isolated_runtime: Path,
+) -> None:
+    post = PostSettings(
+        description="the finance post",
+        principal="ceo",
+        approvals={"default": "human", "expense": "machine"},
+    )
+
+    prompt = render_system_prompt(None, agent_name="jack", post=post)
+
+    assert "the finance post" in prompt
+    assert 'Your principal is "ceo"' in prompt
+    assert "expense=machine" in prompt
+    assert "default=human" in prompt
+
+
+def test_without_a_post_the_prompt_has_no_charter(isolated_runtime: Path) -> None:
+    """The classic profile's prompt is the one every existing agent reads."""
+    prompt = render_system_prompt(None, agent_name="jack")
+
+    assert "Your principal" not in prompt
+    assert "Approval rules" not in prompt
+
+
+def _org_config(agent: str, description: str):
+    return replace(
+        default_config(),
+        organization=OrganizationSettings(
+            active="acme",
+            profiles={
+                "acme": ProfileSettings(
+                    mode="org",
+                    posts={agent: PostSettings(description=description)},
+                )
+            },
+        ),
+    )
+
+
+def test_an_agents_opening_prompt_carries_its_post(isolated_runtime: Path) -> None:
+    live = _org_config("jack", "the release post")
+
+    messages = opening_messages("jack", "", live, SubagentSpec())
+
+    assert messages
+    assert "the release post" in messages[0].content
+
+
+def test_a_subagent_never_reads_a_post(isolated_runtime: Path) -> None:
+    """**A subagent keeps today's prompt**, even when a post has its name.
+
+    The post is a top-level agent's charter; a subagent's prompt is the shipped
+    `subagent.j2`, and the name collision must not leak the charter into it.
+    """
+    live = _org_config("researcher", "A POST FOR THE SUBAGENT")
+
+    messages = opening_messages("jack", "researcher", live, SubagentSpec(role="research"))
+
+    assert messages
+    assert "A POST FOR THE SUBAGENT" not in messages[0].content
+    assert "research" in messages[0].content

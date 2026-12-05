@@ -94,6 +94,8 @@ from a2a_over_mqtt.protocol import (
     REPLY_SUBMITTED,
     REPLY_TEXT,
 )
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.properties import Properties
 from paho.mqtt.subscribeoptions import SubscribeOptions
 
 import slife2.helpers.timeouts as _T
@@ -127,6 +129,14 @@ _MAX_INFLIGHT = 16
 #: our own card from a same-named twin's (see ``A2AMesh.__init__``).  The SDK's
 #: ``build_card`` nests extensions under ``capabilities.extensions``.
 _INSTANCE_EXT = "instance"
+#: The card extension key holding whether a person is at this post.  It rides
+#: in the retained card payload, not a PUBLISH user property: a retained user
+#: property is not what a broker is obliged to replay, and the card is.
+_STAFFING_EXT = "slife2/staffing"
+#: What a card says when its post has no charter — the word every card carried
+#: before `organization:` existed, kept for the classic profile and for peers
+#: from another implementation.
+DEFAULT_CARD_DESCRIPTION = "slife agent — A2A mesh peer"
 #: The profile's identifier alphabet for org/unit/agent ids.  A name outside
 #: it cannot be a topic segment or an MQTT client id, so `connect` refuses it
 #: before dialling rather than letting the broker answer with a lesser error.
@@ -239,6 +249,12 @@ class AgentCard:
     agent_name: AgentName
     status: str = "idle"  # "online" or "offline"
     presence_assumed: bool = False
+    #: What the post is, from its charter; empty when it has none and the
+    #: default description is what the card carried.
+    description: str = ""
+    #: "attended" or "unattended" when the card says; empty when it does not.
+    #: This is the fact a requester reads to know whether the post can sign.
+    staffing: str = ""
 
 
 def format_presence_line(card: AgentCard, event: str) -> str | None:
@@ -598,13 +614,22 @@ class MeshResponder(Responder):
 
 
 class _PresencePeer:
-    __slots__ = ("name", "status", "presence_assumed")
+    __slots__ = ("name", "status", "presence_assumed", "description", "staffing")
 
-    def __init__(self, name: str, status: str, presence_assumed: bool = False) -> None:
+    def __init__(
+        self,
+        name: str,
+        status: str,
+        presence_assumed: bool = False,
+        description: str = "",
+        staffing: str = "",
+    ) -> None:
         self.name = name
         self.status = status  # "online" | "offline"
         #: Whether `status` came from an absent `a2a-status` property.
         self.presence_assumed = presence_assumed
+        self.description = description
+        self.staffing = staffing
 
 
 def _presence_status(props) -> tuple[str, bool]:
@@ -639,6 +664,22 @@ def _card_instance(data: dict | None) -> str:
     for ext in caps.get("extensions") or []:
         if isinstance(ext, dict) and ext.get(_INSTANCE_EXT):
             return str(ext[_INSTANCE_EXT])
+    return ""
+
+
+def _card_staffing(data: dict | None) -> str:
+    """The staffing extension a card carries — ``""`` when it carries none.
+
+    An absent value is not ``unattended``: a peer from another implementation
+    never writes the extension, and reading its silence as "no person" would
+    turn a fact this build publishes into a verdict about somebody else's.
+    """
+    caps = (data or {}).get("capabilities")
+    if not isinstance(caps, dict):
+        return ""
+    for ext in caps.get("extensions") or []:
+        if isinstance(ext, dict) and _STAFFING_EXT in ext:
+            return str(ext[_STAFFING_EXT] or "")
     return ""
 
 
@@ -719,7 +760,15 @@ class A2AMesh:
     :meth:`list_agents`, :meth:`task_response`.
     """
 
-    def __init__(self, config: A2ASettings, agent: str, *, subagent: str = "") -> None:
+    def __init__(
+        self,
+        config: A2ASettings,
+        agent: str,
+        *,
+        subagent: str = "",
+        description: str = DEFAULT_CARD_DESCRIPTION,
+        staffing: str = "",
+    ) -> None:
         """*agent* and *subagent* are the conversation id this mesh is one member of.
 
         **The whole id, because a member is the second half of one.**  The name
@@ -728,6 +777,10 @@ class A2AMesh:
         its in-flight table belongs to: a member's bridges are its own, so two
         subagents (or a subagent and its maker) never share one.  Empty for an
         agent's own mesh, which is every caller but the local network's.
+
+        **`description` and `staffing` are the post's, and only the remote
+        network passes them.**  A subagent is not a post and keeps the card it
+        always had: the default description and no staffing extension.
         """
         self._config = config
         self._topics = TopicSpace(
@@ -745,13 +798,16 @@ class A2AMesh:
         #: what it must not do.  A fresh id per mesh, so a predecessor's
         #: retained card is never mistaken for our own.
         self._instance = uuid.uuid4().hex
+        extensions = [{_INSTANCE_EXT: self._instance}]
+        if staffing:
+            extensions.append({_STAFFING_EXT: staffing})
         self._card = build_card(
             name=self.agent_name,
-            description="slife agent — A2A mesh peer",
+            description=description,
             url=f"mqtt://{config.broker_host}:{config.broker_port}",
             input_modes=["text/plain"],
             output_modes=["text/plain"],
-            extensions=[{_INSTANCE_EXT: self._instance}],
+            extensions=extensions,
         )
         #: Inbound tasks awaiting a result — in memory, per mesh.  A restart
         #: starts empty: the bridge died with the process, so there is nothing
@@ -1367,15 +1423,26 @@ class A2AMesh:
                 )
             logger.debug("a2a_presence_card_deleted agent=%s", agent_id)
             return
+        data = _decode_payload(msg)
+        description = str((data or {}).get("description") or "")
+        staffing = _card_staffing(data)
         status, assumed = _presence_status(msg.properties)
         prev = self._peers.get(agent_id)
-        if (
-            prev is not None
-            and prev.status == status
-            and prev.presence_assumed == assumed
-        ):
-            return  # no transition → no event
-        self._peers[agent_id] = _PresencePeer(agent_id, status, assumed)
+        # **A card refresh is not a presence transition.**  The description and
+        # staffing can change while the status does not (a charter edit, a
+        # window handing the same name to a headless instance); the cache takes
+        # them, but a line saying "online" again would be a heartbeat dressed
+        # as news.
+        changed = (
+            prev is None
+            or prev.status != status
+            or prev.presence_assumed != assumed
+        )
+        self._peers[agent_id] = _PresencePeer(
+            agent_id, status, assumed, description, staffing
+        )
+        if not changed:
+            return
         if prev is None and status == "offline":
             # A cold retained offline card — the peer was already gone BEFORE
             # we subscribed (mosquitto re-sends every retained card on
@@ -1391,6 +1458,8 @@ class A2AMesh:
                 agent_name=AgentName(agent_id),
                 status=status,
                 presence_assumed=assumed,
+                description=description,
+                staffing=staffing,
             ),
             event,
         )
@@ -2339,6 +2408,8 @@ class A2AMesh:
             AgentCard(
                 agent_name=AgentName(self.agent_name),
                 status=self.status,
+                description=str(self._card.get("description") or ""),
+                staffing=_card_staffing(self._card),
             )
         ]
         for peer in sorted(self._peers.values(), key=lambda p: p.name):
@@ -2347,9 +2418,62 @@ class A2AMesh:
                     agent_name=AgentName(peer.name),
                     status=peer.status,
                     presence_assumed=peer.presence_assumed,
+                    description=peer.description,
+                    staffing=peer.staffing,
                 )
             )
         return cards
+
+    def refresh_card(self, *, description: str, staffing: str) -> bool:
+        """Update the card's post facts; True when anything changed.
+
+        **The card is a payload, not a connection setting.**  A charter edit or
+        a window handing the same name to a headless instance changes neither
+        the broker nor the namespace, so the mesh is not rebuilt: the card the
+        responder publishes on its next connect is updated here, and a live
+        connection republishes it (`republish_card`).
+        """
+        before = (
+            str(self._card.get("description") or ""),
+            _card_staffing(self._card),
+        )
+        caps = self._card.setdefault("capabilities", {})
+        extensions = [
+            ext
+            for ext in caps.get("extensions") or []
+            if not (isinstance(ext, dict) and _STAFFING_EXT in ext)
+        ]
+        if staffing:
+            extensions.append({_STAFFING_EXT: staffing})
+        self._card["description"] = description
+        caps["extensions"] = extensions
+        # The SDK responder holds this same dict; keeping its reference in step
+        # is what makes a reconnect publish the new card.
+        self._responder._card = self._card
+        return before != (description, staffing)
+
+    async def republish_card(self) -> None:
+        """Publish the current card online, if this mesh is connected.
+
+        The LWT was fixed at connect and cannot be rewritten, so a departing
+        card may still carry the staffing of the moment it joined.  Presence —
+        offline — is the authoritative fact; the card's staffing is a hint
+        while the post is online.
+        """
+        if self._outbound is None or not self._connected:
+            return
+        props = Properties(PacketTypes.PUBLISH)
+        props.UserProperty = [
+            ("a2a-status", "online"),
+            ("a2a-status-source", "agent"),
+        ]
+        await self._outbound.publish(
+            self._topics.discovery(self.agent_name),
+            json.dumps(self._card),
+            qos=1,
+            retain=True,
+            properties=props,
+        )
 
     def open_tasks(self) -> list[dict]:
         """**Everything this conversation still has open**, both ways, oldest first.

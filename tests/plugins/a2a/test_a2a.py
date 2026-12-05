@@ -377,6 +377,54 @@ def test_presence_defaults_to_online_when_the_card_carries_none() -> None:
     )
 
 
+def test_a_card_carries_the_post_description_and_staffing() -> None:
+    """The card is where a peer reads what a post is and whether a person is there."""
+    from slife2.plugins.a2a.mesh import A2AMesh
+
+    mesh = A2AMesh(
+        settings(),
+        AGENT,
+        description="the release post",
+        staffing="attended",
+    )
+
+    own = mesh.list_agents()[0]
+    assert own.description == "the release post"
+    assert own.staffing == "attended"
+    assert {"slife2/staffing": "attended"} in mesh._card["capabilities"]["extensions"]
+
+
+def test_a_peer_card_is_read_for_description_and_staffing() -> None:
+    from slife2.plugins.a2a.mesh import A2AMesh
+
+    mesh = A2AMesh(settings(), AGENT)
+    payload = json.dumps(
+        {
+            "name": PEER,
+            "description": "the approval post",
+            "capabilities": {"extensions": [{"slife2/staffing": "attended"}]},
+        }
+    ).encode()
+    topic = f"$a2a/v1/discovery/{mesh._topics.org}/{mesh._topics.unit}/{PEER}"
+
+    mesh._handle_discovery(FakeMessage(topic, payload, "online"))
+
+    peer = [card for card in mesh.list_agents() if card.agent_name == PEER][0]
+    assert peer.description == "the approval post"
+    assert peer.staffing == "attended"
+
+
+def test_a_card_refresh_updates_the_roster_and_says_when_it_changed() -> None:
+    from slife2.plugins.a2a.mesh import A2AMesh
+
+    mesh = A2AMesh(settings(), AGENT, staffing="unattended")
+
+    assert mesh.refresh_card(description="the post", staffing="attended") is True
+    assert mesh.refresh_card(description="the post", staffing="attended") is False
+    own = mesh.list_agents()[0]
+    assert (own.description, own.staffing) == ("the post", "attended")
+
+
 def test_the_instance_id_is_read_out_of_the_nested_card() -> None:
     card = {"capabilities": {"extensions": [{"instance": "abc123"}]}}
     assert _card_instance(card) == "abc123"
@@ -2595,6 +2643,45 @@ async def test_the_roster_says_why_it_is_short_when_it_is() -> None:
     assert "broker" not in data
     # Its own card is always first, from the cache and never by dialling.
     assert data["agents"] == [{"agent_name": AGENT, "status": "offline"}]
+
+
+@pytest.mark.asyncio
+async def test_the_roster_carries_post_facts_only_in_org_mode() -> None:
+    """**A classic profile's roster is the shape it always had.**
+
+    The post description and staffing are the organization model's; the same
+    machine without `organization:` must keep the row a model already knows.
+    """
+    from slife2.libs.host.config import (
+        OrganizationSettings,
+        PostSettings,
+        ProfileSettings,
+    )
+
+    config = default_config()
+    object.__setattr__(config, "peer_agent", settings())
+    object.__setattr__(
+        config,
+        "organization",
+        OrganizationSettings(
+            active="acme",
+            profiles={
+                "acme": ProfileSettings(
+                    mode="org",
+                    posts={AGENT: PostSettings(description="the release post")},
+                )
+            },
+        ),
+    )
+
+    async with Client(build_server(source=lambda: config, connecting=False)) as client:
+        answer = await client.call_tool(PEER_LIST, {}, meta=conversation_meta(AGENT))
+
+    own = answer.data["agents"][0]
+    assert own["agent_name"] == AGENT
+    assert own["description"] == "the release post"
+    # No claim in this home: nobody is holding the post.
+    assert own["staffing"] == "unattended"
 
 
 # ── the window's call, which is what puts an agent on the mesh ──────────────

@@ -740,6 +740,63 @@ def test_the_broker_flag_is_parsed_and_reaches_the_environment(
     assert os.environ[A2A_BROKER_ENV_VAR] == "broker.example:2883"
 
 
+def test_the_org_flag_is_parsed_and_reaches_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`--org` travels the way `--a2a-broker` does: a profile can name the mesh
+    namespace, and the plugin that dials is a process this one may not start."""
+    import os
+
+    from slife2.libs.host.config import ORG_ENV_VAR
+
+    monkeypatch.setenv(ORG_ENV_VAR, "")
+
+    assert _parse_args([]).org is None
+
+    _parse_args(["--org", "acme"])
+    assert os.environ[ORG_ENV_VAR] == "acme"
+
+
+def test_an_org_profile_a_running_server_was_not_started_with_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A profile reaches the prompt and the mesh, so it needs servers this
+    command started — the same rule `--a2a-broker` follows for the mesh alone."""
+    from slife2.libs.host import launcher
+    from slife2.libs.host.config import OrganizationSettings, ProfileSettings
+    from slife2.libs.host.launcher import Outcome, ServerSpec, Status
+
+    spec = ServerSpec(
+        name="peer-agent",
+        module="slife2.plugins.a2a.server",
+        url="http://127.0.0.1:24040/mcp",
+        host="127.0.0.1",
+        port=24040,
+        expected_name=A2A_SERVER_NAME,
+        expected_tool="join",
+    )
+    monkeypatch.setattr(
+        launcher, "ensure_all", lambda *_a, **_k: iter([Outcome(spec, Status.RUNNING)])
+    )
+    config = default_config()
+    object.__setattr__(
+        config,
+        "organization",
+        OrganizationSettings(
+            active="acme",
+            profiles={"acme": ProfileSettings(mode="org")},
+            overridden=True,
+        ),
+    )
+
+    code = slife2._ensure(config, config_path=None)
+
+    assert code == 2
+    said = capsys.readouterr().err
+    assert "--org acme" in said
+    assert "slife2 down" in said
+
+
 def test_a_broker_the_running_mesh_was_not_started_on_is_refused(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
