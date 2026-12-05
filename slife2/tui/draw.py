@@ -32,6 +32,7 @@ from typing import assert_never
 
 from slife2.libs.harness import notes
 from slife2.libs.turn.events import (
+    ApprovalDelegated,
     MessageCutIn,
     SurfaceRequested,
     TextDelta,
@@ -119,7 +120,8 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
         ):
             chat.add_tool_end(call_id, ok, preview_text, chars, elapsed)
         case (
-            ToolApprovalRequested()
+            ApprovalDelegated()
+            | ToolApprovalRequested()
             | SurfaceRequested()
             | ToolsCounted()
             | UsageReported()

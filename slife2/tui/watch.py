@@ -41,6 +41,7 @@ from textual.worker import Worker
 
 from slife2.libs.harness.i18n import t
 from slife2.libs.turn.events import (
+    ApprovalDelegated,
     MessageCutIn,
     SurfaceRequested,
     TextDelta,
@@ -278,6 +279,10 @@ class WatchScreen(SlifeScreen):
                 # A watched turn runs unattended (`watched=False`), so the loop
                 # emits none.  Drawing nothing is the right answer for one that
                 # arrived anyway: the person watching cannot answer it.
+                return
+            case ApprovalDelegated():
+                # A watcher is read-only and is not the post being asked; the
+                # wait belongs on the window whose conversation asked.
                 return
             case SurfaceRequested():
                 # The same rule as an approval.  A watcher is read-only; a
