@@ -327,6 +327,37 @@ def test_a_post_change_is_drawn_as_a_role_line() -> None:
     assert format_presence_line(left, "post") == "⚑ jill leaves its post"
 
 
+@pytest.mark.asyncio
+async def test_a_classic_agent_ignores_a_peer_post_change(window) -> None:
+    """**A role change belongs to the organization, not every peer.**  A
+    classic run has no posts and no delegated approvals, so the line is not
+    drawn in its window; the card is still cached for the roster."""
+    session = wired(window=window)
+    session.mesh.on_agent_change(
+        AgentCard(agent_name=AgentName(PEER), status="online", post="coder"),
+        "post",
+    )
+    await drain_until_idle(session, window=window)
+    assert window.noted == []
+
+
+@pytest.mark.asyncio
+async def test_an_org_agent_draws_a_peer_post_change(window) -> None:
+    """The member's window gets the line, because it names the role it may
+    approve through."""
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(AgentClaim.now(AGENT, post="reviewer", post_profile="dev"))
+    session = wired(window=window)
+    session.mesh.on_agent_change(
+        AgentCard(agent_name=AgentName(PEER), status="online", post="coder"),
+        "post",
+    )
+    await drain_until_idle(session, window=window)
+    assert window.noted
+    assert "takes the post coder" in window.noted[-1]["text"]
+
+
 # ── the small readers the driver is built out of ────────────────────────────
 
 

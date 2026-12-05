@@ -73,7 +73,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NewType
@@ -1035,6 +1035,11 @@ class A2AMesh:
         )
 
         self._outbound: aiomqtt.Client | None = None
+        #: **The roster's writer, when the plugin has one.**  The mesh owns the
+        #: cards and the agent server renders the prompt; the callback is how
+        #: the staffing snapshot reaches that other process.  A no-op keeps
+        #: the mesh usable in tests that never wire a server.
+        self.on_roster: Callable[[], None] = lambda: None
         self._connected = False
         self._closing = False
         #: Whether the teardown in force is the first half of a rebuild
@@ -1167,6 +1172,10 @@ class A2AMesh:
                 self._responder_ready.wait(),
                 timeout=_T.timeouts.deliver.mqtt_connect,
             )
+            # The own card is published by the responder above; write the
+            # staffing snapshot now, before any peer card arrives, so a
+            # prompt rendered right after the join sees this post staffed.
+            self.on_roster()
         except TimeoutError:
             await self.disconnect()
             raise RuntimeError(
@@ -1660,6 +1669,11 @@ class A2AMesh:
         self._peers[agent_id] = _PresencePeer(
             agent_id, status, assumed, description, staffing, post
         )
+        # **The roster is written on every card, not only transitions.**  A
+        # cold retained offline card is cached and never announced, but it is
+        # still a post somebody holds (or held); the prompt's staffing
+        # sentence reads the cache, so the file follows the cache.
+        self.on_roster()
         if post_changed:
             self.on_agent_change(
                 AgentCard(
@@ -2743,6 +2757,7 @@ class A2AMesh:
         # The SDK responder holds this same dict; keeping its reference in step
         # is what makes a reconnect publish the new card.
         self._responder._card = self._card
+        self.on_roster()
         return before != (description, staffing, post)
 
     async def republish_card(self) -> None:

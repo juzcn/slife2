@@ -171,6 +171,35 @@ def test_an_agents_opening_prompt_carries_its_post(isolated_runtime: Path) -> No
     assert "the release post" in messages[0].content
 
 
+def test_the_prompt_carries_the_organizations_staffing(isolated_runtime: Path) -> None:
+    """**The staffing snapshot is a prompt fact, not a tool call.**
+
+    A leader has to know whether every post has somebody on duty before it can
+    distribute work; the sentence names the holders and what is still waiting.
+    """
+    from slife2.libs.host import organization_doc
+
+    live = _org_config("jack", "the release post")
+    organization_doc.write_roster(
+        "default",
+        "default",
+        "acme",
+        {
+            "release": {"agent": "jack", "status": "online"},
+            "open": {"agent": "", "status": "unfilled"},
+        },
+    )
+
+    messages = opening_messages("jack", "", live, SubagentSpec())
+
+    assert messages
+    prompt = messages[0].content
+    assert "The organization's posts:" in prompt
+    assert "jack (online)" in prompt
+    assert "unfilled" in prompt
+    assert "Waiting for: open" in prompt
+
+
 def test_a_subagent_never_reads_a_post(isolated_runtime: Path) -> None:
     """**A subagent keeps today's prompt**, even when a post has its name.
 

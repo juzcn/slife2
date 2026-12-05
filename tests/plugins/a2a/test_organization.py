@@ -275,6 +275,11 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
             )
         ).data
         taken_claim = read_claim(AGENT)
+        listed_after = (
+            await client.call_tool(
+                "organization_list", {}, meta=conversation_meta(AGENT)
+            )
+        ).data
         left = (
             await client.call_tool(
                 "peer_agent_leave_post", {}, meta=conversation_meta(AGENT)
@@ -295,6 +300,27 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
     posts = after_set.organization.profiles["dev"].posts
     assert "reviewer" in posts
     assert posts["reviewer"].description == "reads the patch"
+
+    # **Which posts are filled, and by whom.**  The taken post maps to this
+    # agent's own card; the one nobody took is `unfilled`, not absent.
+    assert listed_after["holders"]["finance"] == {
+        "agent": AGENT,
+        "status": "online",
+    }
+    assert listed_after["holders"]["reviewer"] == {
+        "agent": "",
+        "status": "unfilled",
+    }
+    # The leader's question in one field: not everybody is on duty yet.
+    assert listed_after["staffed"] is False
+    assert listed_after["waiting_for"] == ["reviewer"]
+
+    # The plugin wrote the snapshot the agent server's prompt reads: this
+    # run's post is online, the other one is waiting.
+    roster = organization_doc.read_roster("acme", "eng", "dev")
+    assert roster is not None
+    assert roster["posts"]["finance"] == {"agent": AGENT, "status": "online"}
+    assert roster["posts"]["reviewer"] == {"agent": "", "status": "unfilled"}
 
     assert taken == {
         "agent": AGENT,

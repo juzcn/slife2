@@ -251,6 +251,14 @@ class Loop:
     #: without rebuilding a prompt that has not changed.
     post: str = ""
     post_profile: str = ""
+    #: When the staffing snapshot this conversation's prompt was rendered from
+    #: last changed.  A peer taking or leaving a post rewrites the snapshot;
+    #: the next turn re-renders the prompt's staffing sentence, without
+    #: rebuilding a prompt whose organization has not moved.
+    roster_stamp: tuple[int, int] | None = None
+    #: The mesh namespace the taken profile meets in, kept so a turn with no
+    #: post change can stat the snapshot without reading the config again.
+    staffing_mesh: tuple[str, str] | None = None
     #: Which turns of the log `messages` is made of, in order — the agent's copy
     #: of the live-context list the store persists.  Held here rather than read
     #: per turn because it *is* the in-memory state: `rebuild` is handed it and

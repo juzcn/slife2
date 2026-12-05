@@ -4249,6 +4249,53 @@ async def test_leaving_a_post_mid_run_re_renders_the_system_prompt(
     assert "the approval post" not in system_prompt(1)
 
 
+@pytest.mark.asyncio
+async def test_a_staffing_snapshot_reaches_the_prompt_and_refreshes(
+    context, hub
+) -> None:
+    """**The prompt's staffing sentence follows the mesh's snapshot.**
+
+    The first turn reads the file the peer plugin wrote; a peer clocks in, the
+    plugin rewrites it, and the next turn re-renders the sentence — without the
+    model calling a tool.
+    """
+    from slife2.libs.host import organization_doc
+
+    backend = FakeBackend(
+        ScriptedTurn(result=StreamChatResult(text="one")),
+        ScriptedTurn(result=StreamChatResult(text="two")),
+    )
+    server = build_server(
+        _org_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    organization_doc.write_roster(
+        "default",
+        "default",
+        "acme",
+        {"approver": {"agent": "", "status": "unfilled"}},
+    )
+
+    await send(server, "one", watched=True)
+    organization_doc.write_roster(
+        "default",
+        "default",
+        "acme",
+        {"approver": {"agent": DEFAULT_AGENT, "status": "online"}},
+    )
+    await send(server, "two", watched=True)
+
+    def system_prompt(call: int) -> str:
+        return "\n".join(
+            message.content
+            for message in backend.calls[call][0]
+            if message.role == "system"
+        )
+
+    assert "unfilled" in system_prompt(0)
+    assert f"{DEFAULT_AGENT} (online)" in system_prompt(1)
+    assert "unfilled" not in system_prompt(1)
+
+
 class FakeA2A:
     """The a2a server's private approval call, answered by the test."""
 

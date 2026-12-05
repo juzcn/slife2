@@ -58,6 +58,7 @@ from slife2.libs.harness.async_tasks import (
 )
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.harness.handover import DeliveryFailed, hand_over
+from slife2.libs.host import organization_doc
 from slife2.libs.host.config import Config
 from slife2.libs.host.paths import home, subagent_file
 from slife2.libs.host.runtime import STAFFING_ATTENDED, post_of, staffing_of
@@ -106,6 +107,7 @@ from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall, Usage
 from slife2.libs.turn.prompt import (
     opening_messages,
+    organization_namespace,
 )
 from slife2.libs.turn.runtime import (
     ModelRef,
@@ -807,6 +809,20 @@ class AgentCore:
         # **The role is the claim's, and the prompt is rendered from it now.**
         # A subagent is never a post, so its pair is empty.
         post_name, post_profile = ("", "") if subagent else post_of(agent)
+        # **The prompt's staffing sentence is a snapshot**, and its stamp is
+        # how the next turn knows a peer has taken or left a post.  The
+        # namespace is kept on the loop so an unchanged turn re-reads no
+        # config: only the snapshot's stat is taken.
+        staffing_mesh = (
+            organization_namespace(live, post_profile)
+            if not subagent and post_profile
+            else None
+        )
+        roster_stamp = (
+            organization_doc.roster_stamp(*staffing_mesh, post_profile)
+            if staffing_mesh is not None
+            else None
+        )
         messages = opening_messages(agent, subagent, live, spec)
         loop = Loop(
             agent=agent,
@@ -835,6 +851,8 @@ class AgentCore:
             # prompt was rendered classic, and a subagent is never a post.
             post=post_name,
             post_profile=post_profile,
+            roster_stamp=roster_stamp,
+            staffing_mesh=staffing_mesh,
             org_mode="classic" if subagent else ("org" if post_name else "classic"),
             messages=messages,
             lock=asyncio.Lock(),
@@ -1506,12 +1524,28 @@ class AgentCore:
         # with no change re-reads nothing.
         if not loop.subagent:
             post_name, post_profile = post_of(loop.agent)
-            if (post_name, post_profile) != (loop.post, loop.post_profile):
-                loop.post, loop.post_profile = post_name, post_profile
-                loop.org_mode = "org" if post_name else "classic"
-                refreshed = opening_messages(
-                    loop.agent, "", self.current(), SubagentSpec()
+            changed = (post_name, post_profile) != (loop.post, loop.post_profile)
+            stamp = loop.roster_stamp
+            if not changed and loop.staffing_mesh is not None:
+                stamp = organization_doc.roster_stamp(
+                    *loop.staffing_mesh, loop.post_profile
                 )
+            if changed or stamp != loop.roster_stamp:
+                # **The config is read only when the prompt must change.**  An
+                # unchanged turn stats the snapshot and nothing else; a
+                # take/leave or a peer's card change is what earns the read.
+                live = self.current()
+                loop.post, loop.post_profile = post_name, post_profile
+                loop.staffing_mesh = (
+                    organization_namespace(live, post_profile) if post_profile else None
+                )
+                loop.roster_stamp = (
+                    organization_doc.roster_stamp(*loop.staffing_mesh, post_profile)
+                    if loop.staffing_mesh is not None
+                    else None
+                )
+                loop.org_mode = "org" if post_name else "classic"
+                refreshed = opening_messages(loop.agent, "", live, SubagentSpec())
                 if refreshed:
                     if loop.messages and loop.messages[0].role == "system":
                         loop.messages[0] = refreshed[0]

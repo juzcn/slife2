@@ -208,6 +208,108 @@ def clear_cache(org: str, unit: str) -> bool:
     return True
 
 
+# ── the live staffing snapshot ─────────────────────────────────────────────
+#
+# The organization document says which posts *exist*; the roster says which of
+# them somebody is on duty for.  The peer plugin holds the mesh, the agent
+# server renders the prompt, and the two are different processes — so the
+# plugin writes this small snapshot beside the document cache and the prompt
+# reads it.  It is a hint with a timestamp, not configuration: a missing or
+# damaged file is "not known yet", never a refusal.
+
+ROSTER_SCHEMA = 1
+_ROSTER_KEYS = ("schema", "org", "unit", "profile", "updated_at", "posts")
+
+
+def roster_path(org: str, unit: str, profile: str) -> Path:
+    """Where one organization's current staffing is written."""
+    return (
+        runtime_dir()
+        / "organization"
+        / f"{digest(f'{org}\x00{unit}\x00{profile}')}-roster.json"
+    )
+
+
+def write_roster(
+    org: str,
+    unit: str,
+    profile: str,
+    posts: Mapping[str, Mapping[str, str]],
+) -> Path:
+    """Write the staffing snapshot atomically.
+
+    `posts` is the profile's whole catalog: a post with no online card is
+    `{"agent": "", "status": "unfilled"}`.  The prompt renders it directly, so
+    the shape is the reader's and the writer does not add keys the reader does
+    not use.
+    """
+    document = {
+        "schema": ROSTER_SCHEMA,
+        "org": org,
+        "unit": unit,
+        "profile": profile,
+        "updated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "posts": posts,
+    }
+    payload = json.dumps(
+        document, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    path = roster_path(org, unit, profile)
+    tmp = stage(path, payload.decode("utf-8"))
+    try:
+        replace_file(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def read_roster(org: str, unit: str, profile: str) -> dict[str, Any] | None:
+    """The staffing snapshot, or None when the plugin has not written one."""
+    path = roster_path(org, unit, profile)
+    try:
+        payload = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise DocumentError(f"{path}: cannot be read: {exc}") from exc
+    where = f"{path} (the staffing snapshot for {org}/{unit} profile {profile})"
+    try:
+        document = json.loads(payload)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise DocumentError(f"{where}: not a JSON document: {exc}") from exc
+    if not isinstance(document, dict):
+        raise DocumentError(f"{where}: expected a mapping at the top level")
+    unknown = sorted(set(document) - set(_ROSTER_KEYS))
+    if unknown:
+        raise DocumentError(
+            f"{where}: unknown key(s) {', '.join(unknown)} — known keys are "
+            f"{', '.join(_ROSTER_KEYS)}"
+        )
+    if document.get("schema") != ROSTER_SCHEMA:
+        raise DocumentError(
+            f"{where}: schema {document.get('schema')!r} is not the one this "
+            f"build reads ({ROSTER_SCHEMA})"
+        )
+    if not isinstance(document.get("posts"), dict):
+        raise DocumentError(f"{where}: `posts` must be a mapping")
+    return document
+
+
+def roster_stamp(org: str, unit: str, profile: str) -> tuple[int, int] | None:
+    """The snapshot's `(mtime_ns, size)`, or None when it is not there.
+
+    The agent server's prompt re-render is keyed on this: the plugin rewrites
+    the file when a card changes, and the next turn renders the staffing
+    sentence again without the model asking for it.
+    """
+    try:
+        stat = roster_path(org, unit, profile).stat()
+    except FileNotFoundError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
 def fetch_retained(
     host: str, port: int, topic_name: str, *, timeout: float
 ) -> bytes | None:

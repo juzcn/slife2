@@ -900,6 +900,13 @@ def _wire(session: Session) -> None:
         # would otherwise hand to a window it does not have.
         if session.net is LOCAL:
             return
+        # **A role change is the organization's news, not every peer's.**  A
+        # classic run has no posts and no delegated `_approve`, so the line
+        # would name a role it cannot act on; the card is still cached for the
+        # roster, and `organization_list` is where an org member reads the
+        # holders.
+        if event == "post" and not post_of(session.agent)[0]:
+            return
         text = format_presence_line(card, event)
         if text is None:
             return
@@ -2030,6 +2037,58 @@ def build_server(
         with in_home(root):
             await _drain(session, live(), window_client, agent_client)
 
+    def write_roster_for(session: Session) -> None:
+        """Write the staffing snapshot the prompt reads.
+
+        **One writer per session, called from the mesh's card events.**  The
+        config is the session's home's, because the mesh callbacks run outside
+        any call's home; the namespace is the taken profile's, because that is
+        the mesh the cards are from.  A missing profile or a broker-down config
+        leaves the last snapshot alone: this is a hint, not the session's
+        authority.
+        """
+        if session.net is not REMOTE:
+            return
+        try:
+            with in_home(session.root):
+                config = live()
+                post_name, post_profile = post_of(session.agent)
+                if not post_name:
+                    return
+                profile = config.organization.profiles.get(post_profile)
+                if profile is None:
+                    return
+                settings = settings_for(session.agent)
+                held = {
+                    card.post: card for card in session.mesh.list_agents() if card.post
+                }
+                posts = {
+                    safe_name(name): (
+                        {
+                            "agent": safe_name(held[name].agent_name),
+                            "status": safe_name(held[name].status),
+                        }
+                        if name in held
+                        else {"agent": "", "status": "unfilled"}
+                    )
+                    for name in profile.posts
+                }
+                organization_doc.write_roster(
+                    settings.org, settings.unit, post_profile, posts
+                )
+        except (ConfigError, OSError) as exc:
+            logger.warning(
+                "the staffing snapshot for %s could not be written: %s",
+                session.agent,
+                exc,
+            )
+        except Exception as exc:  # noqa: BLE001 - a snapshot, not the session's authority
+            logger.warning(
+                "the staffing snapshot for %s could not be built: %s",
+                session.agent,
+                exc,
+            )
+
     def session_of(agent: str, subagent: str = "", root: Path | None = None) -> Session:
         """This member's mesh, built on first use and kept.
 
@@ -2083,6 +2142,7 @@ def build_server(
                     ),
                 )
             _wire(found)
+            found.mesh.on_roster = lambda: write_roster_for(found)
             found.writer = asyncio.create_task(writer_in(where, found))
             sessions[key] = found
         return found
@@ -3182,8 +3242,9 @@ def build_server(
             name=ORGANIZATION_LIST,
             description=(
                 "List the organizations this home knows: one profile is one "
-                "organization, with its mesh and its posts, and the one this "
-                "run holds. The run picks one with `--post post.profile` or "
+                "organization, with its mesh, its posts, and — for the "
+                "organization this run holds — which posts are filled and by "
+                "whom. The run picks one with `--post post.profile` or "
                 "`peer_agent_take_post`."
             ),
             meta=FOR_THE_MODEL,
@@ -3193,6 +3254,39 @@ def build_server(
             organization = config.organization
             agent, mine = speaker(ctx)
             post_name, post_profile = ("", "") if mine else post_of(agent)
+            # **The roster is the taken organization's**, because a profile's
+            # posts meet in that profile's mesh.  `status: unfilled` is the
+            # catalog's answer, not a guess: the cards carry the post each
+            # agent took, and a post no card names has no holder.
+            holders: dict[str, dict[str, str]] = {}
+            roster_note = ""
+            if post_name:
+                profile = organization.profiles.get(post_profile)
+                if profile is not None:
+                    session = session_of(agent, mine)
+                    held = {
+                        card.post: card
+                        for card in session.mesh.list_agents()
+                        if card.post
+                    }
+                    holders = {
+                        name: (
+                            {
+                                "agent": safe_name(held[name].agent_name),
+                                "status": safe_name(held[name].status),
+                            }
+                            if name in held
+                            else {"agent": "", "status": "unfilled"}
+                        )
+                        for name in profile.posts
+                    }
+                    if not session.mesh.is_connected:
+                        roster_note = (
+                            "the mesh is not connected; holders are the last "
+                            "cards this process cached, and an unfilled post "
+                            "may still be held by an agent that has not "
+                            "published its card."
+                        )
             return {
                 "source": organization.source,
                 "publish": organization.publish,
@@ -3212,6 +3306,18 @@ def build_server(
                 },
                 "post": post_name,
                 "profile": post_profile,
+                "holders": holders,
+                # **What a leader waits on.**  A post is staffed when its
+                # holder's card is online; an offline holder is a role nobody
+                # is doing.  `waiting_for` is the catalog minus the staffed
+                # posts, in name order, so "can work be distributed?" is one
+                # field rather than a diff the model has to do.
+                "staffed": bool(holders)
+                and all(one["status"] == "online" for one in holders.values()),
+                "waiting_for": sorted(
+                    name for name, one in holders.items() if one["status"] != "online"
+                ),
+                "roster_note": roster_note,
             }
 
         @mcp.tool(

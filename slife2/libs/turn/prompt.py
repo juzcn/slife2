@@ -39,15 +39,20 @@ a format operation, not a parse.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, TemplateError, select_autoescape
 
+from slife2.libs.host import organization_doc
 from slife2.libs.host.config import Config, ConfigError, post_for
 from slife2.libs.host.paths import AGENTS_DOC, agents_doc
 from slife2.libs.host.runtime import read_claim
 from slife2.libs.host.subagents import SubagentSpec
 from slife2.libs.turn.messages import Message
+
+logger = logging.getLogger(__name__)
 
 #: Where the templates this distribution ships live.
 TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -204,6 +209,55 @@ def _render(template: str | Path | None, context: dict[str, object]) -> str:
         raise ConfigError(f"cannot render {path}: {exc}") from exc
 
 
+def organization_namespace(live: Config, post_profile: str) -> tuple[str, str] | None:
+    """The `{org}/{unit}` the taken profile meets in, or None without one."""
+    profile = live.organization.profiles.get(post_profile)
+    if profile is None:
+        return None
+    return (
+        profile.mesh.org or live.peer_agent.org,
+        profile.mesh.unit or live.peer_agent.unit,
+    )
+
+
+def staffing_snapshot(
+    live: Config, agent: str
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """The organization's posts and who is on duty for each, for the prompt.
+
+    **The plugin writes it, the prompt reads it.**  The roster lives with the
+    mesh; the agent server is another process, so the snapshot is a file under
+    the runtime directory (`organization_doc.write_roster`).  A missing or
+    damaged snapshot is "not known yet" — the prompt opens without a staffing
+    sentence rather than failing a turn over a hint — and the next turn reads
+    the file the plugin has since rewritten.
+    """
+    try:
+        claim = read_claim(agent)
+    except Exception:  # noqa: BLE001 - a hint, not the turn's authority
+        return None, []
+    if claim is None or not claim.post or not claim.post_profile:
+        return None, []
+    namespace = organization_namespace(live, claim.post_profile)
+    if namespace is None:
+        return None, []
+    org, unit = namespace
+    try:
+        roster = organization_doc.read_roster(org, unit, claim.post_profile)
+    except organization_doc.DocumentError as exc:
+        logger.warning("the staffing snapshot could not be read: %s", exc)
+        return None, []
+    if roster is None:
+        return None, []
+    posts = roster["posts"]
+    waiting = sorted(
+        name
+        for name, one in posts.items()
+        if not isinstance(one, dict) or one.get("status") != "online"
+    )
+    return posts, waiting
+
+
 def opening_messages(
     agent: str, subagent: str, live: Config, spec: SubagentSpec
 ) -> list[Message]:
@@ -258,6 +312,7 @@ def opening_messages(
         )
     else:
         claim = read_claim(agent)
+        staffing, waiting = staffing_snapshot(live, agent)
         system = render_system_prompt(
             live.agent.system_prompt,
             agent_name=agent,
@@ -271,5 +326,12 @@ def opening_messages(
                 if claim is not None
                 else None
             ),
+            # **The organization's staffing is a live fact**, so the prompt
+            # carries it: a leader decides whether work can be distributed
+            # without asking a tool, and a take/leave re-renders the sentence
+            # on the next turn (the agent server keys that on the snapshot's
+            # stamp).
+            staffing=staffing,
+            waiting=waiting,
         )
     return [Message(role="system", content=system)] if system else []

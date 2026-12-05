@@ -2152,9 +2152,14 @@ Rules specific to this system:
     another online card names it, and `join` makes the same check for a
     `--post` written into the claim before the process connected. **A post
     change is announced** (`⚑ jill takes the post coder`) even when presence is
-    not: who holds which role is the domain's shared fact, and an approval
-    names a post, so a peer that was not re-reading the roster learns it from
-    the line.
+    not: who holds which role is the organization's shared fact, and an
+    approval names a post, so a peer that holds a post learns it from the line
+    without re-reading the roster. **The line is the organization's**: a
+    classic run has no posts and no delegated `_approve`, so it caches the card
+    but is not told. `organization_list` answers what the line does not: every
+    post in the run's organization with its holder, or `unfilled`; `waiting_for`
+    is the posts nobody is on duty for, and `staffed` is true only when every
+    post has an online holder — the condition a leader gates work on.
 20. **An approval is a private task.**  The `_approve` gate calls
     `peer_agent_approval_request` — not model-facing — with the post, the
     call's id, name and arguments, and its class.  The plugin registers a
