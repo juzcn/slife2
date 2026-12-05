@@ -321,7 +321,9 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
 
     # The plugin wrote the snapshot the agent server's prompt reads: this
     # run's post is online, the other one is waiting.
-    roster = organization_doc.read_roster("127.0.0.1", broker.port, "acme", "eng", "dev")
+    roster = organization_doc.read_roster(
+        "127.0.0.1", broker.port, "acme", "eng", "dev"
+    )
     assert roster is not None
     assert roster["posts"]["finance"] == {"agent": AGENT, "status": "online"}
     assert roster["posts"]["reviewer"] == {"agent": "", "status": "unfilled"}

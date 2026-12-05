@@ -252,9 +252,7 @@ def staffing_snapshot(
         return None, []
     host, port, org, unit = domain
     try:
-        roster = organization_doc.read_roster(
-            host, port, org, unit, claim.post_profile
-        )
+        roster = organization_doc.read_roster(host, port, org, unit, claim.post_profile)
     except organization_doc.DocumentError as exc:
         logger.warning("the staffing snapshot could not be read: %s", exc)
         return None, []

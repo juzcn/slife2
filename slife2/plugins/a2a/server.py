@@ -2520,9 +2520,7 @@ def build_server(
         """
         logger.info("a2a_broker %s", ensure_broker(settings))
 
-    async def cache_organization_document(
-        message: Any, settings: A2ASettings
-    ) -> None:
+    async def cache_organization_document(message: Any, settings: A2ASettings) -> None:
         """Keep the domain's document cached where a config load can read it.
 
         **A message that is not a document this build reads is named and
@@ -2742,9 +2740,7 @@ def build_server(
             try:
                 config = load(root / DEFAULT_CONFIG_NAME)
             except (ConfigError, OSError) as exc:
-                logger.debug(
-                    "organization sync: %s is not readable now: %s", root, exc
-                )
+                logger.debug("organization sync: %s is not readable now: %s", root, exc)
                 complete = False
                 continue
             settings = config.peer_agent
