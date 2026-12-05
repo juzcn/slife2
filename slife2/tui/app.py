@@ -55,6 +55,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import sys
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -63,6 +64,7 @@ from typing import Any, TypeVar
 from fastmcp.exceptions import ToolError
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.driver import Driver
 from textual.message import Message as TextualMessage
 from textual.worker import Worker
 
@@ -257,6 +259,31 @@ def model_choices(rows: Sequence[Mapping[str, Any]]) -> list[ModelChoice]:
 _Choice = TypeVar("_Choice")
 
 
+def _windows_driver_class() -> type[Driver] | None:
+    """The Windows driver, with the kitty keyboard protocol popped at once.
+
+    **The protocol's enable is unconditional in Textual's Windows driver.**
+    VS Code's integrated terminal answers it with malformed key events, and a
+    terminal left in the mode after a hard kill then sends `CSI … u` reports
+    to the shell — the wall of gibberish on the command line.  This app does
+    not need the protocol: Shift+Enter reads the modifier from Win32
+    (`slife2.tui.widgets._shift_held`).  Popping it immediately keeps the
+    terminal out of the mode even when the process is killed before its
+    shutdown path runs.
+    """
+    if sys.platform != "win32":
+        return None
+    from textual.drivers.windows_driver import WindowsDriver
+
+    class _QuietWindowsDriver(WindowsDriver):
+        def start_application_mode(self) -> None:
+            super().start_application_mode()
+            self.write("\x1b[<u")
+            self.flush()
+
+    return _QuietWindowsDriver
+
+
 class SlifeApp(App[None]):
     """The conversation window."""
 
@@ -336,7 +363,7 @@ class SlifeApp(App[None]):
     ) -> None:
         # `App.__init__` takes no title, so it is assigned after the fact; the
         # attribute is reactive and the header picks it up.
-        super().__init__()
+        super().__init__(driver_class=_windows_driver_class())
         # **The stock widgets wear the window's palette.**  A surface's Inputs,
         # Selects and Buttons are Textual's own widgets, and their default CSS
         # reads the theme rather than `app.tcss`; registering the palette as a

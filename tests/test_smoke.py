@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import signal
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -1091,8 +1092,9 @@ def test_headless_reaches_the_driver_and_the_claim(
             seen["url"] = url
             seen.update(kwargs)
 
-        def run(self, *, headless: bool = False) -> None:
+        def run(self, *, headless: bool = False, mouse: bool = True) -> None:
             seen["ran"] = headless
+            seen["mouse"] = mouse
             seen["claim"] = read_claim(agent)
 
     monkeypatch.setattr(slife2, "_ensure", lambda config, config_path: 0)
@@ -1114,6 +1116,10 @@ def test_headless_reaches_the_driver_and_the_claim(
 
     assert code == 0
     assert seen["ran"] is True, "the driver was not told to write nothing"
+    assert seen["mouse"] is (sys.platform != "win32"), (
+        "mouse tracking is off on Windows: a terminal left in it after a hard "
+        "kill feeds the shell"
+    )
     assert "headless" not in seen, "the window is the same window"
     claim = seen["claim"]
     assert claim is not None, "no claim was written for the running instance"
@@ -1151,7 +1157,7 @@ def test_the_home_is_made_before_the_window_opens(
         def __init__(self, url: str, **kwargs: object) -> None:
             order.append("window")
 
-        def run(self, *, headless: bool = False) -> None:
+        def run(self, *, headless: bool = False, mouse: bool = True) -> None:
             pass
 
     monkeypatch.setattr(slife2, "_open_home", step("home"))
@@ -1200,7 +1206,7 @@ def test_a_catalogue_that_cannot_be_built_does_not_open_a_window(
         def __init__(self, url: str, **kwargs: object) -> None:
             opened.append(url)
 
-        def run(self, *, headless: bool = False) -> None:
+        def run(self, *, headless: bool = False, mouse: bool = True) -> None:
             pass
 
     monkeypatch.setattr(slife2, "_open_home", lambda: None)

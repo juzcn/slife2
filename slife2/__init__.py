@@ -1366,8 +1366,15 @@ def main(argv: list[str] | None = None) -> int:
                 # nothing, and what tells a model that nobody is there is the
                 # claim it was written into (`claim_agent` above), which the
                 # agent server renders into the system prompt.
+                # **No mouse tracking on Windows.**  The wheel is a nicety;
+                # a terminal left in mouse-reporting mode after a hard kill
+                # turns every pointer move into input for the shell.  The
+                # prompt's PageUp/PageDown page the transcript instead.
                 try:
-                    app.run(headless=args.headless)
+                    app.run(
+                        headless=args.headless,
+                        mouse=sys.platform != "win32",
+                    )
                 except Exception:
                     _write_tui_crash(args.agent, traceback.format_exc())
                     raise
