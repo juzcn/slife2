@@ -9,7 +9,7 @@
 # Chat providers and their models; `default` picks one, every model states
 # `context_window`.
 providers:
-  default: bailian/deepseek-v4.1-flash-1017
+  default: deepseek/deepseek-flash
   deepseek:
     api: openai-completions
     base_url: https://api.deepseek.com
