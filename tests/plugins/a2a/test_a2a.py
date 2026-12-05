@@ -53,11 +53,18 @@ from slife2.libs.host.config import (
     GROUP_REMOVE,
     GROUP_SEND_MESSAGE,
     GROUP_SET,
+    LEAVE_POST,
     LIST,
     LOCAL,
     LOCAL_AGENT,
+    ORGANIZATION_CREATE,
+    ORGANIZATION_GET,
+    ORGANIZATION_LIST,
+    ORGANIZATION_REMOVE,
+    ORGANIZATION_SET,
     REMOTE,
     SEND_MESSAGE,
+    TAKE_POST,
     TASK_LIST,
     TASK_RESPONSE,
     A2ASettings,
@@ -138,6 +145,8 @@ PEER_GROUP_REMOVE = REMOTE.tool(GROUP_REMOVE)
 PEER_GROUP_LEAVE = REMOTE.tool(GROUP_LEAVE)
 PEER_GROUP_SEND_MESSAGE = REMOTE.tool(GROUP_SEND_MESSAGE)
 PEER_APPROVAL_REQUEST = REMOTE.tool(APPROVAL_REQUEST)
+PEER_TAKE_POST = REMOTE.tool(TAKE_POST)
+PEER_LEAVE_POST = REMOTE.tool(LEAVE_POST)
 
 AGENT = "jack"
 PEER = "jill"
@@ -306,6 +315,18 @@ def test_a_presence_line_is_only_for_real_transitions() -> None:
     assert format_presence_line(online, "status_change") is None
 
 
+def test_a_post_change_is_drawn_as_a_role_line() -> None:
+    """**Who holds a post is domain-shared news**, not only a roster field.
+
+    An approval names a post; the line is how a peer learns which agent now
+    answers to it, and a leave says so without naming the role it left.
+    """
+    taken = AgentCard(agent_name=AgentName(PEER), status="online", post="coder")
+    left = AgentCard(agent_name=AgentName(PEER), status="online")
+    assert format_presence_line(taken, "post") == "⚑ jill takes the post coder"
+    assert format_presence_line(left, "post") == "⚑ jill leaves its post"
+
+
 # ── the small readers the driver is built out of ────────────────────────────
 
 
@@ -442,19 +463,34 @@ def test_a_persistent_session_keeps_subscriptions_and_the_probe_does_not() -> No
 def test_the_local_broker_queues_while_a_member_is_away() -> None:
     from slife2.plugins.a2a import broker
 
-    text = broker._CONFIG.format(port=1883, host="127.0.0.1")
+    text = broker._CONFIG.format(port=1883, host="127.0.0.1", persistence="C:/state")
     assert "max_queued_messages 1000" in text
+    # **The retained organization document outlives the broker process.**  The
+    # queue is one restart's patience; the domain's profiles are facts a broker
+    # restart must not erase until a publisher returns.
+    assert "persistence true" in text
+    assert 'persistence_location "C:/state/"' in text
 
 
 def test_a_card_refresh_updates_the_roster_and_says_when_it_changed() -> None:
     from slife2.plugins.a2a.mesh import A2AMesh
 
-    mesh = A2AMesh(settings(), AGENT, staffing="unattended")
+    mesh = A2AMesh(settings(), AGENT, staffing="unattended", post="coder")
 
-    assert mesh.refresh_card(description="the post", staffing="attended") is True
-    assert mesh.refresh_card(description="the post", staffing="attended") is False
+    assert (
+        mesh.refresh_card(description="the post", staffing="attended", post="coder")
+        is True
+    )
+    assert (
+        mesh.refresh_card(description="the post", staffing="attended", post="coder")
+        is False
+    )
     own = mesh.list_agents()[0]
-    assert (own.description, own.staffing) == ("the post", "attended")
+    assert (own.description, own.staffing, own.post) == (
+        "the post",
+        "attended",
+        "coder",
+    )
 
 
 def test_the_instance_id_is_read_out_of_the_nested_card() -> None:
@@ -2529,7 +2565,7 @@ def build(**overrides: Any) -> FastMCP:
 
 @pytest.mark.asyncio
 async def test_the_mesh_tools_are_the_models_and_nothing_else_is() -> None:
-    """The thirteen model-facing tools: seven on the mesh, six for groups.
+    """The model-facing tools: the peer verbs, the groups, and the organization.
 
     There is no `system_health` tool: `peer_agent_list` reports the mesh's
     state.
@@ -2542,8 +2578,15 @@ async def test_the_mesh_tools_are_the_models_and_nothing_else_is() -> None:
     tools = await build().list_tools()
     by_name = {t.name: t for t in tools}
     model_names = [
+        ORGANIZATION_CREATE,
+        ORGANIZATION_GET,
+        ORGANIZATION_LIST,
+        ORGANIZATION_REMOVE,
+        ORGANIZATION_SET,
         PEER_BROADCAST,
         PEER_CANCEL_TASK,
+        PEER_TAKE_POST,
+        PEER_LEAVE_POST,
         PEER_CONTINUE_TASK,
         PEER_GROUP_LEAVE,
         PEER_GROUP_LIST,
@@ -2842,29 +2885,81 @@ async def test_the_roster_says_why_it_is_short_when_it_is() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_roster_carries_post_facts_only_in_org_mode() -> None:
-    """**A classic profile's roster is the shape it always had.**
-
-    The post description and staffing are the organization model's; the same
-    machine without `organization:` must keep the row a model already knows.
-    """
+async def test_a_post_already_taken_cannot_be_taken_again(monkeypatch) -> None:
+    """**One role, one holder.**  The roster is the domain's shared view: a peer
+    whose online card names the post refuses `peer_agent_take_post`, and the
+    same check refuses a `join` that was launched with `--post`."""
     from slife2.libs.host.config import (
         OrganizationSettings,
         PostSettings,
         ProfileSettings,
     )
+    from slife2.libs.host.runtime import AgentClaim, write_claim
 
+    write_claim(AgentClaim.now(AGENT))
     config = default_config()
     object.__setattr__(config, "peer_agent", settings())
     object.__setattr__(
         config,
         "organization",
         OrganizationSettings(
-            active="acme",
             profiles={
                 "acme": ProfileSettings(
-                    mode="org",
-                    posts={AGENT: PostSettings(description="the release post")},
+                    posts={"coder": PostSettings(description="the coder post")}
+                )
+            }
+        ),
+    )
+    real = A2AMesh.list_agents
+
+    def list_agents(self):
+        cards = real(self)
+        cards.append(AgentCard(agent_name="jill", status="online", post="coder"))
+        return cards
+
+    monkeypatch.setattr(A2AMesh, "list_agents", list_agents)
+
+    server = build_server(source=lambda: config, connecting=False)
+    async with Client(server) as client:
+        # The session has to exist for the tool to see a roster; a listing
+        # builds it without dialling.
+        await client.call_tool(PEER_LIST, {}, meta=conversation_meta(AGENT))
+        with pytest.raises(ToolError, match="already taken by 'jill'"):
+            await client.call_tool(
+                PEER_TAKE_POST,
+                {"post": "coder.acme"},
+                meta=conversation_meta(AGENT),
+            )
+
+
+@pytest.mark.asyncio
+async def test_the_roster_carries_post_facts_only_when_a_post_was_taken() -> None:
+    """**A classic run's roster is the shape it always had.**
+
+    The post description, staffing and post name are the organization model's;
+    a run that took no post — and a machine without `organization:` — must keep
+    the row a model already knows.  The binding is the claim, not the config:
+    a post is a role an agent took for this run.
+    """
+    from slife2.libs.host.config import (
+        OrganizationSettings,
+        PostSettings,
+        ProfileSettings,
+    )
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(
+        AgentClaim.now(AGENT, headless=True, post="release", post_profile="acme")
+    )
+    config = default_config()
+    object.__setattr__(config, "peer_agent", settings())
+    object.__setattr__(
+        config,
+        "organization",
+        OrganizationSettings(
+            profiles={
+                "acme": ProfileSettings(
+                    posts={"release": PostSettings(description="the release post")}
                 )
             },
         ),
@@ -2876,7 +2971,7 @@ async def test_the_roster_carries_post_facts_only_in_org_mode() -> None:
     own = answer.data["agents"][0]
     assert own["agent_name"] == AGENT
     assert own["description"] == "the release post"
-    # No claim in this home: nobody is holding the post.
+    assert own["post"] == "release"
     assert own["staffing"] == "unattended"
 
 

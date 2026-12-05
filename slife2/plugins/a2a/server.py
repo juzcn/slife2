@@ -75,6 +75,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
+import aiomqtt
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 
@@ -86,6 +87,7 @@ from slife2.libs.harness.handover import (
     sign_at_window,
 )
 from slife2.libs.harness.signature import SignatureRequest
+from slife2.libs.host import configfile, organization_doc
 from slife2.libs.host.config import (
     AGENT_SERVER_NAME,
     APPROVAL_HUMAN,
@@ -93,36 +95,59 @@ from slife2.libs.host.config import (
     BROADCAST,
     CANCEL_TASK,
     CONTINUE_TASK,
+    DEFAULT_CONFIG_NAME,
     GROUP_LEAVE,
     GROUP_LIST,
     GROUP_MEMBER_LIST,
     GROUP_REMOVE,
     GROUP_SEND_MESSAGE,
     GROUP_SET,
+    LEAVE_POST,
     LIST,
     LOCAL,
     LOCAL_AGENT,
+    ORGANIZATION_BROKER,
+    ORGANIZATION_CREATE,
+    ORGANIZATION_GET,
+    ORGANIZATION_LIST,
+    ORGANIZATION_REMOVE,
+    ORGANIZATION_SET,
     REMOTE,
     SEND_MESSAGE,
+    TAKE_POST,
     TASK_LIST,
     TASK_RESPONSE,
     A2ASettings,
     Config,
+    ConfigError,
     Net,
+    load,
     load_cached,
     net_settings,
-    organization_mode,
+    organization_profiles_mapping,
+    parse_organization_profiles,
     post_for,
+    post_reference,
+    post_refusal,
 )
 from slife2.libs.host.paths import (
     a2a_inbox_db,
     a2a_inbox_dbs,
+    digest,
     home,
     home_key,
     in_home,
+    known_homes,
+    runtime_dir,
     subagent_dirs,
 )
-from slife2.libs.host.runtime import STAFFING_ATTENDED, staffing_of
+from slife2.libs.host.runtime import (
+    STAFFING_ATTENDED,
+    post_of,
+    read_claim,
+    staffing_of,
+    write_claim,
+)
 from slife2.libs.plugin.audience import FOR_THE_MODEL
 from slife2.libs.plugin.protocol import (
     close_server,
@@ -1105,7 +1130,8 @@ async def _approval(
         session.settle(task_id, mesh.REJECTED, "the approval record is missing")
         return True
     info = record.approval
-    post = post_for(config, session.agent)
+    post_name, post_profile = post_of(session.agent)
+    post = post_for(config, post_name, post_profile)
     if post is None:
         session.settle(
             task_id,
@@ -1131,7 +1157,7 @@ async def _approval(
         session.agent,
         SignatureRequest(
             requester=info.requester,
-            post=session.agent,
+            post=post_name,
             tool=info.tool,
             arguments=_signature_arguments(info.arguments_text),
             action_class=info.action_class,
@@ -1168,7 +1194,8 @@ async def _reoffer(
     info = record.approval
     if info is None:
         return False
-    post = post_for(config, session.agent)
+    post_name, post_profile = post_of(session.agent)
+    post = post_for(config, post_name, post_profile)
     if post is None:
         return False
     level = post.level(info.action_class)
@@ -1183,7 +1210,7 @@ async def _reoffer(
         session.agent,
         SignatureRequest(
             requester=info.requester,
-            post=session.agent,
+            post=post_name,
             tool=info.tool,
             arguments=_signature_arguments(info.arguments_text),
             action_class=info.action_class,
@@ -1578,9 +1605,24 @@ def build_server(
         Split from `mesh_for` because the two readers need it apart: building a
         member reads it once, and an existing member compares its mesh's own
         settings with it on every call (`rebind`).
+
+        **A remote member's taken profile may name another mesh.**  The
+        profile is the run's (`--post coder.dev`), recorded in the claim, and
+        its `mesh:` override moves that member — not the whole file — because
+        two agents on one home may take posts whose profiles meet in two
+        namespaces.  `peer_agent:` remains the base and the organization
+        document's rendezvous.
         """
         found = mesh_settings()
         org, unit = net.namespace(found, maker)
+        if net is REMOTE:
+            _, profile_name = post_of(maker)
+            profile = (
+                live().organization.profiles.get(profile_name) if profile_name else None
+            )
+            if profile is not None:
+                org = profile.mesh.org or org
+                unit = profile.mesh.unit or unit
         return replace(found, org=org, unit=unit)
 
     def mesh_for(maker: str, subagent: str = "", root: Path | None = None) -> A2AMesh:
@@ -1604,29 +1646,32 @@ def build_server(
         one for a name that never joins is a card and an in-flight table, not a
         connection.
 
-        **The card's post facts are the remote network's and only in `org`
-        mode.**  A subagent is not a post, and the classic profile keeps the
-        card today's peers already know: the default description and no
-        staffing extension.
+        **The card's post facts are the remote network's, and a post is the
+        run's.**  A subagent is not a post; a classic run took none and keeps
+        the card today's peers already know.  An agent that took one advertises
+        the post's name, so a peer can resolve `_approve: "<post>"` to the agent
+        holding it, and its description is the declared charter.
         """
         description = mesh.DEFAULT_CARD_DESCRIPTION
         staffing = ""
         durable = None
         persistent = False
+        post_name = ""
         if net is REMOTE:
             live_config = live()
-            if organization_mode(live_config) == "org":
-                post = post_for(live_config, maker)
-                if post is not None:
-                    description = post.description
+            post_name, post_profile = post_of(maker)
+            post = post_for(live_config, post_name, post_profile)
+            if post is not None:
+                description = post.description
+            if post_name:
                 staffing = staffing_of(maker)
                 # **The broker holds the session for an absent post.**  A
-                # classic profile keeps the clean session it always had; an org
-                # profile's request topic and reply topic outlive the window.
+                # classic run keeps the clean session it always had; a post's
+                # request topic and reply topic outlive the window.
                 persistent = True
-                # **An org mode's approvals are the ones that outlive a
-                # restart.**  The file is the member's own; a damaged one fails
-                # this session by name rather than being served as empty.
+                # **A post's approvals are the ones that outlive a restart.**
+                # The file is the member's own; a damaged one fails this session
+                # by name rather than being served as empty.
                 path = a2a_inbox_db(maker)
                 try:
                     durable = inbox_store.InboxStore.open(path, agent=maker)
@@ -1638,10 +1683,286 @@ def build_server(
             subagent=subagent,
             description=description,
             staffing=staffing,
+            post=post_name,
             durable=durable,
             persistent=persistent,
             root=root,
         )
+
+    async def post_holder(session: Session, post: str) -> str:
+        """The agent name holding *post* on this member's mesh.
+
+        **A post is a role; an approval is addressed to whoever holds it now.**
+        The roster's cards carry the post each agent took, so the name in
+        `_approve` resolves to an agent rather than being sent to a name that no
+        longer exists.  The retained cards arrive right after the subscription
+        is acknowledged, so a first approval waits the probe window for them
+        rather than refusing a holder that is on its way.
+
+        More than one holder is refused: an approval has one approver, and
+        picking one of two is a decision this build must not make silently.
+        """
+        own_post, _ = post_of(session.agent)
+        if own_post == post:
+            raise ToolError("a post cannot approve its own call; name another post.")
+        deadline = asyncio.get_running_loop().time() + _T.timeouts.ready.probe
+        while True:
+            cards = session.mesh.list_agents()
+            holders = [
+                str(card.agent_name)
+                for card in cards
+                if str(card.agent_name) != session.agent and card.post == post
+            ]
+            if len(holders) == 1:
+                return holders[0]
+            if len(holders) > 1:
+                raise ToolError(
+                    f"more than one agent holds the post {post!r} "
+                    f"({', '.join(sorted(holders))}); an approval needs one "
+                    f"approver."
+                )
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await asyncio.sleep(_T.timeouts.pacing.broker_poll)
+        # **An agent named exactly the post is the old contract.**  A peer that
+        # took no post has no extension to match, and before roles and names
+        # were separate the two words were one; the send keeps working rather
+        # than being refused for a card that never carried the extension.
+        if any(str(card.agent_name) == post for card in cards):
+            return post
+        raise ToolError(
+            f"no agent is holding the post {post!r} on this mesh; "
+            f"`peer_agent_list` names the post each agent holds."
+        )
+
+    async def put_organization(
+        profiles: dict[str, Any], *, replace: bool
+    ) -> dict[str, Any]:
+        """Validate, write this home's profiles, and publish them.
+
+        **The one write path for the family.**  A tool that changed one post
+        and a tool that wrote the whole document differ only in the mapping they
+        hand here; the validation, the publisher conflict, the file write, the
+        retained publish and the local cache are one sequence because a second
+        spelling of them is a second place to forget one.
+        """
+        config = live()
+        settings = net_settings(config, REMOTE)
+        if not settings.configured:
+            raise ToolError(switch_off(REMOTE))
+        organization = config.organization
+        if organization.source == ORGANIZATION_BROKER:
+            raise ToolError(
+                "this home reads the domain's organization document; change it "
+                "from the home that publishes it (`organization.publish: true`)."
+            )
+        try:
+            parsed = parse_organization_profiles(profiles)
+        except ConfigError as exc:
+            raise ToolError(str(exc)) from exc
+        if not parsed:
+            raise ToolError("the organization needs at least one profile.")
+        org = organization.document_org or settings.org
+        unit = organization.document_unit or settings.unit
+        topic_name = organization_doc.topic(org, unit)
+        publisher = str(home().resolve())
+        try:
+            current = await asyncio.to_thread(
+                organization_doc.fetch_retained,
+                settings.broker_host,
+                settings.broker_port,
+                topic_name,
+                timeout=organization_doc.publish_check_timeout(),
+            )
+        except organization_doc.DocumentError as exc:
+            raise ToolError(
+                f"the domain's document at {topic_name} could not be read: {exc}"
+            ) from exc
+        if current is not None:
+            try:
+                before = organization_doc.decode(current, topic_name)
+            except organization_doc.DocumentError as exc:
+                if not replace:
+                    raise ToolError(
+                        f"{topic_name} is not a document this build reads: "
+                        f"{exc}. Pass replace=true to overwrite it."
+                    ) from exc
+            else:
+                if before["publisher"] != publisher and not replace:
+                    raise ToolError(
+                        f"{topic_name} is published by {before['publisher']!r}; "
+                        f"pass replace=true to take it over."
+                    )
+        target = configfile.config_path()
+
+        def write() -> None:
+            configfile.set_organization(profiles=profiles, path=target)
+
+        try:
+            await asyncio.to_thread(write)
+        except (ConfigError, OSError) as exc:
+            raise ToolError(
+                f"{target}: the organization section could not be written: {exc}"
+            ) from exc
+        payload = organization_doc.encode(profiles, publisher)
+        try:
+            await asyncio.to_thread(
+                organization_doc.publish_retained,
+                settings.broker_host,
+                settings.broker_port,
+                topic_name,
+                payload,
+                timeout=organization_doc.fetch_timeout(),
+            )
+        except organization_doc.DocumentError as exc:
+            raise ToolError(
+                f"{target} now says this home publishes the organization, but "
+                f"the document did not reach {settings.address}: {exc}. The "
+                f"peer plugin keeps trying."
+            ) from exc
+        try:
+            await asyncio.to_thread(organization_doc.write_cache, org, unit, payload)
+        except OSError as exc:
+            logger.warning(
+                "organization write: %s could not be cached: %s",
+                organization_doc.cache_path(org, unit),
+                exc,
+            )
+        logger.info(
+            "organization_document_written topic=%s publisher=%s profiles=%d",
+            topic_name,
+            publisher,
+            len(parsed),
+        )
+        return {
+            "topic": topic_name,
+            "publisher": publisher,
+            "profiles": sorted(parsed),
+            "posts": {name: sorted(profile.posts) for name, profile in parsed.items()},
+        }
+
+    async def post_taken_by(
+        session: Session, post: str, *, timeout: float | None = None
+    ) -> str:
+        """The online peer holding *post*, or `""` when it is free.
+
+        **A post has one holder at a time.**  The roster is the domain's shared
+        view: a retained card names the post its agent took, and an offline card
+        is a holder who left.  The retained cards arrive just after the
+        subscription is acknowledged, so a cold roster is waited out rather
+        than read as "free" — the one answer that would let two agents hold one
+        role.  The caller chooses the wait: a deliberate take can afford the
+        probe window, while a window's `join` should not sit for it on a domain
+        where nobody else holds a post.
+        """
+        if timeout is None:
+            timeout = _T.timeouts.ready.probe
+        deadline = asyncio.get_running_loop().time() + timeout
+        while True:
+            for card in session.mesh.list_agents():
+                if (
+                    str(card.agent_name) != session.mesh.agent_name
+                    and card.status == "online"
+                    and card.post == post
+                ):
+                    return str(card.agent_name)
+            if asyncio.get_running_loop().time() >= deadline:
+                return ""
+            await asyncio.sleep(_T.timeouts.pacing.broker_poll)
+
+    async def bind_post(agent: str, desired: str, profile: str) -> dict[str, Any]:
+        """Bind or clear *agent*'s post; the one path the two tools share.
+
+        **The name is the memory and the post is the role**, so this never
+        renames anything: the conversation, its store and its identity stay
+        under the agent's name, and only the claim, the card, the roster and the
+        approval rules change.  An empty `desired` is clocking off.
+        """
+        config = live()
+        settings = net_settings(config, REMOTE)
+        if not settings.configured:
+            raise ToolError(switch_off(REMOTE))
+        refusal = post_refusal(config, desired, profile)
+        if refusal:
+            raise ToolError(refusal)
+        try:
+            claim = await asyncio.to_thread(read_claim, agent)
+        except Exception as exc:  # noqa: BLE001 - damage is named, not guessed
+            raise ToolError(
+                f"the claim for {agent!r} could not be read, so its post "
+                f"cannot be changed: {exc}"
+            ) from exc
+        if claim is None:
+            raise ToolError(
+                f"{agent!r} holds no claim: a run that nothing is holding "
+                f"cannot take a post."
+            )
+        # **A take or a leave is a domain act, so the card must be there to
+        # say it.**  An agent with no session yet is connected for this: the
+        # check reads the roster's retained cards and the refreshed card is
+        # republished, which is how the other agents learn who holds what.  A
+        # broker that is not answering fails the call rather than leaving a
+        # role the domain never heard about.
+        session = sessions.get((home_key(home()), agent, ""))
+        if session is None:
+            session = await connected(agent, USED, "")
+        if desired:
+            holder = await post_taken_by(session, desired)
+            if holder:
+                raise ToolError(
+                    f"the post {desired!r} is already taken by {holder!r}; it "
+                    f"has to leave it first."
+                )
+        try:
+            await asyncio.to_thread(
+                write_claim,
+                replace(claim, post=desired, post_profile=profile),
+            )
+        except OSError as exc:
+            raise ToolError(
+                f"the claim for {agent!r} could not be written, so its post "
+                f"was not changed: {exc}"
+            ) from exc
+        charter = post_for(config, desired, profile)
+        description = (
+            charter.description
+            if charter is not None
+            else mesh.DEFAULT_CARD_DESCRIPTION
+        )
+        async with session.lock:
+            # **The profile may name another mesh.**  Rebinding here moves
+            # this member to the namespace its new role meets in; the card
+            # is refreshed for the case the namespace did not move but the
+            # description and post name did.
+            await rebind(session)
+            changed = session.mesh.refresh_card(
+                description=description,
+                staffing=staffing_of(agent),
+                post=desired,
+            )
+        if changed:
+            try:
+                await session.mesh.republish_card()
+            except Exception as e:  # noqa: BLE001 - the card is a hint; the next join republishes
+                logger.warning(
+                    "the card for %s could not be republished after a post change: %s",
+                    agent,
+                    e,
+                )
+        logger.info(
+            "a2a_post_bound agent=%s post=%s profile=%s",
+            agent,
+            desired or "(none)",
+            profile or "(none)",
+        )
+        return {
+            "agent": safe_name(agent),
+            "post": desired,
+            "profile": profile,
+            "description": description if desired else "",
+            "principal": charter.principal if charter is not None else "",
+            "approvals": dict(charter.approvals) if charter is not None else {},
+        }
 
     async def rebind(session: Session) -> None:
         """Move a member onto the address the config names now, if it moved.
@@ -2048,6 +2369,193 @@ def build_server(
         """
         logger.info("a2a_broker %s", ensure_broker(settings))
 
+    async def cache_organization_document(message: Any) -> None:
+        """Keep the domain's document cached where a config load can read it.
+
+        **A message that is not a document this build reads is named and
+        skipped, and the last good cache stays.**  The subscriber is the only
+        party that sees the broker's copy; emptying the cache on damage would
+        turn one bad publish into every home's config refusing to load, and
+        serving the damaged bytes would be worse.  A cleared retained message
+        (an empty payload) is different: it means the domain has no document,
+        so the cache goes and the next read names the topic.
+        """
+        found = organization_doc.namespace(str(message.topic))
+        if found is None:
+            return
+        org, unit = found
+        payload = bytes(message.payload)
+        if not payload:
+            if await asyncio.to_thread(organization_doc.clear_cache, org, unit):
+                logger.info("organization_document_cleared topic=%s", message.topic)
+            return
+        topic_name = str(message.topic)
+        try:
+            organization_doc.decode(payload, topic_name)
+        except organization_doc.DocumentError as exc:
+            logger.error(
+                "organization_document_damaged topic=%s: %s — the last good "
+                "cache is kept",
+                topic_name,
+                exc,
+            )
+            return
+        try:
+            await asyncio.to_thread(organization_doc.write_cache, org, unit, payload)
+        except OSError as exc:
+            logger.error(
+                "organization_document_unwritable topic=%s: %s", topic_name, exc
+            )
+
+    async def publish_organization_documents() -> None:
+        """Publish every publishing home's document, once per change.
+
+        **A home's `organization.publish: true` is the claim, and its
+        `profiles:` are what the domain says.**  The publisher re-reads the
+        registry every tick so a home registered after this process started is
+        picked up, and re-reads each home's config so an edited profile reaches
+        the broker without a restart.
+
+        **A document another home published is refused, not overwritten.**
+        Two publishers of one namespace would otherwise alternate retained
+        messages, and every home would read whichever won last.  The check is a
+        retained read before the publish rather than trust in what the
+        subscription has seen: the very first publish races the subscription's
+        own retained delivery.
+        """
+        published: dict[str, str] = {}
+        while True:
+            for root in known_homes():
+                try:
+                    config = load(root / DEFAULT_CONFIG_NAME)
+                except (ConfigError, OSError) as exc:
+                    # A consumer home with a missing cache, or a file being
+                    # repaired, is not this task's to judge: its own readers
+                    # refuse it by name.  A publisher's file that becomes
+                    # unreadable keeps the last document it published.
+                    logger.debug(
+                        "organization publisher: %s is not readable now: %s",
+                        root,
+                        exc,
+                    )
+                    continue
+                organization = config.organization
+                if not organization.publish or not organization.profiles:
+                    continue
+                topic_name = organization_doc.topic(
+                    organization.document_org, organization.document_unit
+                )
+                publisher = str(root.resolve())
+                profiles = organization_profiles_mapping(organization.profiles)
+                fingerprint = json.dumps(profiles, sort_keys=True, ensure_ascii=False)
+                if published.get(topic_name) == fingerprint:
+                    continue
+                try:
+                    current = await asyncio.to_thread(
+                        organization_doc.fetch_retained,
+                        config.peer_agent.broker_host,
+                        config.peer_agent.broker_port,
+                        topic_name,
+                        timeout=organization_doc.publish_check_timeout(),
+                    )
+                except organization_doc.DocumentError as exc:
+                    logger.error(
+                        "organization publisher: %s could not be read, so %s "
+                        "did not publish: %s",
+                        topic_name,
+                        root,
+                        exc,
+                    )
+                    continue
+                if current is not None:
+                    try:
+                        before = organization_doc.decode(current, topic_name)
+                    except organization_doc.DocumentError as exc:
+                        logger.error(
+                            "organization publisher: %s is not a document this "
+                            "build reads, so %s did not overwrite it: %s",
+                            topic_name,
+                            root,
+                            exc,
+                        )
+                        continue
+                    if before["publisher"] != publisher:
+                        logger.error(
+                            "organization publisher: %s is published by %s; %s "
+                            "will not overwrite it",
+                            topic_name,
+                            before["publisher"],
+                            root,
+                        )
+                        continue
+                payload = organization_doc.encode(profiles, publisher)
+                try:
+                    await asyncio.to_thread(
+                        organization_doc.publish_retained,
+                        config.peer_agent.broker_host,
+                        config.peer_agent.broker_port,
+                        topic_name,
+                        payload,
+                        timeout=organization_doc.fetch_timeout(),
+                    )
+                except organization_doc.DocumentError as exc:
+                    logger.warning(
+                        "organization publisher: %s did not reach %s: %s",
+                        topic_name,
+                        config.peer_agent.address,
+                        exc,
+                    )
+                    continue
+                published[topic_name] = fingerprint
+                logger.info(
+                    "organization_document_published topic=%s publisher=%s",
+                    topic_name,
+                    publisher,
+                )
+            await asyncio.sleep(_T.timeouts.pacing.organization_document)
+
+    async def organization_sync() -> None:
+        """Keep the broker's organization documents and this machine's cache.
+
+        One connection does both directions: the publisher's retained message
+        and the subscriber's cached copy are the same document seen from two
+        ends, and a second client id would only be a second reconnect policy for
+        one file.  A broker that goes away is retried at the mesh's own delay;
+        the last cache stays until a document replaces it.
+        """
+        identifier = f"slife2-org-{digest(str(runtime_dir()))}"
+        while True:
+            settings = mesh_settings()
+            if not settings.configured:
+                await asyncio.sleep(_T.timeouts.pacing.organization_document)
+                continue
+            try:
+                async with aiomqtt.Client(
+                    hostname=settings.broker_host,
+                    port=settings.broker_port,
+                    identifier=identifier,
+                    protocol=aiomqtt.ProtocolVersion.V5,
+                    timeout=_T.timeouts.deliver.mqtt_connect,
+                ) as client:
+                    await client.subscribe(organization_doc.WILDCARD, qos=1)
+                    publisher = asyncio.create_task(publish_organization_documents())
+                    try:
+                        async for message in client.messages:
+                            await cache_organization_document(message)
+                    finally:
+                        publisher.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await publisher
+            except asyncio.CancelledError:
+                raise
+            except (aiomqtt.MqttError, OSError, ValueError) as exc:
+                logger.warning(
+                    "organization sync to %s failed: %s — retrying",
+                    settings.address,
+                    exc,
+                )
+                await asyncio.sleep(_T.timeouts.pacing.mesh_retry_delay)
+
     @contextlib.asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncGenerator[dict[str, object]]:
         """Bring the broker up — the one start-up fact that is not a window's.
@@ -2073,10 +2581,17 @@ def build_server(
         is what hands those back, so it has to be entered *before* the first
         session exists rather than after the last one succeeded.
         """
+        organization_task: asyncio.Task | None = None
         try:
             settings = mesh_settings()
             if connecting and settings.configured:
                 start_broker(settings)
+                # **The document is the domain's, so only the remote network
+                # has one.**  The local network's members are an agent's
+                # subagents, not posts, and the section this task reads is
+                # `organization:` — remote-only by construction.
+                if net is REMOTE:
+                    organization_task = asyncio.create_task(organization_sync())
             # **Approvals that outlived the previous process are read now, not
             # by the window.**  A damaged file is named and skipped for its
             # agent; the plugin carries on for every other member.
@@ -2096,6 +2611,10 @@ def build_server(
                     restored.setdefault(key, []).extend(pending)
             yield {}
         finally:
+            if organization_task is not None:
+                organization_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await organization_task
             for session in sessions.values():
                 if session.writer is not None:
                     session.writer.cancel()
@@ -2155,6 +2674,26 @@ def build_server(
                 per attempt: the reason does not change between them.
         """
         session = await connected(agent, WINDOW)
+        # **A post already taken cannot be taken again.**  `--post` was
+        # written into the claim before this process joined, so the check is
+        # made here, once the roster has been subscribed: another online card
+        # holding the same role refuses the join, and our own card is retracted
+        # rather than left advertising a role two agents claim.
+        if net is REMOTE:
+            own_post, _ = post_of(agent)
+            if own_post:
+                holder = await post_taken_by(
+                    session,
+                    own_post,
+                    timeout=_T.timeouts.deliver.name_probe,
+                )
+                if holder:
+                    with contextlib.suppress(Exception):
+                        await session.mesh.disconnect()
+                    raise ToolError(
+                        f"the post {own_post!r} is already taken by {holder!r}; "
+                        f"leave it there, or start this run without that post."
+                    )
         # **The card is refreshed on the one call that says a window is here.**
         # A rejoin after the claim changed (attended <-> headless) or after the
         # charter was edited finds the session it built before, whose card is
@@ -2163,8 +2702,9 @@ def build_server(
         # profile never reach this: their card is the one they always had.
         if net is REMOTE:
             live_config = live()
-            if organization_mode(live_config) == "org":
-                post = post_for(live_config, agent)
+            post_name, post_profile = post_of(agent)
+            if post_name:
+                post = post_for(live_config, post_name, post_profile)
                 description = (
                     post.description
                     if post is not None
@@ -2172,7 +2712,9 @@ def build_server(
                 )
                 async with session.lock:
                     changed = session.mesh.refresh_card(
-                        description=description, staffing=staffing_of(agent)
+                        description=description,
+                        staffing=staffing_of(agent),
+                        post=post_name,
                     )
                 if changed:
                     try:
@@ -2483,11 +3025,11 @@ def build_server(
             # approver's model or the person signing it can open them.
             attachment = await outgoing_files(files)
             sender, mine = speaker(ctx)
-            if post == mesh.member_name(sender, mine):
-                raise ToolError(
-                    "a post cannot approve its own call; name another post."
-                )
             session = await connected(sender, USED, mine)
+            # **The post resolves to the agent holding it.**  The waiter, the
+            # durable record and the reason keep the role's name; only the
+            # publish is addressed to the agent, which is the mesh's identity.
+            target = await post_holder(session, post)
             if len(session.approvals) >= MAX_APPROVALS:
                 raise ToolError(
                     f"too many approvals are already in flight "
@@ -2536,7 +3078,7 @@ def build_server(
             )
             try:
                 await session.mesh.send_message(
-                    post,
+                    target,
                     info.text(),
                     message_type="task_request",
                     task_id=task_id,
@@ -2576,7 +3118,7 @@ def build_server(
                 }
             except asyncio.CancelledError:
                 with contextlib.suppress(Exception):
-                    await session.mesh.cancel_task(post, task_id)
+                    await session.mesh.cancel_task(target, task_id)
                 raise
             except Exception as exc:  # noqa: BLE001 - the gate's refusal, not the turn's
                 if durable is not None:
@@ -2596,6 +3138,283 @@ def build_server(
                 }
             finally:
                 session.approvals.pop(task_id, None)
+
+        @mcp.tool(
+            name=ORGANIZATION_CREATE,
+            description=(
+                "Create or replace this mosquitto domain's organization. The "
+                "profiles are written to this home's `slife2.yaml` as the "
+                "publishing copy and published as the retained document every "
+                "home in the `{org}/{unit}` namespace reads. `profiles` is the "
+                "`organization.profiles` shape: "
+                "`{profile: {mesh, posts}}` and "
+                "`{post: {description, principal, approvals}}`. Omit it to "
+                "publish the profiles this home already has. A run takes one "
+                "with `--post post.profile`; `replace` is required to overwrite "
+                "a document another home published."
+            ),
+            meta=FOR_THE_MODEL,
+        )
+        async def organization_create(
+            ctx: Context,
+            profiles: dict[str, Any] | None = None,
+            replace: bool = False,
+        ) -> dict[str, Any]:
+            """Write a whole organization document and publish it.
+
+            The bulk form: `organization_set` changes one post, and this
+            replaces every profile at once.  The file is written before the
+            broker is told, so a publish that fails leaves a durable copy the
+            plugin can retry from.
+            """
+            config = live()
+            organization = config.organization
+            if profiles is None:
+                if not organization.profiles:
+                    raise ToolError(
+                        "nothing to publish: pass `profiles`, or write them in "
+                        "this home's `organization:` section first."
+                    )
+                profiles = organization_profiles_mapping(organization.profiles)
+            return await put_organization(profiles, replace=replace)
+
+        @mcp.tool(
+            name=ORGANIZATION_LIST,
+            description=(
+                "List the organizations this home knows: one profile is one "
+                "organization, with its mesh and its posts, and the one this "
+                "run holds. The run picks one with `--post post.profile` or "
+                "`peer_agent_take_post`."
+            ),
+            meta=FOR_THE_MODEL,
+        )
+        async def organization_list(ctx: Context) -> dict[str, Any]:
+            config = live()
+            organization = config.organization
+            agent, mine = speaker(ctx)
+            post_name, post_profile = ("", "") if mine else post_of(agent)
+            return {
+                "source": organization.source,
+                "publish": organization.publish,
+                "publisher": organization.document_publisher,
+                "document_org": organization.document_org,
+                "document_unit": organization.document_unit,
+                # **A profile is one organization**: its mesh is the namespace
+                # it meets in, and its posts are the roles it offers.  `current`
+                # marks the one this run took a post from, if any.
+                "profiles": {
+                    name: {
+                        "mesh": {"org": profile.mesh.org, "unit": profile.mesh.unit},
+                        "posts": sorted(profile.posts),
+                        "current": name == post_profile,
+                    }
+                    for name, profile in organization.profiles.items()
+                },
+                "post": post_name,
+                "profile": post_profile,
+            }
+
+        @mcp.tool(
+            name=ORGANIZATION_GET,
+            description=(
+                "Read the domain's organization: all profiles and posts, one "
+                "profile, or one post's charter (description, principal, "
+                "approval rules)."
+            ),
+            meta=FOR_THE_MODEL,
+        )
+        async def organization_get(
+            ctx: Context, profile: str = "", post: str = ""
+        ) -> dict[str, Any]:
+            organization = live().organization
+            if post and not profile:
+                raise ToolError("organization_get: a post is read with its profile.")
+            if profile and post:
+                found = organization.profiles.get(profile)
+                if found is None:
+                    raise ToolError(
+                        f"organization profile {profile!r} is not here (known: "
+                        f"{', '.join(sorted(organization.profiles)) or '(none)'})."
+                    )
+                charter = found.posts.get(post)
+                if charter is None:
+                    raise ToolError(
+                        f"profile {profile!r} has no post {post!r} (known: "
+                        f"{', '.join(sorted(found.posts)) or '(none)'})."
+                    )
+                return {
+                    "profile": profile,
+                    "post": post,
+                    "description": charter.description,
+                    "principal": charter.principal,
+                    "approvals": dict(charter.approvals),
+                }
+            if profile:
+                found = organization.profiles.get(profile)
+                if found is None:
+                    raise ToolError(
+                        f"organization profile {profile!r} is not here (known: "
+                        f"{', '.join(sorted(organization.profiles)) or '(none)'})."
+                    )
+                return {
+                    "profile": profile,
+                    "mesh": {"org": found.mesh.org, "unit": found.mesh.unit},
+                    "posts": {
+                        name: {
+                            "description": one.description,
+                            "principal": one.principal,
+                            "approvals": dict(one.approvals),
+                        }
+                        for name, one in found.posts.items()
+                    },
+                }
+            return {
+                "source": organization.source,
+                "publish": organization.publish,
+                "publisher": organization.document_publisher,
+                "profiles": {
+                    name: {
+                        "mesh": {"org": p.mesh.org, "unit": p.mesh.unit},
+                        "posts": {
+                            n: {
+                                "description": one.description,
+                                "principal": one.principal,
+                                "approvals": dict(one.approvals),
+                            }
+                            for n, one in p.posts.items()
+                        },
+                    }
+                    for name, p in organization.profiles.items()
+                },
+            }
+
+        @mcp.tool(
+            name=ORGANIZATION_SET,
+            description=(
+                "Add or replace one post in the domain's organization and "
+                "publish the document. `profile` is created when it is new; an "
+                "approval class is `machine` or `human`, and a class with no "
+                "rule takes `default`."
+            ),
+            meta=FOR_THE_MODEL,
+        )
+        async def organization_set(
+            ctx: Context,
+            profile: str,
+            post: str,
+            description: str,
+            principal: str = "",
+            approvals: dict[str, str] | None = None,
+        ) -> dict[str, Any]:
+            if not profile or not post:
+                raise ToolError("organization_set: `profile` and `post` are required.")
+            if not mesh.is_member_name(profile) or not mesh.is_member_name(post):
+                raise ToolError(
+                    f"{profile!r}/{post!r} is not a post name — a name is "
+                    f"letters, digits, `_`, `.` and `-`."
+                )
+            if not description.strip():
+                raise ToolError("organization_set: a post needs a description.")
+            config = live()
+            current = organization_profiles_mapping(config.organization.profiles)
+            entry = current.setdefault(profile, {})
+            entry.pop("mode", None)
+            posts = entry.setdefault("posts", {})
+            posts[post] = {
+                "description": description,
+                **({"principal": principal} if principal else {}),
+                **({"approvals": dict(approvals)} if approvals else {}),
+            }
+            return await put_organization(current, replace=False)
+
+        @mcp.tool(
+            name=ORGANIZATION_REMOVE,
+            description=(
+                "Remove one post from a profile, or a whole profile when `post` "
+                "is empty, and publish the document. The domain keeps at least "
+                "one profile."
+            ),
+            meta=FOR_THE_MODEL,
+        )
+        async def organization_remove(
+            ctx: Context, profile: str, post: str = ""
+        ) -> dict[str, Any]:
+            config = live()
+            current = organization_profiles_mapping(config.organization.profiles)
+            if profile not in current:
+                raise ToolError(
+                    f"organization profile {profile!r} is not here (known: "
+                    f"{', '.join(sorted(current)) or '(none)'})."
+                )
+            if post:
+                posts = current[profile].get("posts") or {}
+                if post not in posts:
+                    raise ToolError(f"profile {profile!r} has no post {post!r}.")
+                del posts[post]
+                if not posts:
+                    current[profile].pop("posts", None)
+            else:
+                del current[profile]
+            if not current:
+                raise ToolError(
+                    "the domain needs at least one profile; add another before "
+                    "removing the last one."
+                )
+            return await put_organization(current, replace=False)
+
+        @mcp.tool(
+            name=net.tool(TAKE_POST),
+            description=(
+                "Clock in: take a post in this home's organization for the rest "
+                "of this run — the dynamic half of what `--post` does at "
+                "launch. `post` is `POST.PROFILE` (for example `coder.dev`); a "
+                "bare post uses the home's only profile. The prompt, the card, "
+                "the roster and `_approve` follow the new role from the next "
+                "turn. `peer_agent_leave_post` is how a run clocks off."
+            ),
+            meta=FOR_THE_MODEL,
+        )
+        async def peer_agent_take_post(ctx: Context, post: str) -> dict[str, Any]:
+            """Clock in: take a post for the rest of this run.
+
+            **The dynamic half of `--post`.**  `post` is `POST.PROFILE` (for
+            example `coder.dev`); a bare post uses the home's only profile.  The
+            claim records the role, so the next turn's prompt, card, roster and
+            approval rules follow — the name, the conversation and its memory do
+            not move.  `peer_agent_leave_post` is the way back to classic.
+            """
+            agent, mine = speaker(ctx)
+            if mine:
+                raise ToolError("a subagent is not a post; only an agent can take one.")
+            try:
+                desired, profile = post_reference(post, live().organization.profiles)
+            except ConfigError as exc:
+                raise ToolError(str(exc)) from exc
+            if not desired:
+                raise ToolError(
+                    "a post is required — `peer_agent_leave_post` is how a run "
+                    "goes back to classic."
+                )
+            return await bind_post(agent, desired, profile)
+
+        @mcp.tool(
+            name=net.tool(LEAVE_POST),
+            description=(
+                "Clock off: leave the post this run holds and return to "
+                "classic. The claim is cleared, the card advertises no role, "
+                "and the next turn's prompt, `_approve` schema and approval "
+                "rules are the classic ones again."
+            ),
+            meta=FOR_THE_MODEL,
+        )
+        async def peer_agent_leave_post(ctx: Context) -> dict[str, Any]:
+            """Clock off: the other half of `peer_agent_take_post`."""
+            agent, mine = speaker(ctx)
+            if mine:
+                raise ToolError(
+                    "a subagent is not a post; only an agent can leave one."
+                )
+            return await bind_post(agent, "", "")
 
     @mcp.tool(
         name=net.tool(TASK_RESPONSE),
@@ -2884,13 +3703,14 @@ def build_server(
         # subagent network keeps the roster it always had.**  A classic profile
         # also keeps it: the fields are what a post publishes, and a machine
         # without `organization:` is not an organization.
-        show_org = net is REMOTE and organization_mode(live()) == "org"
+        show_org = net is REMOTE and bool(post_of(agent)[0])
         found = {
             safe_name(card.agent_name): (
                 safe_name(card.status),
                 bool(card.presence_assumed),
                 safe_name(card.description),
                 safe_name(card.staffing) or "unknown",
+                safe_name(card.post),
             )
             for card in peers
         }
@@ -2920,7 +3740,9 @@ def build_server(
                     # A member nothing has woken has no card: `offline` is
                     # this roster's word for it, and it was not assumed from a
                     # card at all.
-                    found.setdefault(safe_name(name), ("offline", False, "", "unknown"))
+                    found.setdefault(
+                        safe_name(name), ("offline", False, "", "unknown", "")
+                    )
         own_row: dict[str, Any] = {
             "agent_name": safe_name(own.agent_name),
             "status": safe_name(own.status),
@@ -2928,14 +3750,22 @@ def build_server(
         if show_org:
             own_row["description"] = safe_name(own.description)
             own_row["staffing"] = safe_name(own.staffing) or "unknown"
+            own_row["post"] = safe_name(own.post)
         cards = [own_row]
-        for name, (status, assumed, description, staffing) in sorted(found.items()):
+        for name, (status, assumed, description, staffing, post) in sorted(
+            found.items()
+        ):
             row: dict[str, Any] = {"agent_name": name, "status": status}
             if assumed:
                 row["presence"] = "assumed"
             if show_org:
                 row["description"] = description
                 row["staffing"] = staffing
+                # **The role, beside the name.**  An approval names a post and
+                # this is how a model — or the resolver behind `_approve` —
+                # learns which agent is holding it.
+                if post:
+                    row["post"] = post
             cards.append(row)
         error = mesh.collision or session.connect_error
         if not mesh.is_connected and not error:

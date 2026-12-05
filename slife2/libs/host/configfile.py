@@ -370,6 +370,46 @@ def upsert(
     logger.info("config_upsert section=%s name=%s", section, name)
 
 
+def set_organization(
+    profiles: Mapping[str, Any],
+    *,
+    path: Path | None = None,
+) -> None:
+    """Write the caller home's `organization:` section as a publishing home.
+
+    **Two keys are one write, because the loader judges the whole file.**  A
+    `source: broker` removed and `publish: true` with `profiles:` written in
+    separate locked edits would each have to be a file the loader accepts on
+    its own, and the middle one — profiles with a broker source — is exactly
+    what the loader refuses.  So the tool's creation is one atomic edit.
+
+    There is no `active:` to write: which profile a run uses is the run's
+    (`--post post.profile`), and one home may host agents taking posts from
+    different profiles.
+
+    `profiles:` goes through `_swap_entry`, so the comment introducing the entry
+    below it survives; the section's own keys are replaced rather than merged,
+    because what this writes is what the organization *is*.
+    """
+    target = path or config_path()
+
+    def mutate(document: CommentedMap) -> None:
+        values = cast(CommentedMap, _section(document, "organization"))
+        # **The two obsolete keys are removed with `pop`, not `_drop_entry`.**
+        # `_drop_entry` on a section's last key replaces the section's mapping
+        # (`_empty_section`), leaving this local reference detached; the
+        # profiles written next would go into a mapping no longer in the
+        # document.  A `source:`/`active:` the tool is replacing is not a
+        # survivor whose comment has to be kept.
+        values.pop("source", None)
+        values.pop("active", None)
+        values["publish"] = True
+        _swap_entry(values, "profiles", profiles)
+
+    _edit(target, mutate)
+    logger.info("config_set_organization profiles=%d", len(profiles))
+
+
 def _empty_section(document: CommentedMap, section: str) -> None:
     """Leave an emptied section in the file as `section: {}`, comment and all.
 

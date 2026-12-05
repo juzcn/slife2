@@ -82,18 +82,16 @@ from slife2.helpers.clock import now as clock_now
 from slife2.helpers.console import flush_console_input
 from slife2.libs.host.config import (
     A2A_SERVER_NAME,
-    AGENT_SERVER_NAME,
     DEFAULT_AGENT,
     REMOTE,
     Config,
     ConfigError,
     ModelSettings,
     add_a2a_broker_argument,
-    add_org_argument,
     apply_a2a_broker,
-    apply_org,
     find_config_path,
     load,
+    post_reference,
     post_refusal,
 )
 from slife2.libs.host.paths import (
@@ -187,10 +185,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     # useful case is somebody else's: a broker to join for a session rather than
     # a file to edit for every session (`slife2.libs.host.config.A2ASettings`).
     add_a2a_broker_argument(parser)
-    # The organization profile selector, for the same reason and through the
-    # same environment a server reads: a profile can name the remote mesh's
-    # namespace, and the plugin is the party that dials.
-    add_org_argument(parser)
+    parser.add_argument(
+        "--post",
+        default=None,
+        metavar="POST.PROFILE",
+        help=(
+            "take this organization post for the run, as post.profile "
+            "(for example coder.dev); without --post the run is classic"
+        ),
+    )
     parser.add_argument(
         "--agent",
         # None until the validation below has seen it: a flag that was written
@@ -298,6 +301,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--url only applies to `run`")
     if args.headless and args.command != _RUN:
         parser.error("--headless only applies to `run`")
+    if args.post is not None and args.command != _RUN:
+        parser.error("--post only applies to `run`")
     if args.keep_servers and args.command != _RUN:
         parser.error("--keep-servers only applies to `run`")
     if args.agent is not None and args.command not in (_RUN, "probe"):
@@ -328,7 +333,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         args.agent = DEFAULT_AGENT
     apply_data_dir(args)
     apply_a2a_broker(args)
-    apply_org(args)
     return args
 
 
@@ -383,25 +387,6 @@ def _write_tui_crash(agent: str, text: str) -> None:
         )
 
 
-def _org_not_honoured(config: Config) -> int:
-    """`--org` named a profile this command cannot put the mesh on.
-
-    The same failure `_broker_not_honoured` states, for the same reason: a
-    profile can select the remote mesh's namespace, and a process that is
-    already running is in the namespace it was started with.  Two rather than
-    a traceback, because nothing has been drawn yet.
-    """
-    print(
-        f"slife2: --org {config.organization.active} cannot be honoured: the a2a "
-        f"or agent server is already running, and the profile it reads is the one "
-        f"it was started with.\n"
-        f"  Stop it with `slife2 down` and start again, or drop the flag to use "
-        f"the running one.",
-        file=sys.stderr,
-    )
-    return 2
-
-
 def _broker_not_honoured(config: Config) -> int:
     """`--a2a-broker` named a broker this command cannot put the mesh on.
 
@@ -453,14 +438,11 @@ def _ensure(config: Config, config_path) -> int:
     #: server that was already up is on whatever broker it was started with —
     #: and `--a2a-broker` can only be honoured by the command that starts one.
     mesh_is_ours = True
-    agent_is_ours = True
     for outcome in ensure_all(config, config_path=config_path):
         count += 1
         if outcome.ok and outcome.status is not Status.STARTED:
             if outcome.spec.expected_name == A2A_SERVER_NAME:
                 mesh_is_ours = False
-            if outcome.spec.expected_name == AGENT_SERVER_NAME:
-                agent_is_ours = False
         if outcome.status is Status.STARTED:
             _report(
                 "starting -> ",
@@ -499,8 +481,6 @@ def _ensure(config: Config, config_path) -> int:
 
     if config.peer_agent.overridden and not mesh_is_ours:
         return _broker_not_honoured(config)
-    if config.organization.overridden and not (mesh_is_ours and agent_is_ours):
-        return _org_not_honoured(config)
 
     if failed:
         print("\nslife2: could not start:", file=sys.stderr)
@@ -1207,19 +1187,15 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         config_path = find_config_path()
-        config: Config = load()
-        if args.org and args.org not in config.organization.profiles:
-            known = (
-                f" (known: {', '.join(sorted(config.organization.profiles))})"
-                if config.organization.profiles
-                else ""
-            )
-            print(
-                f"slife2: --org {args.org} names an organization profile, but "
-                f"{config_path} does not define it{known}",
-                file=sys.stderr,
-            )
-            return 2
+        # **A broker-sourced organization is fetched once here.**  The command
+        # is about to decide whether this agent is a post before any plugin is
+        # started, and the document that names the posts is on the broker; a
+        # later read is the peer plugin's cache, and the loader's own default
+        # stays a file read.
+        config: Config = load(fetch_shared=True)
+        post, post_profile = post_reference(
+            args.post or "", config.organization.profiles
+        )
         if args.a2a_broker and not config.peer_agent.configured:
             # **The flag cannot make a mesh**, because the section's presence is
             # the switch (`A2ASettings`).  Refused here, against the file this
@@ -1234,19 +1210,19 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
 
-        # **An org profile is a membership, not a label.**  The name this
-        # command is about to claim is checked against this home's active
-        # profile before anything is claimed or started: a name with no post
-        # would run with no charter, no principal and no approval rules, which
-        # is a misconfiguration rather than a lesser mode.  Only `run` starts
-        # an agent; `probe` asks one that already exists.
+        # **A post is the run's choice, and the charter must exist.**  The name
+        # this command is about to claim no longer has to be a post — an agent
+        # takes one with `--post coder.dev`, and the claim records it for the
+        # servers that render the prompt and decide approvals.  A run without
+        # `--post` is classic, which is never refused.  Only `run` starts an
+        # agent; `probe` asks one that already exists.
         if args.command == _RUN:
-            refusal = post_refusal(config, args.agent)
+            refusal = post_refusal(config, post, post_profile)
             if refusal:
                 print(
                     f"slife2: {refusal}\n"
-                    f"  Add the post to {config_path}, or start under a classic "
-                    f"profile.",
+                    f"  The post is defined in `organization.profiles:` (or the "
+                    f"domain's document); a run without --post is classic.",
                     file=sys.stderr,
                 )
                 return 2
@@ -1292,7 +1268,12 @@ def main(argv: list[str] | None = None) -> int:
         # is an identity, and two live claims on one identity is a contradiction
         # rather than a configuration.  Note what it does not do — the servers
         # stay shared with every other agent.
-        with claim_agent(args.agent, headless=args.headless):
+        with claim_agent(
+            args.agent,
+            headless=args.headless,
+            post=post,
+            post_profile=post_profile,
+        ):
             claimed = True
             # Before the servers are ensured, so that a daemon starting now —
             # and the walks it does on the way up — already knows about this

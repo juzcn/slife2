@@ -45,6 +45,7 @@ from slife2.libs.harness.i18n import t
 #: spelled twice is a glyph that drifts once.
 ARRIVED = "⚡"
 GONE = GLYPHS["failed"]
+POST = GLYPHS["post"]
 
 
 def as_turns(count: int) -> str:
@@ -157,3 +158,16 @@ def online(name: str) -> str:
 def offline(name: str) -> str:
     """`✗ jill offline` — and nothing reaches this conversation any more."""
     return f"{GONE} {t('offline', name=name)}"
+
+
+def post(name: str, post: str) -> str:
+    """`⚑ jill takes the post coder`, or `⚑ jill leaves its post`.
+
+    **A peer's role change is news to its peers**, because an approval names a
+    post and the roster is how the name becomes an agent.  The post is empty
+    when the peer clocked off; the line says that without naming the one it
+    left, because the roster no longer does either.
+    """
+    if post:
+        return f"{POST} {t('post_taken', name=name, post=post)}"
+    return f"{POST} {t('post_left', name=name)}"

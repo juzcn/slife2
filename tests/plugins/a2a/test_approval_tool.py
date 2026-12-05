@@ -19,20 +19,48 @@ from slife2.libs.host.config import (
     default_config,
 )
 from slife2.libs.host.paths import in_home
-from slife2.libs.host.runtime import STAFFING_ATTENDED
+from slife2.libs.host.runtime import (
+    STAFFING_ATTENDED,
+    AgentClaim,
+    write_claim,
+)
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.plugins.a2a import server as a2a_server
 from slife2.plugins.a2a.approval import ApprovalInfo
 from slife2.plugins.a2a.inbound_store import InboundStore
-from slife2.plugins.a2a.mesh import A2AMesh
+from slife2.plugins.a2a.mesh import A2AMesh, AgentCard
 from slife2.plugins.a2a.server import Session, _approval, _reoffer, build_server
 from slife2.plugins.a2a.states import COMPLETED, REJECTED
 
 pytestmark = pytest.mark.unit
 
 AGENT = "jack"
+#: The post *AGENT* took.  A post is a role; the agent's name is the memory.
+AGENT_POST = "approver"
+#: The post the private tool addresses, held in this test by an agent of the
+#: same name (the classic shape the mock wire's send records).
 POST = "jill"
 TOOL = "peer_agent_approval_request"
+
+
+@pytest.fixture(autouse=True)
+def a_peer_holding_the_post(monkeypatch) -> None:
+    """Advertise *POST* as an agent holding that post, as a retained card would.
+
+    The resolver reads the roster's post extension; without a broker in these
+    tests, a card is what a peer that took the post would have published.
+    """
+    # The sender took *AGENT_POST*, so naming it is naming its own role.
+    write_claim(AgentClaim.now(AGENT, post=AGENT_POST, post_profile="acme"))
+    real = A2AMesh.list_agents
+
+    def list_agents(self):
+        cards = real(self)
+        if not any(str(card.agent_name) == POST for card in cards):
+            cards.append(AgentCard(agent_name=POST, status="online", post=POST))
+        return cards
+
+    monkeypatch.setattr(A2AMesh, "list_agents", list_agents)
 
 
 def config():
@@ -132,7 +160,7 @@ async def test_a_post_cannot_approve_its_own_call(monkeypatch) -> None:
 
     async with Client(build_server(source=config, connecting=False)) as client:
         with pytest.raises(ToolError, match="own call"):
-            await ask(client, post=AGENT)
+            await ask(client, post=AGENT_POST)
     assert sent.calls == []
 
 
@@ -161,12 +189,10 @@ def _org_config(*, approvals: dict[str, str]) -> Any:
         config,
         "organization",
         OrganizationSettings(
-            active="acme",
             profiles={
                 "acme": ProfileSettings(
-                    mode="org",
                     posts={
-                        AGENT: PostSettings(
+                        AGENT_POST: PostSettings(
                             description="the approval post", approvals=approvals
                         )
                     },
@@ -180,6 +206,7 @@ def _org_config(*, approvals: dict[str, str]) -> Any:
 def _an_approval_session() -> Session:
     from slife2.libs.host.config import REMOTE
 
+    write_claim(AgentClaim.now(AGENT, post=AGENT_POST, post_profile="acme"))
     session = Session(
         agent=AGENT,
         net=REMOTE,

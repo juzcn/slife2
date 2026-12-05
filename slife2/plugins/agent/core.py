@@ -58,10 +58,10 @@ from slife2.libs.harness.async_tasks import (
 )
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.harness.handover import DeliveryFailed, hand_over
-from slife2.libs.host.config import Config, organization_mode
+from slife2.libs.host.config import Config
 from slife2.libs.host.paths import home, subagent_file
-from slife2.libs.host.runtime import STAFFING_ATTENDED, staffing_of
-from slife2.libs.host.subagents import subagent_spec
+from slife2.libs.host.runtime import STAFFING_ATTENDED, post_of, staffing_of
+from slife2.libs.host.subagents import SubagentSpec, subagent_spec
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
     ConversationId,
@@ -804,6 +804,9 @@ class AgentCore:
         # and the plain role.
         spec = subagent_spec(agent, subagent, strict=True)
         name, provider, settings = live.resolve(model or spec.model)
+        # **The role is the claim's, and the prompt is rendered from it now.**
+        # A subagent is never a post, so its pair is empty.
+        post_name, post_profile = ("", "") if subagent else post_of(agent)
         messages = opening_messages(agent, subagent, live, spec)
         loop = Loop(
             agent=agent,
@@ -825,10 +828,14 @@ class AgentCore:
             # sense: an edit reaches the next conversation, not a turn already
             # running under the old number.
             compact_at=live.agent.compact_at,
-            # The organization profile's mode, read at the same moment and for
-            # the same reason: the tool schema and the approval route must not
-            # change under a conversation whose prompt was rendered classic.
-            org_mode=organization_mode(live),
+            # **A run is an organization run when it took a post.**  The claim
+            # records the role (`--post coder.dev`), so this is the same moment
+            # the prompt's charter is read and the same fact: the tool schema and
+            # the approval route must not change under a conversation whose
+            # prompt was rendered classic, and a subagent is never a post.
+            post=post_name,
+            post_profile=post_profile,
+            org_mode="classic" if subagent else ("org" if post_name else "classic"),
             messages=messages,
             lock=asyncio.Lock(),
             last_used=time.monotonic(),
@@ -1352,7 +1359,11 @@ class AgentCore:
                         f'one to ask; delegate with `_approve: "<post>"`.',
                     )
                 return await ask_local(call)
-            if request.post == loop.agent:
+            # **A post, not a name.**  The caller's own role is what its claim
+            # records; an agent called `jill` may be holding a post called
+            # `finance`, and naming `jill` is not naming its own post.
+            own_post, _ = post_of(loop.agent)
+            if own_post and request.post == own_post:
                 return ApprovalVerdict(
                     False,
                     "Error: a post cannot approve its own call; name another post.",
@@ -1485,6 +1496,28 @@ class AgentCore:
                 return False
             return True
 
+        # **The role is the claim's, read at every turn boundary.**  A
+        # `peer_agent_take_post` changes it while the conversation is open, and
+        # the next turn's prompt, `_approve` schema and approval route have to
+        # follow.  **The prompt is the one thing that must be re-rendered**: the
+        # charter paragraph is part of the system message, so a pair that moved
+        # replaces that message rather than leaving the model told it holds a
+        # post it no longer does.  The pair is remembered on the loop, so a turn
+        # with no change re-reads nothing.
+        if not loop.subagent:
+            post_name, post_profile = post_of(loop.agent)
+            if (post_name, post_profile) != (loop.post, loop.post_profile):
+                loop.post, loop.post_profile = post_name, post_profile
+                loop.org_mode = "org" if post_name else "classic"
+                refreshed = opening_messages(
+                    loop.agent, "", self.current(), SubagentSpec()
+                )
+                if refreshed:
+                    if loop.messages and loop.messages[0].role == "system":
+                        loop.messages[0] = refreshed[0]
+                    else:
+                        loop.messages.insert(0, refreshed[0])
+                        loop.covered += 1
         cancelled = False
         try:
             # **The loop is opened inside the turn's own `try`.**  It is the

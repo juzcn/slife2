@@ -205,6 +205,16 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "{name} offline",
         "zh": "{name} 离线",
     },
+    # A peer taking or leaving a role.  The post is a name, not an agent, and
+    # the line is how another agent learns whom to name in `_approve`.
+    "post_taken": {
+        "en": "{name} takes the post {post}",
+        "zh": "{name} 上岗 {post}",
+    },
+    "post_left": {
+        "en": "{name} leaves its post",
+        "zh": "{name} 下班",
+    },
     # A fallback fired and the person should know: `effect` is what they can no
     # longer count on, `reason` is the cause and the repair.  Once per
     # condition (`slife2.libs.harness.degrade`), never per poll.

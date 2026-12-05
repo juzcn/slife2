@@ -62,7 +62,7 @@ Sends, continuations, completed results and group messages take `files`; a recei
 
 ## Approvals
 
-In an organization profile, delegate beyond your post's authority with `_approve: "<post>"` or `{"post": …, "class": …}`; the approver's charter decides the level — never write one, and never treat a wait as granted. An approval arrives as a `[PeerAgent:{…}]` of type `approval`: answer a `machine` one with `peer_agent_task_response` (`completed` grants, `rejected` declines); a `human` one is signed at the approver's terminal, and that tool refuses it. A file approval carries its files — read them.
+When this run holds a post (`--post coder.dev`, `peer_agent_take_post`), delegate beyond its authority with `_approve: "<post>"` or `{"post": …, "class": …}`; the approver's charter decides the level — never write one, and never treat a wait as granted. `peer_agent_leave_post` clocks the run off. An approval arrives as a `[PeerAgent:{…}]` of type `approval`: answer a `machine` one with `peer_agent_task_response` (`completed` grants, `rejected` declines); a `human` one is signed at the approver's terminal, and that tool refuses it. A file approval carries its files — read them.
 
 ## Rules
 

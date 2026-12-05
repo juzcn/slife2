@@ -312,21 +312,16 @@ agent:
   # A Jinja2 template beside this file; omit for the shipped one.
   # system_prompt: prompts/jack.j2
 
-# The organization model.  `active` picks the profile; `classic` is the
-# original behavior and `dev` is the coding team.  `--org NAME` overrides it
-# for one run.  A classic profile cannot carry posts or a mesh; the built-in
-# classic profile is the same thing when this section is absent.  Posts are
-# keyed by agent name; an approval class is `machine` (a machine-staffed post
-# may decide) or `human` (a person at the approver's post must sign), and a
-# class nobody writes takes the default.  In an `org` profile, an agent whose
-# name is not a post refuses to start (`slife2 run`); classic is unaffected.
+# The organization model.  A profile is a catalog of **posts** — roles, not
+# agent names.  A run takes one with `--post post.profile` (for example
+# `--post coder.dev`); without `--post` the run is classic: no charter, no
+# approval rules, today's behavior.  A post states what it is
+# (`description`), whom it answers to (`principal`), and which action classes
+# a machine may decide (`approvals: {class: machine|human}`, `default:` for
+# the rest).  `mesh:` optionally moves the posts' mesh to another namespace.
 organization:
-  active: dev
   profiles:
-    classic:
-      mode: classic
     dev:
-      mode: org
       posts:
         team-lead:
           description: 工程团队负责人：负责验收、组织交叉验证、准备合并材料并提请人签署；不代替 reviewer 出审查结论

@@ -146,14 +146,16 @@ def test_without_a_post_the_prompt_has_no_charter(isolated_runtime: Path) -> Non
 
 
 def _org_config(agent: str, description: str):
+    """A home whose agent took the post `release` in profile `acme`."""
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(AgentClaim.now(agent, post="release", post_profile="acme"))
     return replace(
         default_config(),
         organization=OrganizationSettings(
-            active="acme",
             profiles={
                 "acme": ProfileSettings(
-                    mode="org",
-                    posts={agent: PostSettings(description=description)},
+                    posts={"release": PostSettings(description=description)}
                 )
             },
         ),

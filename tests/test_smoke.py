@@ -142,29 +142,27 @@ embeddings:
       base_url: http://127.0.0.1:17347/v1
       model: small-emb
 organization:
-  active: dev
   profiles:
     dev:
-      mode: org
       posts:
         coder:
           description: implements
 """
 
 
-def test_an_org_profile_refuses_a_name_without_a_post(tmp_path, capsys) -> None:
-    """**An org profile is a membership, and the gate is the start.**
+def test_a_run_naming_a_post_the_profile_lacks_is_refused(tmp_path, capsys) -> None:
+    """**The post is the run's opt-in, and it must exist.**
 
-    Nothing is claimed and no server is ensured for a name the active profile
-    does not list: the sentence names the profile and the posts it does have.
+    Nothing is claimed and no server is ensured for a post the named profile
+    does not have: the sentence names the profile and the posts it does have.
     """
     (tmp_path / "slife2.yaml").write_text(ORG_WITH_ONE_POST, encoding="utf-8")
 
-    code = main(["--data-dir", str(tmp_path), "--agent", "nope"])
+    code = main(["--data-dir", str(tmp_path), "--agent", "nope", "--post", "nope"])
 
     assert code == 2
     err = capsys.readouterr().err
-    assert "not one of its posts" in err
+    assert "has no post" in err
     assert "coder" in err
 
 
@@ -249,10 +247,10 @@ def test_a_recovery_command_does_not_resolve_the_default_model(
 def test_the_org_post_gate_is_run_only(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`status` is not an agent start, so a name with no post must not stop it.
+    """`status` is not an agent start, so a post must not stop it.
 
-    The default name is `slife2`, which this org does not list; a gate applied
-    to every command would refuse the operator command that inspects the stack.
+    Only `run` takes a post at all; a gate applied to every command would
+    refuse the operator command that inspects the stack.
     """
     (tmp_path / "slife2.yaml").write_text(ORG_WITH_ONE_POST, encoding="utf-8")
     ran: list[str] = []
@@ -817,61 +815,13 @@ def test_the_broker_flag_is_parsed_and_reaches_the_environment(
     assert os.environ[A2A_BROKER_ENV_VAR] == "broker.example:2883"
 
 
-def test_the_org_flag_is_parsed_and_reaches_the_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`--org` travels the way `--a2a-broker` does: a profile can name the mesh
-    namespace, and the plugin that dials is a process this one may not start."""
-    import os
+def test_the_post_flag_is_parsed_for_a_run_only() -> None:
+    """A post is a run's, and a command that does not start an agent refuses it."""
+    assert _parse_args(["--post", "coder.dev"]).post == "coder.dev"
+    assert _parse_args([]).post is None
 
-    from slife2.libs.host.config import ORG_ENV_VAR
-
-    monkeypatch.setenv(ORG_ENV_VAR, "")
-
-    assert _parse_args([]).org is None
-
-    _parse_args(["--org", "acme"])
-    assert os.environ[ORG_ENV_VAR] == "acme"
-
-
-def test_an_org_profile_a_running_server_was_not_started_with_is_refused(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A profile reaches the prompt and the mesh, so it needs servers this
-    command started — the same rule `--a2a-broker` follows for the mesh alone."""
-    from slife2.libs.host import launcher
-    from slife2.libs.host.config import OrganizationSettings, ProfileSettings
-    from slife2.libs.host.launcher import Outcome, ServerSpec, Status
-
-    spec = ServerSpec(
-        name="peer-agent",
-        module="slife2.plugins.a2a.server",
-        url="http://127.0.0.1:24040/mcp",
-        host="127.0.0.1",
-        port=24040,
-        expected_name=A2A_SERVER_NAME,
-        expected_tool="join",
-    )
-    monkeypatch.setattr(
-        launcher, "ensure_all", lambda *_a, **_k: iter([Outcome(spec, Status.RUNNING)])
-    )
-    config = default_config()
-    object.__setattr__(
-        config,
-        "organization",
-        OrganizationSettings(
-            active="acme",
-            profiles={"acme": ProfileSettings(mode="org")},
-            overridden=True,
-        ),
-    )
-
-    code = slife2._ensure(config, config_path=None)
-
-    assert code == 2
-    said = capsys.readouterr().err
-    assert "--org acme" in said
-    assert "slife2 down" in said
+    with pytest.raises(SystemExit):
+        _parse_args(["status", "--post", "coder.dev"])
 
 
 def test_a_broker_the_running_mesh_was_not_started_on_is_refused(

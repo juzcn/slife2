@@ -117,6 +117,12 @@ allow_anonymous true
 # An org profile's members keep their subscriptions while their window is away;
 # the queue is the store-and-forward half the application inbox cannot provide.
 max_queued_messages 1000
+# **Retained facts outlive the broker process.**  The organization document is
+# a retained message and presence cards are retained; without this a broker
+# restart silently forgets the domain's organization until a publisher
+# returns, and every card until its agent reconnects.
+persistence true
+persistence_location "{persistence}/"
 """
 
 
@@ -188,9 +194,20 @@ def _write_config(settings: A2ASettings) -> Path:
     """
     directory = runtime_dir() / "brokers"
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"{endpoint_key(log_url(settings))}.conf"
+    key = endpoint_key(log_url(settings))
+    # **Retained messages live in a directory of this broker's own.**  One
+    # `mosquitto.db` shared by two addresses would let one broker's persisted
+    # topics appear on the other, exactly the way one shared config file let one
+    # child read another's listener before `_write_config` was keyed by address.
+    persistence = directory / f"{key}-state"
+    persistence.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{key}.conf"
     path.write_text(
-        _CONFIG.format(port=settings.broker_port, host=settings.broker_host),
+        _CONFIG.format(
+            port=settings.broker_port,
+            host=settings.broker_host,
+            persistence=persistence.as_posix(),
+        ),
         encoding="utf-8",
     )
     return path

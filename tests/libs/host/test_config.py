@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 import slife2.libs.host.config
+from slife2.libs.host import organization_doc
 from slife2.libs.host.config import (
     A2A_BROKER_ENV_VAR,
     API_BACKENDS,
@@ -24,19 +25,18 @@ from slife2.libs.host.config import (
     DEFAULT_TOOL_RESULT_BYTES,
     LOCAL,
     MIN_TOOL_RESULT_BYTES,
-    ORG_ENV_VAR,
     PLUGINS,
     REMOTE,
     ConfigError,
     ModelSettings,
-    active_profile,
     default_config,
     find_config_path,
     first_reference,
     load,
     load_cached,
     net_settings,
-    organization_mode,
+    organization_profiles_mapping,
+    parse_organization_profiles,
     post_for,
     post_refusal,
     resolve_secret,
@@ -2884,10 +2884,8 @@ def test_status_warnings_name_a_bad_log_level_and_a_wsl_guess(
 
 A_ORGANIZATION = """
 organization:
-  active: acme
   profiles:
     acme:
-      mode: org
       mesh: {org: acme, unit: ops}
       posts:
         finance:
@@ -2899,19 +2897,20 @@ organization:
 """
 
 
-def test_an_organization_profile_selects_posts_and_the_mesh_namespace(
-    tmp_path,
-) -> None:
-    """The active profile is the organization's: its mode, mesh and posts."""
+def test_an_organization_profile_is_a_catalog_of_posts(tmp_path) -> None:
+    """A profile names posts; an agent takes one by `--post post.profile`."""
     config = load(write(tmp_path, A_ORGANIZATION))
 
-    assert config.organization.active == "acme"
-    assert not config.organization.overridden
-    assert organization_mode(config) == "org"
-    assert active_profile(config) is config.organization.profiles["acme"]
-    assert (config.peer_agent.org, config.peer_agent.unit) == ("acme", "ops")
+    assert set(config.organization.profiles) == {"acme"}
+    # The mesh is the profile's own fact; the file's `peer_agent:` stays the
+    # rendezvous and the base namespace.
+    assert (config.peer_agent.org, config.peer_agent.unit) == ("default", "default")
+    assert (
+        config.organization.profiles["acme"].mesh.org,
+        config.organization.profiles["acme"].mesh.unit,
+    ) == ("acme", "ops")
 
-    post = post_for(config, "finance")
+    post = post_for(config, "finance", "acme")
     assert post is not None
     assert post.description == "the finance post"
     assert post.principal == "ceo"
@@ -2919,60 +2918,86 @@ def test_an_organization_profile_selects_posts_and_the_mesh_namespace(
     # A class nobody wrote is not a grant to a machine.
     assert post.level("payment") == APPROVAL_HUMAN
     assert post.level("anything") == APPROVAL_HUMAN
+    # A post is looked up in the profile the run took; there is no default.
+    assert post_for(config, "finance", "other") is None
+    assert post_for(config, "finance") is None
 
 
-def test_no_organization_section_is_the_built_in_classic_profile(tmp_path) -> None:
+def test_no_organization_section_means_no_posts(tmp_path) -> None:
     config = load(write(tmp_path, ""))
 
     assert config.organization.profiles == {}
-    assert config.organization.active == ""
-    assert organization_mode(config) == "classic"
-    assert active_profile(config) is None
-    assert post_for(config, "finance") is None
-    assert (config.peer_agent.org, config.peer_agent.unit) == ("default", "default")
+    assert post_for(config, "finance", "acme") is None
+    # No post is classic, and classic is never refused.
+    assert post_refusal(config, "", "") is None
 
 
-def test_an_org_profile_refuses_a_name_without_a_post(tmp_path) -> None:
-    """**An org profile is a membership.**  A name with no post is refused at
-    start, and the sentence names the posts the profile does have."""
+def test_a_run_without_a_post_is_classic(tmp_path) -> None:
+    """**`--post` is the opt-in.**  The section alone does not make a run an
+    organization run; the run's claim does."""
     config = load(write(tmp_path, A_ORGANIZATION))
 
-    assert post_refusal(config, "finance") is None
-    refusal = post_refusal(config, "janitor")
+    assert post_refusal(config, "", "") is None
+    assert post_for(config, "", "") is None
+
+
+def test_a_taken_post_must_exist_and_names_the_ones_that_do(tmp_path) -> None:
+    config = load(write(tmp_path, A_ORGANIZATION))
+
+    assert post_refusal(config, "finance", "acme") is None
+    refusal = post_refusal(config, "janitor", "acme")
     assert refusal is not None
-    assert "'acme'" in refusal
-    assert "'janitor'" in refusal
+    assert "janitor" in refusal
     assert "finance" in refusal
 
 
-def test_a_classic_profile_has_no_post_gate(tmp_path) -> None:
-    """Classic keeps today's behavior: any name starts, no charter is asked for."""
-    config = load(write(tmp_path, ""))
+def test_a_post_refusal_names_the_known_profiles(tmp_path) -> None:
+    config = load(write(tmp_path, A_ORGANIZATION))
 
-    assert post_refusal(config, "janitor") is None
+    refusal = post_refusal(config, "finance", "does-not-exist")
+    assert refusal is not None
+    assert "does-not-exist" in refusal
+    assert "acme" in refusal
 
 
-def test_an_org_profile_with_no_posts_names_none(tmp_path) -> None:
-    """An org whose `posts:` is empty refuses every name, and says so."""
-    config = load(
+def test_a_bare_post_needs_one_profile_or_its_name(tmp_path) -> None:
+    one = load(write(tmp_path, A_ORGANIZATION))
+    assert post_refusal(one, "finance", "") is None
+
+    two = load(
         write(
             tmp_path,
             """
 organization:
-  active: empty
   profiles:
-    empty:
-      mode: org
+    a: {posts: {x: {description: x}}}
+    b: {posts: {y: {description: y}}}
 """,
         )
     )
-
-    refusal = post_refusal(config, "anyone")
+    refusal = post_refusal(two, "x", "")
     assert refusal is not None
-    assert "(none)" in refusal
+    assert "x.PROFILE" in refusal
+    assert "a, b" in refusal
 
 
-def test_a_classic_profile_refuses_posts(tmp_path) -> None:
+def test_an_active_key_is_gone_and_says_how_to_choose(tmp_path) -> None:
+    """The migration is a command line, and the refusal says which one."""
+    with pytest.raises(ConfigError, match="organization.active"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  active: acme
+  profiles:
+    acme: {posts: {finance: {description: x}}}
+""",
+            )
+        )
+
+
+def test_a_legacy_classic_profile_has_no_posts(tmp_path) -> None:
     with pytest.raises(ConfigError, match="classic profile has no posts"):
         load(
             write(
@@ -2982,11 +3007,24 @@ organization:
   profiles:
     personal:
       mode: classic
-      posts:
-        finance: {description: x}
+      posts: {finance: {description: x}}
 """,
             )
         )
+
+    config = load(
+        write(
+            tmp_path,
+            """
+organization:
+  profiles:
+    personal: {mode: classic}
+""",
+        )
+    )
+    refusal = post_refusal(config, "finance", "personal")
+    assert refusal is not None
+    assert "classic" in refusal
 
 
 def test_a_classic_profile_refuses_a_mesh_override(tmp_path) -> None:
@@ -3014,7 +3052,6 @@ def test_a_post_needs_a_description(tmp_path) -> None:
 organization:
   profiles:
     acme:
-      mode: org
       posts:
         finance: {principal: ceo}
 """,
@@ -3031,7 +3068,6 @@ def test_an_approval_level_is_machine_or_human(tmp_path) -> None:
 organization:
   profiles:
     acme:
-      mode: org
       posts:
         finance:
           description: x
@@ -3049,13 +3085,12 @@ def test_a_post_with_no_approvals_needs_a_person_for_every_class(tmp_path) -> No
 organization:
   profiles:
     acme:
-      mode: org
       posts:
         finance: {description: x}
 """,
         )
     )
-    post = post_for(config, "finance")
+    post = post_for(config, "finance", "acme")
     assert post is not None
     assert post.level("payment") == APPROVAL_HUMAN
 
@@ -3068,7 +3103,6 @@ def test_an_empty_approvals_map_is_a_policy_not_a_level(tmp_path) -> None:
 organization:
   profiles:
     acme:
-      mode: org
       posts:
         finance:
           description: x
@@ -3076,93 +3110,10 @@ organization:
 """,
         )
     )
-    post = post_for(config, "finance")
+    post = post_for(config, "finance", "acme")
     assert post is not None
     assert post.level("expense") == APPROVAL_MACHINE
     assert post.level("payment") == APPROVAL_HUMAN
-
-
-def test_several_profiles_need_an_active_one(tmp_path) -> None:
-    with pytest.raises(ConfigError, match="organization.active"):
-        load(
-            write(
-                tmp_path,
-                """
-organization:
-  profiles:
-    acme: {mode: org}
-    personal: {mode: classic}
-""",
-            )
-        )
-
-
-def test_one_profile_is_active_without_writing_active(tmp_path) -> None:
-    config = load(
-        write(
-            tmp_path,
-            """
-organization:
-  profiles:
-    acme: {mode: org}
-""",
-        )
-    )
-    assert config.organization.active == "acme"
-
-
-def test_the_org_flag_selects_a_profile(tmp_path, monkeypatch) -> None:
-    """`--org` is the environment's, the way `--a2a-broker` is."""
-    text = """
-organization:
-  active: acme
-  profiles:
-    acme:
-      mode: org
-      posts: {finance: {description: finance}}
-    personal: {mode: classic}
-"""
-    config = load(write(tmp_path, text))
-    assert config.organization.active == "acme"
-    assert not config.organization.overridden
-
-    monkeypatch.setenv(ORG_ENV_VAR, "personal")
-    config = load(write(tmp_path, text))
-    assert config.organization.active == "personal"
-    assert config.organization.overridden
-    assert organization_mode(config) == "classic"
-    assert post_for(config, "finance") is None
-
-
-def test_an_unknown_org_override_leaves_the_file_active(tmp_path, monkeypatch) -> None:
-    """The loader serves every home; the command that owns the flag refuses it."""
-    monkeypatch.setenv(ORG_ENV_VAR, "does-not-exist")
-    config = load(
-        write(
-            tmp_path,
-            """
-organization:
-  profiles:
-    acme: {mode: org}
-""",
-        )
-    )
-    assert config.organization.active == "acme"
-    assert not config.organization.overridden
-
-
-def test_a_profile_mode_is_classic_or_org(tmp_path) -> None:
-    with pytest.raises(ConfigError, match="is not classic or org"):
-        load(
-            write(
-                tmp_path,
-                """
-organization:
-  profiles:
-    acme: {mode: hybrid}
-""",
-            )
-        )
 
 
 def test_an_organization_entry_refuses_an_unknown_key(tmp_path) -> None:
@@ -3174,14 +3125,13 @@ def test_an_organization_entry_refuses_an_unknown_key(tmp_path) -> None:
 organization:
   profiles:
     acme:
-      mode: org
       post: {finance: {description: x}}
 """,
             )
         )
 
 
-def test_a_profile_mesh_half_inherits_peer_agent(tmp_path) -> None:
+def test_a_profile_mesh_is_the_profiles_own(tmp_path) -> None:
     config = load(
         write(
             tmp_path,
@@ -3190,32 +3140,194 @@ peer_agent:
   org: default-org
   unit: default-unit
 organization:
-  active: acme
   profiles:
     acme:
-      mode: org
       mesh: {org: acme}
 """,
         )
     )
+    # **The loader does not choose a profile, so it cannot apply one's mesh.**
+    # The peer plugin reads the claim and moves that member (`settings_for`).
     assert (config.peer_agent.org, config.peer_agent.unit) == (
-        "acme",
+        "default-org",
         "default-unit",
+    )
+    assert config.organization.profiles["acme"].mesh.org == "acme"
+
+
+# --- the domain's organization document --------------------------------------
+
+A_DEV_DOCUMENT = {
+    "dev": {
+        "mesh": {"org": "acme-ops", "unit": "eng"},
+        "posts": {
+            "finance": {
+                "description": "the finance post",
+                "principal": "ceo",
+                "approvals": {"default": "human", "expense": "machine"},
+            }
+        },
+    }
+}
+
+
+def publish_document(profiles=A_DEV_DOCUMENT, *, publisher="/admin/home") -> None:
+    """Put *profiles* where the peer plugin's subscription would leave them."""
+    organization_doc.write_cache(
+        "acme",
+        "eng",
+        organization_doc.encode(profiles, publisher),
     )
 
 
-def test_a_classic_profile_keeps_the_peer_agent_namespace(tmp_path) -> None:
+def test_a_broker_sourced_organization_reads_the_domains_document(tmp_path) -> None:
+    """**The document is found at `peer_agent:`; the profile is the run's.**
+
+    A consumer has no profiles until it reads the document, so the pair that
+    locates it cannot be a profile's `mesh:` — that is inside the document.
+    `peer_agent:` is the rendezvous; the taken profile's `mesh:` still names
+    where that member's mesh actually meets.
+    """
+    publish_document()
     config = load(
         write(
             tmp_path,
             """
-peer_agent:
-  org: an-org
-  unit: a-unit
+peer_agent: {org: acme, unit: eng}
 organization:
-  profiles:
-    personal: {mode: classic}
+  source: broker
 """,
         )
     )
-    assert (config.peer_agent.org, config.peer_agent.unit) == ("an-org", "a-unit")
+
+    assert config.organization.source == "broker"
+    assert config.organization.document_publisher == "/admin/home"
+    assert (
+        config.organization.document_org,
+        config.organization.document_unit,
+    ) == ("acme", "eng")
+    post = post_for(config, "finance", "dev")
+    assert post is not None and post.description == "the finance post"
+    assert post.level("expense") == APPROVAL_MACHINE
+    # The document named the profile's mesh; the base pair did not move.
+    assert config.organization.profiles["dev"].mesh.org == "acme-ops"
+    assert (config.peer_agent.org, config.peer_agent.unit) == ("acme", "eng")
+
+
+def test_a_broker_sourced_organization_refuses_local_profiles(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="source: broker"):
+        load(
+            write(
+                tmp_path,
+                """
+peer_agent: {org: acme, unit: eng}
+organization:
+  source: broker
+  profiles:
+    dev: {posts: {finance: {description: x}}}
+""",
+            )
+        )
+
+
+def test_a_broker_sourced_organization_needs_a_document(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="no organization document is cached"):
+        load(
+            write(
+                tmp_path,
+                """
+peer_agent: {org: acme, unit: eng}
+organization: {source: broker}
+""",
+            )
+        )
+
+
+def test_a_broker_sourced_organization_needs_the_peer_network(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="needs a `peer_agent:`"):
+        load(
+            write(
+                tmp_path,
+                """
+organization: {source: broker}
+""",
+            )
+        )
+
+
+def test_publishing_and_reading_the_document_are_exclusive(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="cannot publish the document it reads"):
+        load(
+            write(
+                tmp_path,
+                """
+peer_agent: {org: acme, unit: eng}
+organization:
+  source: broker
+  publish: true
+""",
+            )
+        )
+
+
+def test_publishing_needs_the_peer_network(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="needs a `peer_agent:`"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  publish: true
+  profiles:
+    dev: {posts: {finance: {description: x}}}
+""",
+            )
+        )
+
+
+def test_load_cached_sees_a_document_the_publisher_rewrote(tmp_path) -> None:
+    """**The cache is part of the stale test**, not only the two config files.
+
+    A reader that touched nothing must still see a profile the publisher
+    rewrote, or a shared organization would need a restart to reach a home whose
+    operator never edited its file.
+    """
+    publish_document({"dev": {"posts": {"a": {"description": "first"}}}})
+    path = write(
+        tmp_path,
+        """
+peer_agent: {org: acme, unit: eng}
+organization: {source: broker}
+""",
+    )
+    first = load_cached(path)
+    assert post_for(first, "a", "dev") is not None
+
+    publish_document({"dev": {"posts": {"b": {"description": "second"}}}})
+    second = load_cached(path)
+
+    assert second is not first
+    assert post_for(second, "a", "dev") is None
+    post = post_for(second, "b", "dev")
+    assert post is not None and post.description == "second"
+
+
+def test_the_profiles_a_publisher_writes_are_the_profiles_a_reader_gets() -> None:
+    """One shape: the file's `profiles:`, the document's, and the tool's."""
+    profiles = parse_organization_profiles(
+        {
+            "dev": {
+                "mesh": {"org": "acme", "unit": "eng"},
+                "posts": {
+                    "finance": {
+                        "description": "the finance post",
+                        "principal": "ceo",
+                        "approvals": {"default": "human"},
+                    }
+                },
+            }
+        }
+    )
+    written = organization_profiles_mapping(profiles)
+    assert "mode" not in written["dev"], "the default mode is not written"
+    assert parse_organization_profiles(written) == profiles

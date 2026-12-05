@@ -4117,11 +4117,19 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
 
 
 def _org_config():
+    """A home whose default agent took the post `approver` in profile `acme`."""
+    from slife2.libs.host.config import PostSettings
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(AgentClaim.now(DEFAULT_AGENT, post="approver", post_profile="acme"))
     return replace(
         config(),
         organization=OrganizationSettings(
-            active="acme",
-            profiles={"acme": ProfileSettings(mode="org")},
+            profiles={
+                "acme": ProfileSettings(
+                    posts={"approver": PostSettings(description="the approval post")}
+                )
+            },
         ),
     )
 
@@ -4172,7 +4180,14 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
     server = build_server(
         _org_config(), context_client=context, hub_client=hub, backend=backend
     )
-    write_claim(AgentClaim.now(DEFAULT_AGENT, headless=True))
+    write_claim(
+        AgentClaim.now(
+            DEFAULT_AGENT,
+            headless=True,
+            post="approver",
+            post_profile="acme",
+        )
+    )
     try:
         turn = await asyncio.wait_for(send(server, "one", watched=True), timeout=5)
     finally:
@@ -4186,7 +4201,7 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
 
 @pytest.mark.asyncio
 async def test_an_org_post_cannot_approve_its_own_call(context, hub) -> None:
-    backend = _one_tool_call({"_approve": DEFAULT_AGENT})
+    backend = _one_tool_call({"_approve": "approver"})
     server = build_server(
         _org_config(), context_client=context, hub_client=hub, backend=backend
     )
@@ -4196,6 +4211,42 @@ async def test_an_org_post_cannot_approve_its_own_call(context, hub) -> None:
     assert turn.data["text"] == "done"
     seen = "\n".join(prompts_seen(backend, 1))
     assert "cannot approve its own call" in seen
+
+
+@pytest.mark.asyncio
+async def test_leaving_a_post_mid_run_re_renders_the_system_prompt(
+    context, hub
+) -> None:
+    """**The charter paragraph is part of the prompt, so leaving re-renders it.**
+
+    `peer_agent_take_post` changes the claim while the conversation is open;
+    the next turn must not leave the model told it still holds the role.  The
+    prompt is rebuilt from the claim, and the pair the loop remembers is what
+    decides that an unchanged turn re-reads nothing.
+    """
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    backend = FakeBackend(
+        ScriptedTurn(result=StreamChatResult(text="one")),
+        ScriptedTurn(result=StreamChatResult(text="two")),
+    )
+    server = build_server(
+        _org_config(), context_client=context, hub_client=hub, backend=backend
+    )
+
+    await send(server, "one", watched=True)
+    write_claim(AgentClaim.now(DEFAULT_AGENT))  # clocked off
+    await send(server, "two", watched=True)
+
+    def system_prompt(call: int) -> str:
+        return "\n".join(
+            message.content
+            for message in backend.calls[call][0]
+            if message.role == "system"
+        )
+
+    assert "the approval post" in system_prompt(0)
+    assert "the approval post" not in system_prompt(1)
 
 
 class FakeA2A:

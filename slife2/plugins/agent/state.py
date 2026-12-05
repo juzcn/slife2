@@ -240,12 +240,17 @@ class Loop:
     #: does a new turn.  A compaction that drops something leaves it false, so
     #: the next crossing of `compact_at` asks again.
     compact_hold: bool = False
-    #: The active organization profile's mode at conversation start.  **A term
-    #: of the conversation, like `max_iterations`**: the tool schema and the
-    #: approval route are chosen from it, and an operator's edit must not change
-    #: the terms of a conversation already running.  It reaches the next
-    #: conversation (and the next window start), not the current turn.
+    #: **Whether this conversation is an organization run**, from the post its
+    #: claim holds.  A term of the conversation like `max_iterations`, but one
+    #: that can move while it runs: `peer_agent_take_post` changes the claim and
+    #: the next turn's `_approve` schema follows (`AgentCore.run_turn_into`).
     org_mode: str = "classic"
+    #: The post and profile this conversation's **current system prompt** was
+    #: rendered with.  The claim is the binding; this pair is how the next turn
+    #: notices a `peer_agent_take_post` and re-renders the charter paragraph
+    #: without rebuilding a prompt that has not changed.
+    post: str = ""
+    post_profile: str = ""
     #: Which turns of the log `messages` is made of, in order — the agent's copy
     #: of the live-context list the store persists.  Held here rather than read
     #: per turn because it *is* the in-memory state: `rebuild` is handed it and

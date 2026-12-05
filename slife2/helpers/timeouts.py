@@ -189,6 +189,11 @@ class Ready:
     #: One probe of an a2a peer, local and remote.
     probe_local: float = 0.25
     probe_remote: float = 5.0
+    #: One read of a domain's retained organization document, from a broker that
+    #: may be another machine's.  A retained message arrives right after the
+    #: subscription is acknowledged, so this bounds a broker that accepts the
+    #: connection and never answers — not a slow document.
+    organization_document: float = 5.0
     #: One probe of a tunnel child's own metrics endpoint.
     probe_endpoint: float = 5.0
     #: A file tunnel publishing, and one read of the URL it published.
@@ -395,6 +400,11 @@ class Pacing:
     #: poll.
     broker_poll: float = 0.1
     mesh_retry_delay: float = 1.0
+    #: How often the organization publisher re-reads the homes it knows about,
+    #: so an edited `organization:` section reaches the broker without a
+    #: restart.  A config edit is a person's act followed by nobody waiting; a
+    #: few seconds is the same settling time the file has everywhere else.
+    organization_document: float = 5.0
     #: The a2a requester ladder's retry policy — the profile's standard
     #: defaults: 1 s, 2 s, 4 s between attempts, ±20 % jitter.  The attempt
     #: count is the profile's own (`plugins/a2a/mesh.py`), and a first reply

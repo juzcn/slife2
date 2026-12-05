@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.host.config import ConfigError, load
+from slife2.libs.host.config import ConfigError, load, post_for
 from slife2.libs.host.configfile import (
     config_path,
     read_default,
@@ -22,6 +22,7 @@ from slife2.libs.host.configfile import (
     remove,
     set_default,
     set_enabled,
+    set_organization,
     update_entry,
     upsert,
 )
@@ -977,3 +978,44 @@ def test_removing_the_first_entry_takes_its_inline_comment_with_it(tmp_path) -> 
     assert "# do not keep" not in after
     assert "Describes second" in after
     assert after.index("Describes second") < after.index("second:")
+
+
+# --- the organization document's publisher ------------------------------------
+
+
+def test_organization_creation_is_one_write_and_switches_the_source(tmp_path) -> None:
+    """The tool's edit: drop `source: broker`, publish, write the profiles.
+
+    Three keys are one write because the loader judges the whole file: profiles
+    with `source: broker` are the one state it refuses, so separate edits could
+    never be applied one after another.  The section's other keys are replaced
+    rather than merged, and the file the loader reads is the one that was
+    written.
+    """
+    path = tmp_path / "slife2.yaml"
+    path.write_text(
+        REQUIRED
+        + "peer_agent: {org: acme, unit: eng}\n"
+        + "organization:\n"
+        + "  active: old\n"
+        + "  source: broker\n",
+        encoding="utf-8",
+    )
+
+    set_organization(
+        {
+            "dev": {
+                "posts": {"finance": {"description": "the post"}},
+            }
+        },
+        path=path,
+    )
+
+    config = load(path)
+    assert config.organization.publish is True
+    assert config.organization.source == "file"
+    post = post_for(config, "finance", "dev")
+    assert post is not None and post.description == "the post"
+    text = path.read_text(encoding="utf-8")
+    assert "source: broker" not in text
+    assert "active:" not in text

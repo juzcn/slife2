@@ -110,9 +110,9 @@ from slife2.libs.host.config import (
     AGENT_TASK_SERVER_NAME,
     Config,
     load_cached,
-    organization_mode,
 )
 from slife2.libs.host.paths import home_key, subagent_file
+from slife2.libs.host.runtime import post_of
 from slife2.libs.host.subagents import subagent_spec
 from slife2.libs.model.base import LLMBackend
 from slife2.libs.plugin.audience import (
@@ -958,8 +958,8 @@ def build_server(
         )
 
         #: The task's own mode: a subagent's task is classic; a top-level
-        #: agent's task follows the profile it started under.
-        org = not task.subagent and organization_mode(current) == "org"
+        #: agent's task follows the post the run took (the claim's binding).
+        org = not task.subagent and bool(post_of(task.agent)[0])
 
         async def approve(call: ToolCall, request: ApprovalRequest) -> ApprovalVerdict:
             """A task has no window, so its local rule is today's grant.

@@ -280,7 +280,7 @@ Options:
 | `--model PROVIDER/MODEL` | Start on this model. A bare provider selects its first model. Default: the configuration's `default`. `run` only. |
 | `--url URL` | Connect the window to an agent server at `URL`. |
 | `--a2a-broker HOST:PORT` | Use this broker for the peer-agent network for this run. It overrides `peer_agent.broker` only, never the subagent network's broker. It cannot enable a network with no `peer_agent:` section, and it is refused when the A2A server is already running on another broker. |
-| `--org NAME` | Use this organization profile for this run instead of `organization.active`. It cannot enable a profile the file lacks, and it is refused when the a2a or agent server was already started by another command. |
+| `--post POST.PROFILE` | Clock this run into a post — `coder.dev` is post `coder` in profile `dev`. Without it the run is classic. The post must exist in the profile; a bare post uses the home's only profile. `run` only. |
 | `--keep-servers` | Leave the shared servers running after this instance exits. |
 | `--headless` | Run the same window, servers, connections, and turns without a display. The agent remains reachable on the peer network. Exit with Ctrl+C. |
 | `--lang {en,zh}` | Set the window's language. Without the flag, it is detected from the operating system. |
@@ -534,7 +534,7 @@ is a `${VAR}` reference resolved at runtime.
 | `agent-task:` | `max_running`, the number of background tasks per agent. |
 | `subagent:` | `max_running` and the `org` for the local subagent network; its broker and provider are the machine config's. |
 | `peer_agent:` | The remote peer-agent network; its broker is its own and may be global (absent, it defaults to the machine's local broker). |
-| `organization:` | Organization profiles: the active profile, its optional mesh namespace, and its posts with their description, principal and approval rules. |
+| `organization:` | Organizations, one per profile: its optional mesh namespace and its posts with their description, principal and approval rules. Where the profiles come from (`file` or the domain's retained document) and whether this home publishes them. |
 | `tool_load:` | The loaded-tool cap, and the tools that start loaded and are never evicted. |
 | `tool_result:` | Size budget for a single tool result, in UTF-8 bytes. |
 
@@ -700,7 +700,7 @@ schema and stripped before dispatch.
 |---|---|
 | `_timeout` | Seconds for this call, overriding the tool's default. Any value that is not a positive finite number — `0`, a negative, text — fails the call; it is never read as "no limit" or as the default. A tool with its own `timeout` argument enforces it itself. |
 | `_async` | Run the call in the background. The model receives a `task_id`; the result arrives with an `[AgentToolResult:{…}]` marker on the `async-tool:<tool>` channel. `check_async` reports the state; `cancel_async` abandons it. An agent task is one turn: its prompt tells the model not to use `_async` or start another task. |
-| `_approve` | Ask before running. `true` asks the local window; in an `org` organization profile a post name delegates, or `{"post": ..., "class": ...}` names the action's class. The approver's charter decides: a `machine` class may be answered by a machine-staffed post, a `human` class is signed by a person at the approver's terminal, and a headless post cannot sign it. The terminal draws an inline row (`y` approves, `n` or `Esc` denies) and answers with `answer_approval`. If the channel has no person behind it, the call runs without asking. A caller that can answer says so with `watched=true`. |
+| `_approve` | Ask before running. `true` asks the local window; when this run holds a post, a post name delegates, or `{"post": ..., "class": ...}` names the action's class. The approver's charter decides: a `machine` class may be answered by a machine-staffed post, a `human` class is signed by a person at the approver's terminal, and a headless post cannot sign it. The terminal draws an inline row (`y` approves, `n` or `Esc` denies) and answers with `answer_approval`. If the channel has no person behind it, the call runs without asking. A caller that can answer says so with `watched=true`. |
 
 #### Skills and commands
 
@@ -966,13 +966,27 @@ current clock, which does not follow a daylight-saving change.
 
 ### Peer agents
 
-In an `organization:` profile with `mode: org`, a **post** is an agent name with
-a description, an optional principal, and approval classes. `_approve` may name
-the principal post and a class; the approver's charter decides whether a machine
+**A post is a role, not an agent name.** An `organization:` profile is one
+organization's catalog of posts, each with a description, an optional principal,
+and approval classes. A run takes one with `--post coder.dev` — post `coder` in
+profile `dev` — and **without `--post` the run is classic**: no charter, no
+approval rules, today's behavior. The agent's name is its memory and its mesh
+identity; the post is what it is doing this run, so the two can change
+independently. `peer_agent_take_post` clocks a running agent into a post and
+`peer_agent_leave_post` clocks it out; the next turn's prompt, card, roster and
+`_approve` schema follow.
+
+`_approve` may name a post and a class; the requester resolves the post to the
+agent currently holding it, and that agent's charter decides whether a machine
 may answer or a person must sign. `peer_agent_list` rows carry each post's
-description and staffing (`attended` / `unattended`). A profile with no section is
-the built-in classic profile: no posts, no mesh override, and no change from the
-behavior this manual describes elsewhere.
+description, staffing (`attended` / `unattended`) and the post name. **A post
+has one holder at a time**: taking one whose card is online elsewhere is
+refused, whether the take came from `--post` at launch or from
+`peer_agent_take_post`; the other agent has to leave it first. Taking or leaving
+publishes the retained card again, and a peer's change is drawn as a `⚑` line.
+The `organization_*` tools list, read, change and remove posts; a home that
+publishes is the domain's single writer. A file with no section has no posts,
+and every run is classic unless it names one.
 
 An agent's peers are other agents, reached over the published A2A-over-MQTT
 profile (0.1, over A2A v1.0.0). A person writes `peer_agent:` in `slife2.yaml`;
@@ -994,6 +1008,13 @@ reads.
 | `peer_agent_group_remove` | Disband a group you own. |
 | `peer_agent_group_leave` | Leave a group; as owner, ownership passes to the first remaining member. |
 | `peer_agent_group_send_message` | Send a fire-and-forget message to every other member. `@name` and `@all`/`@所有人` address members, as in a WeChat group. |
+| `organization_list` | List the organizations (one per profile), their posts, and the post this run holds. |
+| `organization_get` | Read all organizations, one profile, or one post's charter. |
+| `organization_set` | Add or replace one post and publish the domain document. |
+| `organization_remove` | Remove one post, or a profile, and publish. |
+| `organization_create` | Write a whole organization document at once (the first publish, or a takeover). |
+| `peer_agent_take_post` | Clock in: take a post for the rest of the run. |
+| `peer_agent_leave_post` | Clock off: return the run to classic. |
 
 A `task_request` returns an id immediately; the result arrives later with a
 `[PeerAgent:…]` marker. The id and `status: "unverified"` describe acceptance,

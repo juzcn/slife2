@@ -96,12 +96,13 @@ SLIFE2 的"计划模式"几乎没有模式：没有开关、没有状态机，�
 
 ## 十一、组织模式：岗位、值守和两级审批
 
-组织模式把 Agent 之间的 peer 关系提升为组织：**岗位是一个 Agent 身份，加上它保存在 home 里的章程**——`description`、`principal` 和 `approvals`（`machine` / `human`）。它是 opt-in 的：没有 `organization:` 段就是内置的 classic profile，行为与本文件其他部分完全相同。
+组织模式把 Agent 之间的 peer 关系提升为组织：**岗位是固定的角色，担任岗位的 agent 可以变动**。岗位章程是 `description`、`principal` 和 `approvals`（`machine` / `human`），属于岗位而不属于名字。它是 opt-in 的：**没有 `--post` 就是 classic**，没有章程、没有审批规则，行为与本文件其他部分完全相同。
 
-- **同一岗位，两种值守。** `--agent finance` 是人坐在窗口前，`--headless` 是同一条窗口、同一个身份、同一套轮次，只是没有人；岗位的记忆跟着名字走，换班不换地址。
-- **审批找岗位，不找人。** `_approve` 可以指定岗位和类别；审批请求是一条私有的 A2A 任务，发起方的调用挂起，审批岗位按自己的章程裁决——`machine` 可机签，`human` 必须由有人值守的岗位在终端签名，headless 模式签不了，模型也不能替人签；级别由章程决定，发起方不能自选。
-- **换班和缺席有持久化。** 审批请求在 `submitted` 前写进岗位的 inbox，重启后重新提供；org profile 的 MQTT 会话是持久的，岗位不在时 broker 替它排队。
-- **组织图可读。** `peer_agent_list` 的每一行带 `description` 和 `staffing`；群组是团队，Subagent 是岗位自己的班子；多个组织用 `organization.profiles` + `active` 或 `--org` 选择，不同信任域分 home。
+- **岗位和名字脱钩。** agent 名是它的记忆和 mesh 身份，岗位只是这次运行担任的角色：`--post coder.dev` 表示以 `dev` 组织的 `coder` 岗位上岗。运行中可以用 `peer_agent_take_post` 上岗、用 `peer_agent_leave_post` 下班；下一轮的提示词、卡片、花名册和 `_approve` schema 跟着走，而对话、记忆和地址始终属于 agent 名。换人担任同一岗位不会割裂记忆。**一个岗位同时只有一个担任者**：别处 online 的卡片占着它时，启动时的 `--post` 和运行中的上岗都会被拒绝；上岗/下班会重新发布 retained 卡片，peer 以 `⚑` 行看到这次换岗——这是 mosquitto 域内的共享信息。
+- **同一岗位，两种值守。** `--agent finance` 是人坐在窗口前，`--headless` 是同一条窗口、同一个身份、同一套轮次，只是没有人；值守是持有这个名字的实例的事实，不是岗位的。
+- **审批找岗位，不找人。** `_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 agent，审批请求是一条私有的 A2A 任务，该 agent 按岗位章程裁决——`machine` 可机签，`human` 必须由有人值守的实例在终端签名，headless 模式签不了，模型也不能替人签；级别由章程决定，发起方不能自选。
+- **换班和缺席有持久化。** 审批请求在 `submitted` 前写进岗位的 inbox，重启后重新提供；岗位的 MQTT 会话是持久的，岗位不在时 broker 替它排队。
+- **组织图可读、可改。** `peer_agent_list` 的每一行带 `description`、`staffing` 和岗位名；`organization_list/get/set/remove/create` 读取和修改域里的岗位，`organization_create` 是首次发布或接管。一个 home 可以同时有多个组织（每个 profile 一个），一次运行用 `--post post.profile` 选一个；域文档由一台 home 发布，其他 home 读同一份。
 
 ---
 

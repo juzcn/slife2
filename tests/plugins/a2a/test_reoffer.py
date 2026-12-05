@@ -42,18 +42,17 @@ async def test_a_restored_approval_is_reoffered_on_join(
     isolated_runtime: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     agent = "finance"
+    post = "finance-post"
     config = default_config()
     object.__setattr__(config, "peer_agent", A2ASettings(configured=True))
     object.__setattr__(
         config,
         "organization",
         OrganizationSettings(
-            active="acme",
             profiles={
                 "acme": ProfileSettings(
-                    mode="org",
                     posts={
-                        agent: PostSettings(
+                        post: PostSettings(
                             description="the finance post",
                             approvals={"default": "human"},
                         )
@@ -97,7 +96,7 @@ async def test_a_restored_approval_is_reoffered_on_join(
         text="please approve",
         variables=info.to_variables(),
     )
-    write_claim(AgentClaim.now(agent))
+    write_claim(AgentClaim.now(agent, post=post, post_profile="acme"))
 
     async def connect(self: A2AMesh) -> None:
         self._connected = True
@@ -137,5 +136,5 @@ async def test_a_restored_approval_is_reoffered_on_join(
         clear_claim(agent)
 
     assert signed[0]["tool"] == "pay"
-    assert signed[0]["post"] == agent
+    assert signed[0]["post"] == post
     assert [one["name"] for one in signed[0]["files"]] == ["receipt.pdf"]

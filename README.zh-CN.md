@@ -219,7 +219,7 @@ Commands:
 | `--model PROVIDER/MODEL` | 以该模型启动。只写 provider 时选它的第一个模型。默认使用配置的 `default`。仅 `run`。 |
 | `--url URL` | 把窗口连接到 `URL` 处的 agent server。 |
 | `--a2a-broker HOST:PORT` | 本次运行中，peer-agent 网络使用这个 broker。它只覆盖 `peer_agent.broker`，绝不覆盖 subagent 网络的 broker。它不能启用一个没有 `peer_agent:` 节的网络；当 A2A server 已在另一个 broker 上运行时，它会被拒绝。 |
-| `--org NAME` | 本次运行使用这个组织 profile，而不是 `organization.active`。它不能启用文件里没有的 profile；当 a2a 或 agent server 已由另一个命令启动时，它会被拒绝。 |
+| `--post POST.PROFILE` | 本次运行上岗到某个岗位——`coder.dev` 表示 profile `dev` 的 post `coder`。不带该参数就是 classic。岗位必须存在于该 profile；只写岗位时使用 home 里唯一的 profile。仅 `run`。 |
 | `--keep-servers` | 本实例退出后保留共享 server。 |
 | `--headless` | 在没有显示的情况下运行同一个窗口、server、连接和轮次。agent 仍可在 peer 网络上访问。按 Ctrl+C 退出。 |
 | `--lang {en,zh}` | 设置窗口语言。不带该参数时从操作系统检测。 |
@@ -370,7 +370,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `agent-task:` | `max_running`，每个 agent 的后台任务数。 |
 | `subagent:` | `max_running` 和本地 subagent 网络的 `org`；broker 和 provider 属于机器配置。 |
 | `peer_agent:` | 远端 peer-agent 网络；它的 broker 是自己的，可以是全域的（缺省时使用机器的本地 broker）。 |
-| `organization:` | 组织 profile：active profile、可选的 mesh 命名空间，以及岗位的 description、principal 和审批规则。 |
+| `organization:` | 组织：每个 profile 是一个组织，带可选的 mesh 命名空间和岗位（description、principal、审批规则）；以及这些 profile 的来源（`file` 或全域文档）和本 home 是否发布它们。 |
 | `tool_load:` | 已加载工具的上限，以及启动即加载且永不被逐出的工具。 |
 | `tool_result:` | 单个工具结果的大小预算，单位为 UTF-8 字节。 |
 
@@ -634,7 +634,9 @@ agent-task:
 
 ### Peer agent
 
-在 `mode: org` 的 `organization:` profile 中，**岗位**是一个 agent 名，带 description、可选的 principal 和审批类别。`_approve` 可以指定 principal 岗位和类别；审批岗位的章程决定这次是机器裁决还是必须由人签名。`peer_agent_list` 的每一行带上岗位的 description 和 staffing（`attended` / `unattended`）。没有该节时是内置的 classic profile：没有岗位、没有 mesh 覆盖，行为与本手册其他部分完全相同。
+**岗位是角色，不是 agent 名。** `organization:` 的每个 profile 是一个组织的岗位目录，每个岗位带 description、可选的 principal 和审批类别。一次运行用 `--post coder.dev` 上岗（profile `dev` 的 `coder` 岗位）；**没有 `--post` 就是 classic**：没有章程、没有审批规则，行为与本手册其他部分完全相同。agent 名是它的记忆和 mesh 身份，岗位只是这次运行担任的角色，两者可以独立变化。运行中的 agent 用 `peer_agent_take_post` 上岗，用 `peer_agent_leave_post` 下班；下一轮的提示词、卡片、花名册和 `_approve` schema 随之更新。
+
+`_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 agent，由该 agent 的章程决定是机器裁决还是必须由人签名。`peer_agent_list` 的每一行带上岗位的 description、staffing（`attended` / `unattended`）和岗位名。**一个岗位同时只有一个担任者**：如果别处 online 的卡片已经占着这个岗位，无论是启动时的 `--post` 还是运行中的 `peer_agent_take_post` 都会被拒绝，必须等对方先下班。上岗/下班都会重新发布 retained 卡片，peer 的变化以 `⚑` 行出现。`organization_*` 工具负责列出、读取、修改和删除岗位；一个域只有一个发布 home。没有该节时没有岗位，所有运行都是 classic，除非显式点名一个。
 
 agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1，基于 A2A v1.0.0）访问。人在 `slife2.yaml` 中写入 `peer_agent:`；模型看到 `peer_agent_*` 工具，而协议名不会出现在它读到的任何内容中。
 
@@ -653,6 +655,13 @@ agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1�
 | `peer_agent_group_remove` | 解散你拥有的群组。 |
 | `peer_agent_group_leave` | 退出群组；如果你是 owner，所有权移交给剩余成员中的第一位。 |
 | `peer_agent_group_send_message` | 向其他每个成员发送即发即忘的消息。`@name` 和 `@all`/`@所有人` 像微信群一样点名成员。 |
+| `organization_list` | 列出各个组织（每个 profile 一个）、它们的岗位，以及本次运行持有的岗位。 |
+| `organization_get` | 读取全部组织、一个 profile，或一个岗位的章程。 |
+| `organization_set` | 新增或替换一个岗位，并发布全域文档。 |
+| `organization_remove` | 删除一个岗位或一个 profile，并发布。 |
+| `organization_create` | 一次性写入整份组织文档（首次发布或接管）。 |
+| `peer_agent_take_post` | 上岗：为本次运行担任一个岗位。 |
+| `peer_agent_leave_post` | 下班：回到 classic。 |
 
 `task_request` 立即返回 id；结果稍后带着 `[PeerAgent:…]` marker 到达。id 和 `status: "unverified"` 描述的是接受，不是送达；无人回答的发送会以 unreachable 通知结束。接受了任务但无法把它交给其对话的 peer 会回答 `rejected`。peer 可以暂停任务并索取输入：用 `peer_agent_continue_task` 继续它，或用 `peer_agent_cancel_task` 撤回它；不要发送新任务。peer 发给你的任务用 `peer_agent_task_response` 结算（`completed`、`failed` 或 `rejected`；中断状态会暂停它）。
 

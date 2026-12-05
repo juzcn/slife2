@@ -69,7 +69,7 @@ reviewers checking a change against the invariants.
 |---|---|
 | **Agent** | An identity named by `--agent NAME`, claimed once per machine. It is not a process, a port, or a data directory. |
 | **Post** | An agent identity plus its home charter — the unit of the organization model. A subagent is not a post. |
-| **Charter** | A post's `organization.profiles.<name>.posts.<agent>` entry: `description`, `principal`, and `approvals`. |
+| **Charter** | A post's `organization.profiles.<profile>.posts.<post>` entry: `description`, `principal`, and `approvals`. |
 | **Staffing** | Whether a person is at a post: `attended` (a live claim that is not headless), `unattended` (headless or no claim), or `unknown` (a claim that cannot be read). |
 | **Approval level** | `machine` or `human`, per action class; a class nobody writes takes the default, and a missing default is `human`. |
 | **Conversation id** | The pair `(agent, subagent)` identifying the conversation a call is for; the subagent component is empty for an agent's own conversation. |
@@ -576,13 +576,16 @@ releases if the holder dies; there is no stale-lock protocol.
 - A sanitized name becomes a filename; a name that reduces to nothing is
   refused.
 
-**A post is the agent identity plus its charter.** The active `organization:`
-profile may name a `posts:` entry for the agent; the entry's description is the
-card's and the prompt's, its principal is the post to delegate to, and its
-`approvals` maps an action class to `machine` or `human`. The charter is per
-home and per post; a name absent from the active profile has no charter, and
-an `org` profile refuses to start it — `slife2 run` stops before the name is
-claimed. A `classic` profile has no posts and starts any name.
+**A post is a role, and the agent takes one for a run.** A profile in
+`organization:` is an organization's catalog of posts; a post's description is
+the card's and the prompt's, its principal is the post to delegate to, and its
+`approvals` maps an action class to `machine` or `human`. `--post coder.dev`
+takes post `coder` in profile `dev`; the claim records the pair, so the prompt,
+card, roster and approval path all read one binding while the agent's name — its
+memory, store and mesh identity — does not change. **No `--post` is classic**:
+no charter and no membership. `peer_agent_take_post` and
+`peer_agent_leave_post` are the same binding at runtime; the next turn sees the
+new pair and re-renders the system prompt's charter paragraph.
 **Staffing is a fact, not a setting**: `staffing_of` reads the claim and answers
 `attended`, `unattended` or `unknown`, and the prompt, card and approval path
 share that one reader. **A subagent is not a post**: it keeps `subagent.j2`, has
@@ -2135,15 +2138,23 @@ Rules specific to this system:
     mesh built for the old address is torn down and a new one is built on the
     address the config names now. A roster read follows the same rule. The old
     address's outstanding sends end like any teardown's.
-19. **A card's post facts are the remote network's, and an `org` profile's.**
-    The card's description is the post's description and
+19. **A card's post facts are the remote network's, and the run's.**
+    The card's description is the taken post's description, and
     `capabilities.extensions` carries `slife2/staffing`
-    (`attended`/`unattended`); a `peer_agent_list` row carries the same two
-    fields, with `unknown` for a card that has no staffing. A classic profile
-    and the local subagent network keep the card and roster they had: a
-    subagent is not a post. `join` refreshes the card when the charter or the
-    claim changed and republishes the online card; the LWT keeps the card of
-    the moment it connected, and presence is the authoritative fact.
+    (`attended`/`unattended`) and `slife2/post` (the role's name, never the
+    agent's). A `peer_agent_list` row carries the same fields, with `unknown`
+    for a card that has no staffing. A classic run and the local subagent
+    network keep the card and roster they had: a subagent is not a post.
+    `join` and `peer_agent_take_post`/`peer_agent_leave_post` refresh the card
+    when the charter, the claim or the post changed and republish the online
+    card; the LWT keeps the card of the moment it connected, and presence is
+    the authoritative fact. **A post has one holder**: a take is refused while
+    another online card names it, and `join` makes the same check for a
+    `--post` written into the claim before the process connected. **A post
+    change is announced** (`⚑ jill takes the post coder`) even when presence is
+    not: who holds which role is the domain's shared fact, and an approval
+    names a post, so a peer that was not re-reading the roster learns it from
+    the line.
 20. **An approval is a private task.**  The `_approve` gate calls
     `peer_agent_approval_request` — not model-facing — with the post, the
     call's id, name and arguments, and its class.  The plugin registers a
@@ -2669,7 +2680,7 @@ sections are the system's per-home vocabulary:
 | `skills:` | `slife2-skills` |
 | `media:` | `slife2-media` |
 | `peer_agent:` | `slife2-a2a`, the terminal, and the CLI |
-| `organization:` | The agent server (the prompt), `slife2-a2a` (the card and the remote mesh namespace), and the CLI (`--org`) |
+| `organization:` | The agent server (the prompt), `slife2-a2a` (the card, the roster and the remote mesh namespace), and the CLI (`--post`) |
 
 **The machine file is `~/.slife2/machine.yaml`**, or the path
 `SLIFE2_MACHINE_CONFIG` names. It holds the sections whose reader is one shared
@@ -2715,25 +2726,29 @@ whose default is empty that means *off*: no `peer_agent:` means the machine is
 not on the peer network; no `media:` providers means the four media tools are
 present but refuse, saying what to add.
 
-`organization:` is the one section whose absent default is a **profile**: the
-built-in classic profile, which is today's behavior — no posts, no mesh
-override, and no card or roster change. **A profile may state `mode: classic`
-too**, and `active: classic` selects the original behavior explicitly; the
-built-in profile is the same thing when the section is absent. A profile has
-`mode: classic | org`, an
-optional `mesh: {org, unit}` (org only), and `posts:` keyed by agent name; a
-post has a required `description`, an optional `principal`, and `approvals:
-{class: machine|human, default: ...}`. A classic profile refuses `posts` and
-`mesh` by name; an approval level is one of the two words, and a class nobody
-writes takes the default (`human` when no default is written). `active:`
-selects a profile; `--org NAME` overrides it through the environment for one
-run, cannot enable a profile the file lacks, and is refused when the a2a or
-agent server was not started by this command. An `org` profile is a
-membership: `slife2 run` refuses to start an agent whose name is not one of
-its `posts:`; `--org classic` is the explicit way back. The active profile's
-`mesh` overrides `peer_agent.org/unit` for the remote network only; the subagent
-network's unit stays the agent's name. The section is read per call by its
-readers.
+`organization:` is opt-in, and **a run without `--post` is classic** — no
+charter, no membership, and no card or roster change. Each entry under
+`profiles:` is one organization: an optional `mesh: {org, unit}` and `posts:`,
+each post with a required `description`, an optional `principal`, and
+`approvals: {class: machine|human, default: ...}`. An approval level is one of
+the two words, and a class nobody writes takes the default (`human` when no
+default is written). `--post coder.dev` takes post `coder` in profile `dev`;
+a bare post is resolved against the only profile when there is one. There is no
+`active:` — a profile is the run's choice, recorded in the claim — and
+`--org` is gone with it. A profile's `mesh:` moves that member's remote mesh,
+per the claim, so two agents on one home may meet in two namespaces;
+`peer_agent.org/unit` remains the base and the organization document's
+rendezvous. The subagent network's unit stays the agent's name. The section is
+read per call by its readers.
+
+**A broker-sourced section is the domain's document.** `source: broker` takes
+`profiles:` from the retained document at
+`$slife2/v1/organization/{peer_agent.org}/{peer_agent.unit}`, cached by the peer
+plugin under the machine's runtime directory; local `profiles:` are refused.
+`publish: true` is the other end: this home's profiles are the authoritative
+ones, the peer plugin republishes them on start and on change, and a document
+another home published is refused without an explicit takeover. The two are
+mutually exclusive.
 
 `providers:` and `embeddings:` are not switches and have no defaults. The file
 must name at least one provider and at least one embedding provider; an absent or

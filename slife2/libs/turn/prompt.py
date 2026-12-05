@@ -263,8 +263,13 @@ def opening_messages(
             agent_name=agent,
             headless=claim is None or claim.headless,
             # **A subagent never reads this.**  The branch above is a
-            # subagent's whole prompt; a post is an agent's charter, and the
-            # user's rule is that subagents keep today's behavior.
-            post=post_for(live, agent),
+            # subagent's whole prompt; a post is a role an agent took for this
+            # run, recorded in its claim — never its name, and never the
+            # config's default profile.
+            post=(
+                post_for(live, claim.post, claim.post_profile)
+                if claim is not None
+                else None
+            ),
         )
     return [Message(role="system", content=system)] if system else []

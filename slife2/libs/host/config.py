@@ -119,6 +119,7 @@ from ruamel.yaml.error import YAMLError
 
 import slife2.helpers.timeouts as _T
 from slife2.helpers import loglevel
+from slife2.libs.host import organization_doc
 from slife2.libs.host import secrets as _secret_registry
 from slife2.libs.host.model_config import (
     API_PROTOCOLS,
@@ -228,6 +229,28 @@ CONTINUE_TASK = "continue_task"
 #: result; the `_approve` gate calls it, not the model, and it exists on the
 #: remote network only.  Its variables are `plugins/a2a/approval.py`'s.
 APPROVAL_REQUEST = "approval_request"
+
+#: **The domain's tools, shaped like `model_*`'s.**  `list` and `get` read the
+#: profiles and posts in force; `set` and `remove` change one post (or a whole
+#: profile) and republish; `create` is the bulk replacement for a first
+#: document.  They are not under `peer_agent_`: they are not peer messages, and
+#: the local network has no organization.
+ORGANIZATION_LIST = "organization_list"
+ORGANIZATION_GET = "organization_get"
+ORGANIZATION_SET = "organization_set"
+ORGANIZATION_REMOVE = "organization_remove"
+ORGANIZATION_CREATE = "organization_create"
+
+#: **Taking a post is a run's act, and it may happen after the run started.**
+#: `--post` binds it at launch; this tool binds it again while the conversation
+#: is open (a handoff, a promotion), and the claim is what the prompt, the card
+#: and the approval path read.  The local network has no posts.
+TAKE_POST = "take_post"
+#: The other half: **clocking off**.  It clears the claim's post and profile,
+#: so the next turn's prompt is the classic one and the card advertises no role.
+#: A tool of its own rather than an empty `take_post`, because the two are
+#: different acts to a model choosing by intent.
+LEAVE_POST = "leave_post"
 
 #: The group-chat verbs, one family on both networks.  **The group is a named
 #: roster with an owner**, and these six are the whole of what a member can do
@@ -2251,29 +2274,6 @@ def apply_a2a_broker(args: argparse.Namespace) -> None:
         os.environ[A2A_BROKER_ENV_VAR] = args.a2a_broker
 
 
-def add_org_argument(parser: argparse.ArgumentParser) -> None:
-    """Add `--org`, which selects one of the file's organization profiles.
-
-    A flag for the same reason `--a2a-broker` is one: the profile can select
-    the remote mesh's namespace, and the plugin is the party that dials, so the
-    choice has to reach a process this one may not be starting.
-    """
-    parser.add_argument(
-        "--org",
-        default=None,
-        metavar="NAME",
-        help=(
-            "use this organization profile for this run instead of organization.active"
-        ),
-    )
-
-
-def apply_org(args: argparse.Namespace) -> None:
-    """Honour `--org` by putting the profile name in the environment."""
-    if getattr(args, "org", None):
-        os.environ[ORG_ENV_VAR] = args.org
-
-
 def broker_address(text: str) -> tuple[str, int]:
     """`host:port` as a broker's host and port, or a `ConfigError` saying why not.
 
@@ -2316,11 +2316,6 @@ APPROVAL_MACHINE = "machine"
 APPROVAL_HUMAN = "human"
 APPROVAL_LEVELS = (APPROVAL_MACHINE, APPROVAL_HUMAN)
 
-#: Where `--org` puts the profile it was given, for the servers that have to
-#: read the same organization.  The same mechanism as `--a2a-broker`, because a
-#: profile can select the mesh namespace and the plugin is the party that dials.
-ORG_ENV_VAR = "SLIFE2_ORG"
-
 
 @dataclass(frozen=True)
 class PostSettings:
@@ -2355,31 +2350,64 @@ class MeshNamespace:
 
 @dataclass(frozen=True)
 class ProfileSettings:
-    """One organization profile: a mode, an optional mesh namespace, and posts."""
+    """One organization profile: an optional mesh namespace and its posts.
 
-    #: `classic` keeps today's behavior; `org` enables the organization model.
-    mode: str = "classic"
+    A profile is a **post catalog**, not a mode: a run is an organization run
+    when the agent took a post (`--post coder.dev`) and classic when it did not.
+    `mode: classic` remains accepted as a legacy empty profile — it has no posts
+    and nothing can take one from it — but no run needs it any more.
+    """
+
+    #: `org` is a post catalog; `classic` is the legacy no-post profile.
+    mode: str = "org"
     mesh: MeshNamespace = field(default_factory=MeshNamespace)
-    #: Post name (the agent name) -> its charter.  Only an `org` profile has any.
+    #: Post name -> its charter.  **A post is a role, not an agent name**: an
+    #: agent takes one for a run (`--post coder.dev`), and more than one agent
+    #: name may be able to take the same role at different times.
     posts: dict[str, PostSettings] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class OrganizationSettings:
-    """The `organization:` section: named profiles, one of them active.
+    """The `organization:` section: named profiles of posts.
 
-    An absent section is the built-in classic profile: no posts, no mesh
-    override, and every reader falls back to `classic`.  That is why the section
-    is optional and why `organization_mode` has a default rather than a
-    required key.
+    An absent section is no organization at all: a run without `--post` is
+    classic, and a run with one has nothing to take.  The section is optional
+    because the classic behavior is the default, not because a profile is.
+
+    **`source:` is where the profiles come from.**  `file` is the home's own
+    `profiles:` — the behavior every file had before a domain existed — and
+    `broker` is the domain's retained document, adopted from the machine-level
+    cache the peer plugin keeps.  A broker-sourced section writes no profiles of
+    its own: one domain, one description.
+
+    **`publish:` is a home's claim on the domain's document.**  Its `profiles:`
+    are the authoritative ones and the peer plugin keeps them published; a home
+    without it only reads.  The two are mutually exclusive: a broker-sourced
+    home has nothing of its own to publish.
+
+    **There is no `active:`.**  Which profile a run uses is the run's own
+    choice, named by `--post post.profile` and recorded in the agent's claim;
+    a home that hosts two agents may have one taking a post from each.
     """
 
-    active: str = ""
     profiles: dict[str, ProfileSettings] = field(default_factory=dict)
-    #: Whether `active` came from `--org` / `SLIFE2_ORG` rather than the file.
-    #: Read by the command that owns the flag, which is the only party that can
-    #: tell whether a server it did not start is on the profile it asked for.
-    overridden: bool = False
+    #: `file` or `broker`; see the class docstring.
+    source: str = "file"
+    #: This home publishes its profiles as the domain's document.
+    publish: bool = False
+    #: **The document's rendezvous**, which is `peer_agent.org/unit`.  A
+    #: profile's `mesh:` is *inside* the document, so it cannot name where to
+    #: read the document from; the pair a consumer already has in `peer_agent:`
+    #: is the one address both sides can agree on.
+    document_org: str = ""
+    document_unit: str = ""
+    #: The cache this broker-sourced section was read from, and what the
+    #: publisher's envelope said.  `load_cached` stat's the path, and `status`
+    #: can say which home last wrote the domain without opening the document.
+    document_path: Path | None = None
+    document_publisher: str = ""
+    document_updated_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -2604,61 +2632,96 @@ def default_config() -> Config:
     )
 
 
-def active_profile(config: Config) -> ProfileSettings | None:
-    """The profile `organization.active` names, or None for the built-in classic."""
-    org = config.organization
-    if not org.profiles:
-        return None
-    return org.profiles.get(org.active)
+def post_reference(
+    raw: str, profiles: Mapping[str, ProfileSettings]
+) -> tuple[str, str]:
+    """The `(post, profile)` a `--post` / take-post reference names.
 
+    `coder.dev` is post `coder` in profile `dev`.  A bare `coder` is resolved
+    against the only profile when the home has one — with several, the profile
+    is part of the name, because which `coder` was meant is a question about
+    authority rather than spelling.  The value is split at its **last** dot; a
+    post name containing a dot therefore has to name its profile too.
 
-def organization_mode(config: Config) -> str:
-    """`org` or `classic`: what the active profile turns on.
-
-    The built-in profile — the one a file without `organization:` has — is
-    classic, which is the compatibility rule: an old file keeps the old
-    behavior without writing anything.
+    Validation is `post_refusal`'s: this only turns the spelling into the pair,
+    and an unknown profile or post is refused where the file can be named.
     """
-    profile = active_profile(config)
-    return profile.mode if profile is not None else "classic"
+    text = (raw or "").strip()
+    if not text:
+        return "", ""
+    post, dot, profile = text.rpartition(".")
+    if not dot:
+        post, profile = text, ""
+    if not post:
+        raise ConfigError(
+            f"--post {raw!r} names no post — write POST.PROFILE, for example "
+            f"--post coder.dev"
+        )
+    if not profile and len(profiles) == 1:
+        profile = next(iter(profiles))
+    return post, profile
 
 
-def post_for(config: Config, agent: str) -> PostSettings | None:
-    """*agent*'s charter in the active profile, or None.
+def post_for(config: Config, post: str, profile: str = "") -> PostSettings | None:
+    """The charter of *post* in *profile*, or None when it is not a post.
 
-    Only an `org` profile has posts, and only a top-level agent has one: a
-    subagent is not a post and never reads this (the caller is the agent
-    server's opening-prompt path, which asks for an agent, not a member).
+    **A post is a role and an agent takes it for a run**, so this lookup is by
+    the pair the claim recorded — never by an agent name.  A subagent never
+    reads it (a subagent is not a post), and neither does a classic run: it
+    took no post, so it has no charter.
     """
-    profile = active_profile(config)
-    if profile is None or profile.mode != "org":
+    if not post or not profile:
         return None
-    return profile.posts.get(agent)
+    found = config.organization.profiles.get(profile)
+    if found is None or found.mode != "org":
+        return None
+    return found.posts.get(post)
 
 
-def post_refusal(config: Config, agent: str) -> str | None:
-    """Why `slife2 run` may not start *agent*, or None when it may.
+def post_refusal(config: Config, post: str, profile: str = "") -> str | None:
+    """Why a run may not take `(post, profile)`, or None when it may.
 
-    **An org profile is a membership.**  A top-level agent absent from its
-    `posts:` would run with no charter — no principal, no approval rules, and
-    no standing to approve for anyone — which is a misconfiguration rather
-    than a lesser mode.  A classic profile has no posts and starts any name,
-    exactly as before.  A subagent is not a post and never asks this.
+    **No post is classic, and classic is never refused.**  A run that names a
+    post is opting into a charter, and the charter must exist: an unknown post
+    would run with no principal and no approval rules, which is a
+    misconfiguration rather than a lesser mode.  The sentence names the
+    profiles and posts that do exist, because the fix is a name in the flag.
 
-    The sentence names the active profile and the posts it does have, because
-    the fix is either adding the post or starting under a classic profile.
+    A bare post (`--post coder`) is resolved against the only profile when
+    there is one; with several, the profile has to be named, because guessing
+    which `coder` was meant is a guess about authority.
     """
-    if organization_mode(config) != "org":
+    if not post:
         return None
-    if post_for(config, agent) is not None:
-        return None
-    profile = active_profile(config)
-    posts = profile.posts if profile is not None else {}
-    known = ", ".join(sorted(posts)) or "(none)"
-    return (
-        f"organization profile {config.organization.active!r} is an org, and "
-        f"{agent!r} is not one of its posts (known: {known})"
-    )
+    profiles = config.organization.profiles
+    if not profiles:
+        return (
+            f"--post {post!r} names an organization post, but this home has no "
+            f"`organization.profiles:` section"
+        )
+    if not profile:
+        if len(profiles) != 1:
+            return (
+                f"--post {post!r} needs its profile — write "
+                f"--post {post}.PROFILE (known profiles: "
+                f"{', '.join(sorted(profiles))})"
+            )
+        profile = next(iter(profiles))
+    found = profiles.get(profile)
+    if found is None:
+        return (
+            f"organization profile {profile!r} is not in this file (known "
+            f"profiles: {', '.join(sorted(profiles))})"
+        )
+    if found.mode != "org":
+        return (
+            f"organization profile {profile!r} is a legacy classic profile and "
+            f"has no posts"
+        )
+    if post not in found.posts:
+        known = ", ".join(sorted(found.posts)) or "(none)"
+        return f"organization profile {profile!r} has no post {post!r} (known: {known})"
+    return None
 
 
 #: The default shift when WSL2's mirrored networking shares loopback with
@@ -2926,7 +2989,7 @@ def _read_mapping_file(path: Path, *, missing_ok: bool = False) -> dict[str, Any
     return raw
 
 
-def load(explicit: str | Path | None = None) -> Config:
+def load(explicit: str | Path | None = None, *, fetch_shared: bool = False) -> Config:
     """Load the config a home runs on, with the machine config beside it.
 
     A home's file is required; the machine file is optional (its absent
@@ -2934,6 +2997,13 @@ def load(explicit: str | Path | None = None) -> Config:
     reader asks `config.server(...)` without knowing which file the address
     came from, while **ownership** stays split — a home file that writes a
     machine-level section is refused (SDD §11.1).
+
+    **`fetch_shared` is the CLI's one first read, and nobody else's.**  A home
+    whose `organization.source: broker` has no cached document cannot name its
+    posts, and the command that is about to claim an agent needs them before the
+    peer plugin starts.  The flag lets that read the broker once; every later
+    read is a file, and a shared daemon (`load_cached`) never dials from a
+    config load.
     """
     path = find_config_path(explicit)
     raw = _read_mapping_file(path)
@@ -2945,6 +3015,7 @@ def load(explicit: str | Path | None = None) -> Config:
         source=path,
         machine_raw=machine_raw,
         machine_source=machine_path,
+        fetch_shared=fetch_shared,
     )
 
 
@@ -2970,7 +3041,8 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
 
 
 #: What each pair of files looked like when it was read: by canonical
-#: `(home file, machine file)`, `((home stamp, machine stamp), config)`.
+#: `(home file, machine file)`, `((home stamp, machine stamp), doc path, doc
+#: stamp, config)`.
 #:
 #: **One entry per pair, and not one slot, because a process serves more than
 #: one home.**  `find_config_path` resolves in the caller's home, so a daemon
@@ -2987,7 +3059,17 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
 #: tunnel and the broker for every home — so a home's cached object must be
 #: rebuilt when it changes, or a shared plugin would keep serving the old
 #: address until restart.
-_latest: dict[tuple[Path, Path], tuple[tuple[_Stamp, _Stamp], Config]] = {}
+#:
+#: **And so is the organization document a broker-sourced home read.**  It is
+#: the third level of configuration, and a shared profile edited by the
+#: publisher must reach a reader that never touched its own file — the peer
+#: plugin rewrites the cache, and this is what makes the next call see it.  The
+#: path is stored rather than recomputed: it comes from the namespace the config
+#: just parsed, and a config whose file changed is reloaded anyway.
+_latest: dict[
+    tuple[Path, Path],
+    tuple[tuple[_Stamp, _Stamp], Path | None, _Stamp, Config],
+] = {}
 
 
 def load_cached(explicit: str | Path | None = None) -> Config:
@@ -3035,10 +3117,19 @@ def load_cached(explicit: str | Path | None = None) -> Config:
     # way, because an operator can move it through the environment.
     key = (path.resolve(), machine_path.resolve())
     cached = _latest.get(key)
-    if cached is not None and cached[0] == stamp:
-        return cached[1]
+    if cached is not None:
+        cached_stamp, document_path, document_stamp, config = cached
+        if cached_stamp == stamp and (
+            document_path is None
+            or _stamp(document_path, missing_ok=True) == document_stamp
+        ):
+            return config
     config = load(path)
-    _latest[key] = (stamp, config)
+    document_path = config.organization.document_path
+    document_stamp = (
+        _stamp(document_path, missing_ok=True) if document_path is not None else None
+    )
+    _latest[key] = (stamp, document_path, document_stamp, config)
     return config
 
 
@@ -3099,6 +3190,7 @@ def _build(
     *,
     machine_raw: dict[str, Any] | None = None,
     machine_source: Path | None = None,
+    fetch_shared: bool = False,
 ) -> Config:
     """Assemble a Config from the home mapping and the machine mapping.
 
@@ -3120,71 +3212,253 @@ def _build(
             source,
             machine_raw or {},
             machine_source,
+            fetch_shared=fetch_shared,
         )
     except SectionError as exc:
         raise ConfigError(str(exc)) from exc
 
 
 #: One tuple per level of `organization:`; each is also that level's allow-list.
-_ORGANIZATION_KEYS = ("active", "profiles")
+#: There is no `active:`: the profile is the run's choice (`--post post.profile`),
+#: and one home may host two agents taking posts from two profiles.
+_ORGANIZATION_KEYS = ("profiles", "source", "publish")
 _PROFILE_KEYS = ("mode", "mesh", "posts")
 _POST_KEYS = ("description", "principal", "approvals")
 _MESH_NAMESPACE_KEYS = ("org", "unit")
 
+#: The two places an `organization:` section's profiles may come from.
+ORGANIZATION_FILE = "file"
+ORGANIZATION_BROKER = "broker"
+ORGANIZATION_SOURCES = (ORGANIZATION_FILE, ORGANIZATION_BROKER)
 
-def _organization(raw: Any) -> OrganizationSettings:
-    """The `organization:` section: named profiles, one of them active.
 
-    **An absent section is the built-in classic profile**, not an error: the
-    organization model is opt-in, and a file that never writes the section
-    keeps every reader on `classic` — no posts, no mesh override, and every
-    existing behavior unchanged.
+def parse_organization_profiles(
+    raw: Any, where: str = "organization.profiles"
+) -> dict[str, ProfileSettings]:
+    """One `profiles:` mapping, read with the same rules wherever it came from.
 
-    **`--org` selects a profile through the environment, the way
-    `--a2a-broker` names the broker.**  The loader applies it only when the
-    file holds that profile; a shared daemon loads every home's config and
-    must not fail one home's file because another home passed a flag.  The
-    command that owns the flag refuses it against its own config instead.
+    **The file and the broker document are one shape, so they are one reader.**
+    A tool publishing profiles and a home writing them under `organization:`
+    cannot disagree about what a profile is, and a domain document that this
+    build would have refused as a file is refused as a document too.
     """
+    try:
+        profiles_raw = read_mapping(raw, where)
+        return {
+            str(name): _profile(spec, f"{where}.{name}")
+            for name, spec in profiles_raw.items()
+        }
+    except SectionError as exc:
+        raise ConfigError(str(exc)) from exc
+
+
+def organization_profiles_mapping(
+    profiles: Mapping[str, ProfileSettings],
+) -> dict[str, Any]:
+    """`profiles:` as the file and the document write it.
+
+    The inverse of `parse_organization_profiles`, kept beside it for the same
+    reason: a publisher's payload and a tool's written config are one shape, and
+    a second serializer would be a second answer to which empty keys are written.
+    """
+    written: dict[str, Any] = {}
+    for name, profile in profiles.items():
+        # `mode: org` is the default and the only live shape; writing it would
+        # be a key that says what its absence already says.  The legacy
+        # `mode: classic` still travels, because a document read by an older
+        # build must still be the profile that build understood.
+        entry: dict[str, Any] = {"mode": profile.mode} if profile.mode != "org" else {}
+        mesh = {
+            key: value
+            for key, value in (
+                ("org", profile.mesh.org),
+                ("unit", profile.mesh.unit),
+            )
+            if value
+        }
+        if mesh:
+            entry["mesh"] = mesh
+        if profile.posts:
+            entry["posts"] = {
+                post_name: {
+                    "description": post.description,
+                    **({"principal": post.principal} if post.principal else {}),
+                    **({"approvals": dict(post.approvals)} if post.approvals else {}),
+                }
+                for post_name, post in profile.posts.items()
+            }
+        written[name] = entry
+    return written
+
+
+def _organization(
+    raw: Any,
+    *,
+    peer_agent: A2ASettings | None = None,
+    fetch_shared: bool = False,
+) -> OrganizationSettings:
+    """The `organization:` section: named profiles of posts.
+
+    **An absent section is no organization**, not an error: a run without
+    `--post` is classic, and one that names a post has nothing to take.  The
+    section is optional because the classic behavior is the default.
+
+    **`source: broker` reads the domain's document, not this file.**  The pair
+    that locates it is `peer_agent.org/unit` — the profile's `mesh:` is inside
+    the document, so it cannot be what tells a consumer where to read the
+    document from.  The cache is the peer plugin's
+    (`organization_doc.cache_path`); a consumer with no cache is refused, and
+    the CLI's first run is the one caller that fetches instead (`fetch_shared`).
+
+    **`publish: true` is the other end of the same fact.**  The home's
+    `profiles:` are authoritative and the peer plugin keeps them published;
+    it cannot also read the document it writes, so the two are refused together
+    rather than resolved in one direction.
+    """
+    if peer_agent is None or not peer_agent.configured:
+        # A section may still be a local one; the domain fields stay empty and
+        # the broker cases below refuse by name.
+        document_org = ""
+        document_unit = ""
+    else:
+        document_org, document_unit = peer_agent.org, peer_agent.unit
     if raw is None:
-        return OrganizationSettings()
+        return OrganizationSettings(
+            document_org=document_org, document_unit=document_unit
+        )
     section = read_mapping(raw, "organization")
+    if "active" in section:
+        # A named refusal rather than the generic unknown-key sentence: this
+        # one is a migration, and the fix is a command line, not a profile.
+        raise ConfigError(
+            "organization.active: a profile is no longer selected in the file — "
+            "each run names its own with `--post POST.PROFILE` (for example "
+            "`--post coder.dev`), and a run without `--post` is classic"
+        )
     refuse_unknown(section, "organization", _ORGANIZATION_KEYS)
-    profiles_raw = read_mapping(section.get("profiles"), "organization.profiles")
-    profiles = {
-        str(name): _profile(spec, f"organization.profiles.{name}")
-        for name, spec in profiles_raw.items()
-    }
+    source = (
+        read_text(section.get("source"), "organization.source") or ORGANIZATION_FILE
+    )
+    if source not in ORGANIZATION_SOURCES:
+        raise ConfigError(
+            f"organization.source: {source!r} is not one of "
+            f"{', '.join(ORGANIZATION_SOURCES)}"
+        )
+    publish = (
+        read_switch(section.get("publish"), "organization.publish")
+        if "publish" in section
+        else False
+    )
+    if publish and source == ORGANIZATION_BROKER:
+        raise ConfigError(
+            "organization.publish: a home cannot publish the document it reads "
+            "— leave `publish:` out, or set `source: file` and make this home "
+            "the domain's publisher"
+        )
+    if publish and (peer_agent is None or not peer_agent.configured):
+        raise ConfigError(
+            "organization.publish: needs a `peer_agent:` section — the domain "
+            "is a broker and the `{org}/{unit}` namespace it meets in"
+        )
+    document_path: Path | None = None
+    document_publisher = ""
+    document_updated_at = ""
+    if source == ORGANIZATION_BROKER:
+        if "profiles" in section:
+            raise ConfigError(
+                "organization.profiles: `source: broker` takes its profiles "
+                "from the domain's document — remove `profiles:`, or set "
+                "`source: file` to describe them here"
+            )
+        if peer_agent is None or not peer_agent.configured:
+            raise ConfigError(
+                "organization.source: broker needs a `peer_agent:` section — "
+                "the domain is a broker and the `{org}/{unit}` namespace it "
+                "meets in"
+            )
+        org, unit = peer_agent.org, peer_agent.unit
+        document_topic = organization_doc.topic(org, unit)
+        try:
+            document = organization_doc.read_cache(org, unit)
+        except organization_doc.DocumentError as exc:
+            raise ConfigError(str(exc)) from exc
+        if document is None and fetch_shared:
+            try:
+                payload = organization_doc.fetch_retained(
+                    peer_agent.broker_host,
+                    peer_agent.broker_port,
+                    document_topic,
+                    timeout=organization_doc.fetch_timeout(),
+                )
+            except organization_doc.DocumentError as exc:
+                raise ConfigError(str(exc)) from exc
+            if payload is None:
+                raise ConfigError(
+                    f"organization.source: broker, but there is no organization "
+                    f"document at {document_topic} on {peer_agent.address}. "
+                    f"Publish one from a home whose `organization:` section sets "
+                    f"`publish: true`."
+                )
+            try:
+                document = organization_doc.decode(payload, document_topic)
+            except organization_doc.DocumentError as exc:
+                raise ConfigError(str(exc)) from exc
+            try:
+                organization_doc.write_cache(org, unit, payload)
+            except OSError as exc:
+                raise ConfigError(
+                    f"the organization document at {document_topic} was read, "
+                    f"but {organization_doc.cache_path(org, unit)} could not be "
+                    f"written: {exc}"
+                ) from exc
+        if document is None:
+            raise ConfigError(
+                f"organization.source: broker, but no organization document is "
+                f"cached for {org}/{unit} at "
+                f"{organization_doc.cache_path(org, unit)}. The peer plugin "
+                f"keeps it from {document_topic} on {peer_agent.address}; a "
+                f"first run fetches it, so start `slife2` again if this home has "
+                f"never been on that domain."
+            )
+        document_path = organization_doc.cache_path(org, unit)
+        document_publisher = str(document["publisher"])
+        document_updated_at = str(document["updated_at"])
+        profiles = parse_organization_profiles(
+            document["profiles"],
+            f"{document_topic} (the domain's organization document)",
+        )
+    else:
+        profiles = parse_organization_profiles(
+            section.get("profiles"), "organization.profiles"
+        )
     if not profiles:
         raise ConfigError(
             "organization.profiles: needs at least one profile — name one and "
-            "select it with organization.active"
+            "take a post from it with `--post POST.PROFILE`"
         )
-    active = read_text(section.get("active"), "organization.active") or ""
-    override = os.environ.get(ORG_ENV_VAR, "").strip()
-    overridden = bool(override and override in profiles)
-    if overridden:
-        active = override
-    if not active:
-        if len(profiles) != 1:
-            raise ConfigError(
-                "organization.active: name the profile to use — known profiles "
-                f"are {', '.join(sorted(profiles))}"
-            )
-        active = next(iter(profiles))
-    elif active not in profiles:
-        raise ConfigError(
-            f"organization.active: {active!r} is not a profile in this file "
-            f"(known: {', '.join(sorted(profiles))})"
-        )
-    return OrganizationSettings(active=active, profiles=profiles, overridden=overridden)
+    return OrganizationSettings(
+        profiles=profiles,
+        source=source,
+        publish=publish,
+        document_org=document_org,
+        document_unit=document_unit,
+        document_path=document_path,
+        document_publisher=document_publisher,
+        document_updated_at=document_updated_at,
+    )
 
 
 def _profile(raw: Any, where: str) -> ProfileSettings:
-    """One profile: its mode, an optional mesh namespace, and its posts."""
+    """One profile: an optional mesh namespace and its posts.
+
+    **A profile is a post catalog, and `mode: org` is what a post catalog is.**
+    The default is therefore `org`, and `mode: classic` remains only so a file
+    written for the old active-profile model still loads: it has no posts and
+    no run can take one from it.
+    """
     section = read_mapping(raw, where)
     refuse_unknown(section, where, _PROFILE_KEYS)
-    mode = read_text(section.get("mode"), f"{where}.mode") or "classic"
+    mode = read_text(section.get("mode"), f"{where}.mode") or "org"
     if mode not in ("classic", "org"):
         raise ConfigError(f"{where}.mode: {mode!r} is not classic or org")
     if mode == "classic":
@@ -3263,6 +3537,8 @@ def _assemble(
     source: Path | None = None,
     machine_raw: dict[str, Any] | None = None,
     machine_source: Path | None = None,
+    *,
+    fetch_shared: bool = False,
 ) -> Config:
     base = default_config()
     machine = machine_raw or {}
@@ -3380,29 +3656,30 @@ def _assemble(
         base.subagent,
         broker=(broker_host, broker_port),
     )
-    organization = _organization(raw.get("organization"))
     peer_agent = _a2a(
         raw.get(PEER_AGENT_KEY),
         base.peer_agent,
         override=A2A_BROKER_ENV_VAR,
         default_address=(broker_host, broker_port),
     )
-    # **The active profile may name the remote mesh's namespace.**  The name is
-    # the organization's, and a profile that leaves a half out inherits the
-    # `peer_agent:` value — one section states the default, the profile states
-    # the one it selects.  The subagent network is deliberately untouched: its
-    # unit is the agent's name, and its members keep today's behavior.
-    profile = (
-        organization.profiles.get(organization.active)
-        if organization.profiles
-        else None
+    # **The peer network is parsed before the organization**, because a
+    # broker-sourced organization is read from that network's document and the
+    # `{org}/{unit}` in `peer_agent:` is its address.  The override below runs
+    # after: a profile's `mesh:` is *in* the document, so it names where the
+    # mesh meets, never where the document is read from.
+    organization = _organization(
+        raw.get("organization"),
+        peer_agent=peer_agent,
+        fetch_shared=fetch_shared,
     )
-    if profile is not None and profile.mode == "org":
-        peer_agent = replace(
-            peer_agent,
-            org=profile.mesh.org or peer_agent.org,
-            unit=profile.mesh.unit or peer_agent.unit,
-        )
+    # **The profile that names the remote mesh's namespace is the run's, not
+    # the file's.**  `peer_agent.org/unit` is the domain's rendezvous — where
+    # the organization document is read from, and what an agent with no post
+    # meets — while a profile's `mesh:` is applied per member by the peer
+    # plugin from the claim (`--post post.profile`).  One home can host two
+    # agents whose posts meet in two namespaces, so a loader-time override
+    # would have to choose one for both.  The subagent network is untouched:
+    # its unit is the agent's name.
     config = Config(
         servers=servers,
         providers=providers,

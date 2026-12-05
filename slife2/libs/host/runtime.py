@@ -463,9 +463,24 @@ class AgentClaim:
     #: is where a model is told who it is talking to, and that process never saw
     #: the command line (`slife2.plugins.agent.opening_messages`).
     headless: bool = False
+    #: **The post this run took, and the profile it is in.**  A post is a role,
+    #: not the agent's name, so the binding is the run's: `--post coder.dev`
+    #: names both, and the claim is what tells the agent server (the prompt's
+    #: charter and `_approve` schema), the peer plugin (the card and the
+    #: approval rules) and the roster which role this name is holding.  An empty
+    #: post is the classic run: no charter, no membership, today's behavior.
+    post: str = ""
+    post_profile: str = ""
 
     @classmethod
-    def now(cls, name: str, *, headless: bool = False) -> AgentClaim:
+    def now(
+        cls,
+        name: str,
+        *,
+        headless: bool = False,
+        post: str = "",
+        post_profile: str = "",
+    ) -> AgentClaim:
         pid = os.getpid()
         return cls(
             name=name,
@@ -473,6 +488,8 @@ class AgentClaim:
             start_token=process_start_token(pid) or "",
             started_at=now(),
             headless=headless,
+            post=post,
+            post_profile=post_profile,
         )
 
 
@@ -481,6 +498,22 @@ def _claim_headless(raw: Any) -> bool:
     if not isinstance(raw, bool):
         raise TypeError("headless is not a bool")
     return raw
+
+
+def _claim_text(raw: Any, key: str) -> str:
+    """One optional text field of a claim; absent reads empty.
+
+    **Absent is the older claim, not damage.**  A claim written before a field
+    existed is a record this build still understands — it says nothing about
+    the field, which is exactly what an empty value says.  A value that is
+    there and is not text is damage, like every other unreadable record.
+    """
+    value = raw.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise TypeError(f"{key} is not text")
+    return value
 
 
 def read_claim(name: str) -> AgentClaim | None:
@@ -497,8 +530,34 @@ def read_claim(name: str) -> AgentClaim | None:
             start_token=str(raw["start_token"] or ""),
             started_at=str(raw["started_at"] or ""),
             headless=_claim_headless(raw["headless"]),
+            post=_claim_text(raw, "post"),
+            post_profile=_claim_text(raw, "post_profile"),
         ),
     )
+
+
+def post_of(name: str) -> tuple[str, str]:
+    """The `(post, profile)` *name* took, or `("", "")` when it took none.
+
+    **The claim is the binding, not the config.**  A post belongs to a run — the
+    command line said which one — and the daemons that need it (the prompt, the
+    card, the approval rules) never saw that command line.  The claim is the one
+    record that already crosses that boundary, and it is per name, which is
+    exactly the scope of "this agent is holding this post".
+
+    No claim is a classic run: nobody is holding the name, and there is no role
+    to read.  A claim that exists and cannot be read is damage; it logs and
+    answers none, and the readers that need a post refuse by their own rules
+    rather than inventing one.
+    """
+    try:
+        claim = read_claim(name)
+    except DamagedRecord as exc:
+        logger.error("agent_claim_damaged name=%s path=%s", name, exc)
+        return "", ""
+    if claim is None:
+        return "", ""
+    return claim.post, claim.post_profile
 
 
 #: The three words a post's staffing is read as.  `unknown` is a claim that
