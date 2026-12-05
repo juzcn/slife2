@@ -714,11 +714,20 @@ async def test_every_component_renders_and_binds() -> None:
         list(app.query(Select))[0].value = "2"
         boxes[2].value = True  # the Y option, initially unchecked
         app.query_one(Input).value = "Bob"
-        slider.focus()
-        await pilot.pause()
-        await pilot.press("end")
-        await pilot.pause()
-        assert slider.value == 10.0
+        # **Read the value after the key, and re-press if the focus lost the
+        # race.**  Textual delivers a key to whatever is focused when it is
+        # dispatched; a loaded parallel run can move the focus between
+        # `focus()` and `press`, and a single press is then a key nobody got.
+        # `End` is idempotent, so retrying it is safe and the assertion still
+        # measures the binding rather than the scheduler.
+        for _ in range(20):
+            slider.focus()
+            await pilot.pause(0.01)
+            await pilot.press("end")
+            await pilot.pause(0.01)
+            if slider.value == 10.0:
+                break
+        assert slider.value == 10.0, "the slider did not take End"
         await pilot.click(list(app.query(Button))[0])
         await wait_for(pilot, lambda: app.result != "never", "the panel never closed")
 

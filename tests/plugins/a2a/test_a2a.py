@@ -2307,6 +2307,40 @@ async def test_a_hand_over_that_did_not_come_back_leaves_the_task_round_open(
 
 
 @pytest.mark.asyncio
+async def test_a_persistent_task_waits_for_its_window_instead_of_rejecting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**An absent window is not a decided task.**  The broker holds the
+    session; the writer holds the arrival, ahead of the queue, until a window
+    takes it — and it is the same words, not a second delivery."""
+    calls: list[str] = []
+
+    async def flaky(
+        _config: Any,
+        _agent: str,
+        text: str,
+        _channel: str,
+        *,
+        what: str = "",
+        window_client: Any = None,
+    ) -> None:
+        calls.append(text)
+        if len(calls) == 1:
+            raise DeliveryFailed(AGENT, "no window is showing it", unknown=False)
+
+    monkeypatch.setattr(a2a_server, "hand_over", flaky)
+    monkeypatch.setattr(_T.timeouts.pacing, "reconnect", 0.01)
+    session = wired()
+    session.mesh._persistent = True
+    session.mesh.on_inbound_task(PEER, "hello", TASK)
+
+    await writer_until(session, lambda: len(calls) >= 2)
+
+    assert len(calls) == 2
+    assert calls[0] == calls[1], "the held arrival was re-queued as new words"
+
+
+@pytest.mark.asyncio
 async def test_a_message_whose_hand_over_did_not_come_back_is_still_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
