@@ -19,6 +19,7 @@ be built and verified without a server running.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -41,6 +42,7 @@ from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.plugin.protocol import close_server, open_server, tool_payload
 from slife2.libs.plugin.vocabulary import (
     AGENT_TASK_LIST,
+    ANSWER_SIGN,
     ATTACH,
     JOIN,
     TRANSCRIPT,
@@ -920,6 +922,18 @@ class WindowClient(Protocol):
         """
         ...
 
+    async def answer_sign(
+        self, ticket: int, approved: bool, reason: str = ""
+    ) -> str:
+        """Answer the signature row the window is showing.
+
+        **A call of its own, on a connection of its own**: `attach` holds this
+        client's one call open for the window's life, so the answer cannot ride
+        it.  The returned sentence is the plugin's — empty when a waiting row
+        took the answer, which is the same race every answer here has.
+        """
+        ...
+
 
 class MeshClient(Protocol):
     """The window's view of the A2A mesh, from the end that keeps it up."""
@@ -958,6 +972,9 @@ class MCPWindowClient(_MCPClient):
         #: Whose conversation this window is showing, which is the whole of what
         #: it tells the plugin: one session per agent, and this is the key.
         self._agent = agent
+        #: The second connection, for answers that cannot ride `attach`'s held
+        #: call.  Opened on the first signature and kept for the window's life.
+        self._answer_client: Client | None = None
 
     async def connect(self) -> None:
         """Open the connection, or raise with a message worth showing.
@@ -976,6 +993,34 @@ class MCPWindowClient(_MCPClient):
         await self._stream_call(
             ATTACH, {"agent": self._agent}, _progress(decode_handover, on_handover)
         )
+
+    async def answer_sign(
+        self, ticket: int, approved: bool, reason: str = ""
+    ) -> str:
+        if self._answer_client is None:
+            self._answer_client = await open_server(
+                self._url, name=TUI_SERVER_NAME, fallback_tool=ANSWER_SIGN
+            )
+        answer = await self._answer_client.call_tool(
+            ANSWER_SIGN,
+            {
+                "agent": self._agent,
+                "ticket": ticket,
+                "approved": approved,
+                "reason": reason,
+            },
+            timeout=_T.timeouts.transport.window,
+        )
+        payload = tool_payload(answer)
+        text = payload.get("text")
+        return text if isinstance(text, str) else ""
+
+    async def close(self) -> None:
+        if self._answer_client is not None:
+            with contextlib.suppress(Exception):
+                await close_server(self._answer_client)
+            self._answer_client = None
+        await super().close()
 
 
 class MCPMeshClient(_MCPClient):

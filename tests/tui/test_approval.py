@@ -24,11 +24,14 @@ resolves the future.
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
-from fakes import FakeAgentClient, FakeWatchClient
+from fakes import FakeAgentClient, FakeWatchClient, FakeWindowClient
 from textual.app import App
 
+from slife2.libs.harness.signature import SignatureRequest
+from slife2.libs.plugin.vocabulary import SIGN, Handover
 from slife2.libs.turn.events import ToolApprovalRequested
 from slife2.tui.app import SlifeApp
 from slife2.tui.watch import WatchScreen
@@ -75,13 +78,19 @@ def make_row(
     return Harness(name, arguments or {"path": "/tmp/notes.md"}, future), future
 
 
-def make_app(respond, watch=None) -> tuple[SlifeApp, FakeAgentClient]:
+def make_app(
+    respond, watch=None, window=None
+) -> tuple[SlifeApp, FakeAgentClient]:
     """A window with a scripted client, as `tests/tui/test_tui.py` builds one."""
     client = FakeAgentClient(respond)
     app = SlifeApp(
         "http://test/mcp",
+        # The inbox is attached only when there is an address; a test with no
+        # injected window keeps it empty rather than dialling a fake one.
+        control_url=("http://test/mcp" if window is not None else ""),
         client_factory=lambda: client,
         watch_client_factory=(lambda _name: watch) if watch is not None else None,
+        window_factory=(lambda: window) if window is not None else None,
         model_label="deepseek/deepseek-flash",
         agent="jack",
     )
@@ -127,6 +136,50 @@ async def submit(pilot, text: str) -> None:
     pilot.app.query_one(HistoryInput).text = text
     await pilot.press("enter")
     await pilot.pause()
+
+
+# ── the signature row ────────────────────────────────────────────────────────
+
+
+async def test_a_signature_row_answers_the_window() -> None:
+    """A peer's approval is a person's y or n, and the answer goes back to the
+    plugin's `answer_sign` — not to the agent server, which never sees it."""
+    window = FakeWindowClient()
+    app, _client = make_app(asking, window=window)
+    request = SignatureRequest(
+        requester="jill",
+        post="jack",
+        tool="pay",
+        arguments={"amount": 10},
+        action_class="payment",
+        task_id="t1",
+    )
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await wait_for(pilot, lambda: window.on_handover is not None, "no attach")
+        window.on_handover(
+            Handover(
+                ticket=7,
+                text=json.dumps(request.to_wire()),
+                channel="",
+                kind=SIGN,
+            )
+        )
+        await wait_for(
+            pilot,
+            lambda: len(app.query(ApprovalPrompt)) == 1,
+            "the signature row never mounted",
+        )
+        prompt = app.query_one(ApprovalPrompt)
+        prompt.focus()
+        await pilot.press("y")
+        await wait_for(
+            pilot,
+            lambda: bool(window.sign_answers),
+            "the window never answered the signature",
+        )
+
+    assert window.sign_answers == [(7, True, "")]
 
 
 # ── the row ───────────────────────────────────────────────────────────────────

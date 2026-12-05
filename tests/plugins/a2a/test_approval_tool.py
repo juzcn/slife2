@@ -1,0 +1,285 @@
+"""The private approval_request tool: the waiter and its terminal."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+
+from slife2.libs.harness.signature import SignatureVerdict
+from slife2.libs.host.config import (
+    APPROVAL_HUMAN,
+    A2ASettings,
+    OrganizationSettings,
+    PostSettings,
+    ProfileSettings,
+    default_config,
+)
+from slife2.libs.host.runtime import STAFFING_ATTENDED
+from slife2.libs.plugin.audience import conversation_meta
+from slife2.plugins.a2a import server as a2a_server
+from slife2.plugins.a2a.approval import ApprovalInfo
+from slife2.plugins.a2a.inbound_store import InboundStore
+from slife2.plugins.a2a.mesh import A2AMesh
+from slife2.plugins.a2a.server import Session, _approval, build_server
+from slife2.plugins.a2a.states import COMPLETED, REJECTED
+
+pytestmark = pytest.mark.unit
+
+AGENT = "jack"
+POST = "jill"
+TOOL = "peer_agent_approval_request"
+
+
+def config():
+    base = default_config()
+    object.__setattr__(base, "peer_agent", A2ASettings(configured=True))
+    return base
+
+
+class Sent:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str, str, dict[str, str]]] = []
+
+
+async def connected(self: A2AMesh) -> None:
+    self._connected = True
+
+
+def a_send(sent: Sent, outcome: str, result: str):
+    async def send_message(
+        self: A2AMesh,
+        agent: str,
+        message: str,
+        *,
+        message_type: str = "task_request",
+        task_id: str = "",
+        variables: dict[str, str] | None = None,
+    ) -> str:
+        sent.calls.append((agent, message, message_type, task_id, variables or {}))
+        # The tool registers the waiter before it publishes; answer on the next
+        # tick so the waiter is there.
+        asyncio.get_running_loop().call_soon(
+            self.on_task_completion, task_id, result, outcome, agent, "task"
+        )
+        return task_id
+
+    return send_message
+
+
+async def ask(client: Client, **overrides: Any):
+    arguments = {
+        "post": POST,
+        "call_id": "c1",
+        "tool": "sensitive",
+        "arguments": '{"path": "/x"}',
+        "action_class": "payment",
+    }
+    arguments.update(overrides)
+    return await client.call_tool(
+        TOOL, arguments, meta=conversation_meta(AGENT)
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_completed_approval_grants_the_gated_call(monkeypatch) -> None:
+    sent = Sent()
+    monkeypatch.setattr(A2AMesh, "connect", connected)
+    monkeypatch.setattr(A2AMesh, "send_message", a_send(sent, COMPLETED, "fine"))
+
+    async with Client(build_server(source=config, connecting=False)) as client:
+        answer = await ask(client)
+
+    assert answer.data["approved"] is True
+    assert answer.data["deferred"] is False
+    assert answer.data["post"] == POST
+    assert len(sent.calls) == 1
+    agent, message, message_type, task_id, variables = sent.calls[0]
+    assert agent == POST
+    assert message_type == "task_request"
+    assert task_id
+    assert variables["approval"] == "1"
+    assert variables["approval_class"] == "payment"
+    assert variables["approval_call_id"] == "c1"
+    assert variables["approval_tool"] == "sensitive"
+    assert "sensitive" in message
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_approval_refuses_with_its_reason(monkeypatch) -> None:
+    sent = Sent()
+    monkeypatch.setattr(A2AMesh, "connect", connected)
+    monkeypatch.setattr(
+        A2AMesh, "send_message", a_send(sent, REJECTED, "not this one")
+    )
+
+    async with Client(build_server(source=config, connecting=False)) as client:
+        answer = await ask(client)
+
+    assert answer.data["approved"] is False
+    assert answer.data["deferred"] is False
+    assert "not this one" in answer.data["reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_post_cannot_approve_its_own_call(monkeypatch) -> None:
+    sent = Sent()
+    monkeypatch.setattr(A2AMesh, "connect", connected)
+    monkeypatch.setattr(A2AMesh, "send_message", a_send(sent, COMPLETED, "fine"))
+
+    async with Client(build_server(source=config, connecting=False)) as client:
+        with pytest.raises(ToolError, match="own call"):
+            await ask(client, post=AGENT)
+    assert sent.calls == []
+
+
+def test_an_approval_record_carries_its_level_and_the_signature_flag() -> None:
+    store = InboundStore()
+    task = store.add("t1", POST)
+    info = ApprovalInfo(
+        requester=POST, action_class="payment", tool="pay", call_id="c1"
+    )
+
+    store.mark_approval("t1", info)
+    assert task.kind == "approval"
+    assert task.approval is info
+
+    store.set_approval_level("t1", APPROVAL_HUMAN)
+    assert task.approval_level == APPROVAL_HUMAN
+    assert task.signature_required
+
+    store.set_approval_level("t1", "machine")
+    assert not task.signature_required
+
+
+def _org_config(*, approvals: dict[str, str]) -> Any:
+    config = default_config()
+    object.__setattr__(
+        config,
+        "organization",
+        OrganizationSettings(
+            active="acme",
+            profiles={
+                "acme": ProfileSettings(
+                    mode="org",
+                    posts={
+                        AGENT: PostSettings(
+                            description="the approval post", approvals=approvals
+                        )
+                    },
+                )
+            },
+        ),
+    )
+    return config
+
+
+def _an_approval_session() -> Session:
+    from slife2.libs.host.config import REMOTE
+
+    session = Session(
+        agent=AGENT,
+        net=REMOTE,
+        mesh=A2AMesh(A2ASettings(configured=True), AGENT),
+    )
+    session.mesh._inbound.add("t1", POST)
+    session.mesh._inbound.mark_approval(
+        "t1",
+        ApprovalInfo(
+            requester=POST,
+            action_class="payment",
+            tool="pay",
+            call_id="c1",
+            arguments_text='{"amount": 10}',
+        ),
+    )
+    return session
+
+
+@pytest.mark.asyncio
+async def test_a_human_class_needs_a_person_and_a_machine_class_falls_through(
+    monkeypatch,
+) -> None:
+    settled: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        Session,
+        "settle",
+        lambda self, task_id, outcome, text="": settled.append(
+            (task_id, outcome, text)
+        ),
+    )
+    monkeypatch.setattr(
+        a2a_server, "staffing_of", lambda _name: "unattended"
+    )
+    session = _an_approval_session()
+
+    human = _org_config(approvals={"default": APPROVAL_HUMAN})
+    assert await _approval(session, human, "t1", None) is True
+    assert settled[-1][1] == REJECTED
+    assert "unattended" in settled[-1][2]
+
+    machine = _org_config(approvals={"payment": "machine"})
+    assert await _approval(session, machine, "t1", None) is False
+    assert len(settled) == 1, "a machine class is the ordinary turn"
+
+
+@pytest.mark.asyncio
+async def test_an_attended_human_class_signs_and_settles(monkeypatch) -> None:
+    settled: list[tuple[str, str, str]] = []
+    asked: list[Any] = []
+    monkeypatch.setattr(
+        Session,
+        "settle",
+        lambda self, task_id, outcome, text="": settled.append(
+            (task_id, outcome, text)
+        ),
+    )
+    monkeypatch.setattr(a2a_server, "staffing_of", lambda _name: STAFFING_ATTENDED)
+
+    async def sign(_config, _agent, request, **_kwargs):
+        asked.append(request)
+        return SignatureVerdict(True, "signed")
+
+    monkeypatch.setattr(a2a_server, "sign_at_window", sign)
+    session = _an_approval_session()
+    config = _org_config(approvals={"default": APPROVAL_HUMAN})
+
+    assert await _approval(session, config, "t1", None) is True
+
+    assert settled == [("t1", COMPLETED, "signed")]
+    assert asked[0].requester == POST
+    assert asked[0].tool == "pay"
+    assert asked[0].arguments == {"amount": 10}
+
+
+@pytest.mark.asyncio
+async def test_a_post_without_a_charter_cannot_approve(monkeypatch) -> None:
+    settled: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        Session,
+        "settle",
+        lambda self, task_id, outcome, text="": settled.append(
+            (task_id, outcome, text)
+        ),
+    )
+    config = default_config()
+    session = _an_approval_session()
+
+    assert await _approval(session, config, "t1", None) is True
+    assert settled and settled[-1][1] == REJECTED
+    assert "no charter" in settled[-1][2]
+
+
+@pytest.mark.asyncio
+async def test_a_name_the_mesh_cannot_carry_is_refused(monkeypatch) -> None:
+    sent = Sent()
+    monkeypatch.setattr(A2AMesh, "connect", connected)
+    monkeypatch.setattr(A2AMesh, "send_message", a_send(sent, COMPLETED, "fine"))
+
+    async with Client(build_server(source=config, connecting=False)) as client:
+        with pytest.raises(ToolError, match="not a post name"):
+            await ask(client, post="not a name")
+    assert sent.calls == []

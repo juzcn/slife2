@@ -2149,7 +2149,13 @@ Rules specific to this system:
     `unreachable` defer.  A completion with a live waiter resolves it and is
     not rendered as a line; a late answer after the wait is.  A timeout
     answers deferred and leaves the task open; a cancelled caller withdraws
-    it.  The approver's class and signature check is §10.3's other half.
+    it.  The approver's writer resolves the class against its own charter: no
+    post entry, or a `human` class on an unattended post, is rejected before a
+    turn; a `human` class on an attended post is a signature request to the
+    terminal (`sign`/`answer_sign`), and the person's verdict is the task's
+    terminal; a `machine` class becomes the ordinary turn.  The model never
+    settles a `human` record — `peer_agent_task_response` refuses it — and it
+    never sees the signature, which is the end of §10.3.
 
 **Why directed topics.** Group traffic uses
 `event/{org}/{unit}/member:<name>`, one topic per recipient, subscribed by that
@@ -2466,9 +2472,15 @@ spelling — instead of parking the turn for `deliver.approval`; a post cannot
 approve its own call.  A subagent is not a post and keeps the classic branch.
 A delegated request is a task to the named post: the requester registers a
 waiter before it publishes, the approver's terminal is the verdict, and a
-timeout or an unreachable post is a deferral — never a local approval.  The
-approver's class and signature check is the other half of the path (§9.2,
-rule 20).
+timeout or an unreachable post is a deferral — never a local approval.
+
+**A `human` class is a person's signature, not a model's answer.**  The
+approver's writer resolves the class under its own home; a `human` class on an
+attended post posts a signature request to the terminal (`sign`), the person
+answers (`answer_sign`), and that verdict is the task's terminal.  A headless
+or absent post rejects it with the sentence that says to send it to an attended
+post.  The model never sees the request, and `peer_agent_task_response` refuses
+a `human` record (§9.2, rule 20).
 
 ### 10.4 Interface language
 
@@ -2509,6 +2521,13 @@ start-up report is still printed. No branch of the window is conditional on the
 flag. The model is told that nobody is there: the flag is written into the
 agent-name claim, which the agent server reads to render the system prompt. The
 same sentence names the tools a reply leaves by, because prose reaches nobody.
+
+**Staffing decides who can sign.**  A `human` approval class is answered by a
+person at the approver's window; a headless or absent post rejects it with the
+sentence that says to send it to an attended post, and an org profile's local
+`_approve` refuses a headless post outright rather than parking for the
+approval deadline.  The signature is the person's answer to a row, not a model
+call (`slife2.libs.harness.signature`).
 
 The output is deliberately nothing. Turns are recorded, so a window opened later
 restores the conversation, and presence is on the mesh where peers see it. Ctrl+C

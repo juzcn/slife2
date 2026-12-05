@@ -230,6 +230,40 @@ async def test_a_round_publishes_submitted_then_the_artifact_and_completed(
 
 
 @pytest.mark.asyncio
+async def test_an_approval_task_is_marked_and_handed_with_its_info(
+    mesh: A2AMesh, client: RecordingClient
+) -> None:
+    """The variables are the classification, and the record carries the class."""
+    task_id = _new_task()
+    handed: list[tuple[str, Any]] = []
+    mesh.on_inbound_task = (
+        lambda source, content, tid, kind="task", approval=None: handed.append(
+            (kind, approval)
+        )
+    )
+    message = _send(task_id, "m1", "please approve")
+    message["params"]["metadata"]["variables"] = {
+        "message_type": "task_request",
+        "approval": "1",
+        "approval_class": "payment",
+        "approval_call_id": "c1",
+        "approval_tool": "pay",
+        "approval_arguments": "{}",
+    }
+
+    await mesh._responder.dispatch(client, _message(message))
+    await _until(lambda: handed, "the approval hand-off")
+
+    assert handed[0][0] == "approval"
+    assert handed[0][1].action_class == "payment"
+    assert handed[0][1].tool == "pay"
+    record = mesh._inbound.get(task_id)
+    assert record is not None
+    assert record.kind == "approval"
+    await _settle(mesh, task_id, "completed", "approved")
+
+
+@pytest.mark.asyncio
 async def test_an_interrupted_round_publishes_no_terminal_and_keeps_the_task(
     mesh: A2AMesh, client: RecordingClient
 ) -> None:

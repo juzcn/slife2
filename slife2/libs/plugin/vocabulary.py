@@ -28,22 +28,25 @@ from dataclasses import dataclass
 # The window (`slife2-tui`)
 # ═══════════════════════════════════════════════════════════════════════
 
-#: The four tools the window's plugin serves, and none of them is the model's:
-#: `submit` is a channel's, `note` is the harness's, `attach` is a window's, and
-#: `attached` answers whether one is there.  Each crosses a process boundary,
-#: so each is spelled once.
+#: The tools the window's plugin serves, and none of them is the model's:
+#: `submit` is a channel's, `note` is the harness's, `attach` is a window's,
+#: `attached` answers whether one is there, and `sign`/`answer_sign` are a
+#: person's signature.  Each crosses a process boundary, so each is spelled once.
 ATTACH = "attach"
 SUBMIT = "submit"
 NOTE = "note"
 ATTACHED = "attached"
+SIGN = "sign"
+ANSWER_SIGN = "answer_sign"
 
-#: What a hand-over asks the window to do with the words, and the one branch
-#: between them: `TURN` is run as a turn of the conversation, `NOTE` is drawn as
-#: a harness line and nothing else.  `NOTE` is its own tool name because the two
-#: coincide; `TURN` is not `SUBMIT` because what the window does with a submitted
-#: message is *run it*, which is the fact the window branches on.
+#: What a hand-over asks the window to do with the words: `TURN` is run as a
+#: turn of the conversation, `NOTE` is drawn as a harness line and nothing else,
+#: and `SIGN` is a signature row whose answer goes back through `answer_sign`.
+#: `NOTE` is its own tool name because the two coincide; `TURN` is not `SUBMIT`
+#: because what the window does with a submitted message is *run it*, which is
+#: the fact the window branches on.
 TURN = "turn"
-KINDS: tuple[str, ...] = (TURN, NOTE)
+KINDS: tuple[str, ...] = (TURN, NOTE, SIGN)
 
 #: What `submit` says when there is nothing to hand a message to.  A constant
 #: because a *caller* has to be able to recognise it: see `refused`.
@@ -64,9 +67,10 @@ class Handover:
     *which* hand-over is being acknowledged — a number rather than the words,
     because the same words twice is an ordinary thing for somebody to send.
 
-    `kind` is what the window does with it, and there are two: a **turn** is put
-    in the queue the person's own typing goes into and run as one (`submit`), and
-    a **note** is drawn as a line and nothing else (`note`).  A note needs no
+    `kind` is what the window does with it: a **turn** is put in the queue the
+    person's own typing goes into and run as one (`submit`), a **note** is drawn
+    as a line and nothing else (`note`), and a **signature** is a row whose
+    answer is the person's (`sign`/`answer_sign`).  A note needs no
     channel — it is not on any channel, it is the harness talking — and carries
     `""` in its place so that one dataclass and one wire shape serve both.
     """
@@ -113,7 +117,7 @@ def decode(message: str) -> Handover | None:
     **And a `k` that is not one of `KINDS` is such a line.**  An absent or
     unknown kind used to read as `TURN`, argued from the older-plugin direction
     — a hand-over before there were two kinds was always a turn.  But the
-    direction that costs something is the other one: a *newer* plugin's third
+    direction that costs something is the other one: a *newer* plugin's fourth
     kind would be executed as a conversation turn rather than drawn as a line,
     and a line run as a turn is a model call nobody asked for.  So the safer
     branch is the refusal (SDD Appendix C: a weaker path is not a substitute

@@ -523,6 +523,25 @@ class MeshResponder(Responder):
                     "a2a: a task_response frame reached the request path; "
                     "`Responder._on_send_message` must answer one before a round"
                 )
+            # **An approval is a task with a decision for a result.**  Its
+            # variables say so; the writer resolves the class against the
+            # approver's charter and either signs it, refuses it, or runs the
+            # ordinary turn a machine class gets.  The local import keeps the
+            # wire module (which reads `mesh.UNREACHABLE`) out of this module's
+            # import cycle.
+            from slife2.plugins.a2a.approval import ApprovalInfo
+
+            approval = ApprovalInfo.from_variables(request.variables, peer)
+            if approval is not None:
+                self._inbound.mark_approval(task_id, approval)
+                self._mesh.on_inbound_task(
+                    peer,
+                    request.text,
+                    task_id,
+                    kind="approval",
+                    approval=approval,
+                )
+                return await waiter.wait()
             if message_type == "message":
                 # MESSAGE: a conversational message — not a task.  Enqueue it
                 # and finish once the agent's conversation has taken it: the
@@ -862,7 +881,9 @@ class A2AMesh:
         self._corr_to_task: FIFOCache = FIFOCache(maxsize=_MAX_CORR_ENTRIES)
 
         # Agent-side callbacks — replaced by the plugin before connect().
-        self.on_inbound_task = lambda source, content, task_id, kind="task": None
+        self.on_inbound_task = (
+            lambda source, content, task_id, kind="task", approval=None: None
+        )
         self.on_task_completion = lambda corr_id, result, outcome, peer, kind="task": (
             None
         )
@@ -2490,6 +2511,14 @@ class A2AMesh:
             retain=True,
             properties=props,
         )
+
+    def inbound(self, task_id: str):
+        """One inbound task's record, or None — the approval fields are here."""
+        return self._inbound.get(task_id)
+
+    def set_approval_level(self, task_id: str, level: str) -> None:
+        """Record who may answer this approval; the writer sets it under the home."""
+        self._inbound.set_approval_level(task_id, level)
 
     def open_tasks(self) -> list[dict]:
         """**Everything this conversation still has open**, both ways, oldest first.

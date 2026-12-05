@@ -32,9 +32,14 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
+from slife2.libs.host.config import APPROVAL_HUMAN
 from slife2.plugins.a2a.capacity import prune_to_cap
 from slife2.plugins.a2a.states import INTERRUPTED, TERMINAL_STATUSES, WORKING
+
+if TYPE_CHECKING:
+    from slife2.plugins.a2a.approval import ApprovalInfo
 
 #: One mesh's inbound table is bounded; terminal records go first.
 MAX_INBOUND = 500
@@ -82,7 +87,17 @@ class InboundTask:
     """The conversation this task belongs to (the profile's continuation key)."""
 
     kind: str = "task"
-    """``task`` or the private ``message`` shape."""
+    """``task``, the private ``message`` shape, or ``approval``."""
+
+    approval: ApprovalInfo | None = None
+    """The approval this task is, when its variables said so."""
+
+    approval_level: str = ""
+    """The approver's resolved level (``machine`` / ``human``), set by the
+    writer under the approver's home before the task becomes a turn."""
+
+    signature_required: bool = False
+    """True for a ``human`` class: the model may not settle it; a person signs."""
 
     round: int = 1
     """Which ``SendMessage`` this task is on (1 for the first)."""
@@ -136,6 +151,24 @@ class InboundStore:
         task.remember(message_id)
         task.updated = time.monotonic()
         return task
+
+    def mark_approval(self, task_id: str, approval: ApprovalInfo) -> None:
+        """Mark one task as an approval, before it reaches the writer."""
+        task = self._tasks.get(task_id)
+        if task is None:
+            return
+        task.kind = "approval"
+        task.approval = approval
+        task.updated = time.monotonic()
+
+    def set_approval_level(self, task_id: str, level: str) -> None:
+        """Record the approver's level for one approval, under its home."""
+        task = self._tasks.get(task_id)
+        if task is None:
+            return
+        task.approval_level = level
+        task.signature_required = level == APPROVAL_HUMAN
+        task.updated = time.monotonic()
 
     def begin_round(self, task_id: str, message_id: str) -> bool:
         """Resume an interrupted task on a continuation's new round."""

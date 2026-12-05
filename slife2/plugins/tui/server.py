@@ -38,9 +38,10 @@ one that becomes a row somewhere else.  Holding the call open is also what
 makes a session self-cleaning — a window that dies takes its stream with it,
 which cancels the handler behind it, which is the detach.
 
-**Four tools, and none of them is the model's.**  `submit` is a channel's,
-`note` is the harness's, `attach` is a window's, and `attached` answers whether
-one is there; all four are addressed by an agent name, **taken stripped at the
+**Six tools, and none of them is the model's.**  `submit` is a channel's,
+`note` is the harness's, `attach` is a window's, `attached` answers whether one
+is there, and `sign`/`answer_sign` are a person's signature on an approval; all
+six are addressed by an agent name, **taken stripped at the
 wire**: a name with stray whitespace is the same session as the clean one, so
 the window `attach` registers and the `attached` that asks about it cannot come
 to two keys (`conversation_key` does not normalise).  Nothing here carries
@@ -72,14 +73,17 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 
 import slife2.helpers.timeouts as _T
+from slife2.libs.harness.signature import SignatureVerdict
 from slife2.libs.host.config import TUI_SERVER_NAME, Config
 from slife2.libs.plugin.audience import conversation_key
 from slife2.libs.plugin.protocol import house_server, serve_plugin
 from slife2.libs.plugin.vocabulary import (
+    ANSWER_SIGN,
     ATTACH,
     ATTACHED,
     NO_WINDOW,
     NOTE,
+    SIGN,
     SUBMIT,
     TURN,
     WINDOW_CHANNEL,
@@ -94,7 +98,7 @@ SERVER_NAME = TUI_SERVER_NAME
 #: that owns no section: an address is the whole of what is written down about it.
 CONFIG_KEY = WINDOW_CHANNEL
 
-# The four tools, the hand-over codec and the refusal's sentence are
+# The tools, the hand-over codec and the refusal's sentence are
 # `slife2.libs.plugin.vocabulary`'s: each crosses a process boundary, so the
 # window's client and the harness import the names without loading this server.
 
@@ -103,7 +107,8 @@ INSTRUCTIONS = (
     "The terminal showing an agent's conversation. `attach` is how a window "
     "announces itself and is handed messages; `submit` hands it one, from a "
     "channel that is not the person at that terminal; `attached` answers "
-    "whether a window is showing it."
+    "whether a window is showing it; `sign` asks the person to sign an "
+    "approval and `answer_sign` is their answer."
 )
 
 
@@ -124,6 +129,10 @@ class WindowSession:
         self.agent = agent
         self.handovers: asyncio.Queue[Handover] = asyncio.Queue()
         self.pending: dict[int, asyncio.Future[None]] = {}
+        #: The signatures waiting on this window, by hand-over ticket.  The push
+        #: carries the row; the person's answer arrives through `answer_sign`
+        #: and resolves one of these.
+        self.signatures: dict[int, asyncio.Future[SignatureVerdict]] = {}
         self._next_ticket = 0
         #: Whether the window is still holding the call.  Cleared by the push
         #: loop on its way out, so a `submit` that arrives during the gap is
@@ -140,6 +149,25 @@ class WindowSession:
         self.pending[handover.ticket] = waiter
         self.handovers.put_nowait(handover)
         return handover, waiter
+
+    def post_signature(
+        self, text: str
+    ) -> tuple[Handover, asyncio.Future[None], asyncio.Future[SignatureVerdict]]:
+        """Queue a signature row, with the caller parked on the person's answer."""
+        handover, delivered = self.post(text, "", SIGN)
+        answer: asyncio.Future[SignatureVerdict] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self.signatures[handover.ticket] = answer
+        return handover, delivered, answer
+
+    def answer_sign(self, ticket: int, approved: bool, reason: str = "") -> bool:
+        """Resolve one signature, or say that nothing was waiting for it."""
+        future = self.signatures.pop(ticket, None)
+        if future is None or future.done():
+            return False
+        future.set_result(SignatureVerdict(approved, reason))
+        return True
 
     def claim(self, ticket: int) -> asyncio.Future[None] | None:
         """Take a hand-over's caller, or None when that caller has given up.
@@ -175,6 +203,10 @@ class WindowSession:
         for waiter in self.pending.values():
             self.settle(waiter, reason)
         self.pending.clear()
+        for future in self.signatures.values():
+            if not future.done():
+                future.set_exception(ToolError(reason))
+        self.signatures.clear()
 
 
 class Windows:
@@ -433,6 +465,69 @@ def build_server(_config: Config | None = None) -> FastMCP:
             ToolError: If no window is showing that agent.
         """
         await _hand_over(agent.strip(), text, "", NOTE)
+
+    @mcp.tool(name=SIGN)
+    async def sign(agent: str, request: str) -> dict[str, Any]:
+        """Ask the person at *agent*'s window to sign one approval.
+
+        **A person, not a model.**  The request is a `SignatureRequest`'s JSON;
+        the window draws the row, the person answers `answer_sign`, and this
+        call returns their verdict.  No window is a refusal, never a grant — a
+        post with nobody at it cannot sign.
+
+        Args:
+            agent: Whose window is showing the post.
+            request: The serialized signature request.
+        """
+        agent = agent.strip()
+        session = windows.showing(agent)
+        if session is None:
+            raise ToolError(
+                f"{NO_WINDOW} {agent}'s conversation; start `slife2 --agent "
+                f"{agent}` and ask again",
+                log_level=logging.DEBUG,
+            )
+        handover, delivered, answer = session.post_signature(request)
+        try:
+            results = await asyncio.wait_for(
+                asyncio.gather(delivered, answer, return_exceptions=True),
+                timeout=_T.timeouts.deliver.approval,
+            )
+        except TimeoutError:
+            session.signatures.pop(handover.ticket, None)
+            return {
+                "approved": False,
+                "reason": "the person did not answer the signature in time",
+            }
+        verdict = results[1]
+        if isinstance(verdict, SignatureVerdict):
+            return {"approved": verdict.approved, "reason": verdict.reason}
+        if isinstance(verdict, Exception):
+            return {"approved": False, "reason": str(verdict)}
+        return {"approved": False, "reason": "the signature was not answered"}
+
+    @mcp.tool(name=ANSWER_SIGN)
+    async def answer_sign(
+        agent: str, ticket: int, approved: bool, reason: str = ""
+    ) -> dict[str, Any]:
+        """Answer one signature row the window is showing.
+
+        The same race semantics as every other answer here: nothing waiting is
+        `answered: false`, not an error.
+        """
+        session = windows.showing(agent.strip())
+        if session is None:
+            return {
+                "answered": False,
+                "text": f"{NO_WINDOW} {agent}'s conversation",
+            }
+        if session.answer_sign(ticket, approved, reason):
+            return {"answered": True, "text": ""}
+        return {
+            "answered": False,
+            "text": "Nothing is waiting for that signature: it was answered "
+            "already, or the window has moved on.",
+        }
 
     return mcp
 

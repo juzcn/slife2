@@ -2617,6 +2617,40 @@ async def test_a_task_response_settles_the_task_in_the_same_call(
 
 
 @pytest.mark.asyncio
+async def test_a_human_approval_cannot_be_settled_by_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**The class's floor is the harness's, not the model's.**  A person at the
+    post signs it; a `task_response` for that task is refused."""
+    from types import SimpleNamespace
+
+    from slife2.plugins.a2a.mesh import A2AMesh
+
+    async def connect(self: Any) -> None:
+        self._connected = True
+
+    monkeypatch.setattr(A2AMesh, "connect", connect)
+    monkeypatch.setattr(
+        A2AMesh,
+        "inbound",
+        lambda _self, _task_id: SimpleNamespace(signature_required=True),
+    )
+
+    async with Client(build(on_the_mesh=True)) as client:
+        with pytest.raises(ToolError, match="human"):
+            await client.call_tool(
+                PEER_TASK_RESPONSE,
+                {
+                    "agent_name": PEER,
+                    "task_id": TASK,
+                    "outcome": "completed",
+                    "message": "approved",
+                },
+                meta=conversation_meta(AGENT),
+            )
+
+
+@pytest.mark.asyncio
 async def test_an_interrupted_response_needs_a_question(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

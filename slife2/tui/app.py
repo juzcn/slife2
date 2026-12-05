@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
@@ -70,8 +71,9 @@ from slife2.clients.toolclient import ServerCounts, ToolCounts
 from slife2.libs.a2ui.envelope import SurfaceEnvelope
 from slife2.libs.harness import notes
 from slife2.libs.harness.i18n import t
+from slife2.libs.harness.signature import SignatureRequest
 from slife2.libs.host.config import DEFAULT_AGENT, prompt_budget
-from slife2.libs.plugin.vocabulary import NOTE, RUNNING, Handover
+from slife2.libs.plugin.vocabulary import NOTE, RUNNING, SIGN, Handover
 from slife2.libs.turn.events import (
     MessageCutIn,
     SurfaceRequested,
@@ -393,6 +395,14 @@ class SlifeApp(App[None]):
         #: second view of one question rather than a second question.
         self._approval_question: (
             tuple[str, dict[str, Any], asyncio.Future[bool]] | None
+        ) = None
+        #: The signature row, if one is up: the same widget shape as an approval
+        #: because it is the same question — y or n — with a peer's approval as
+        #: the thing being signed.  `_signature_question` keeps the ticket the
+        #: answer goes back on, the request, and the person's verdict.
+        self._signature: ApprovalPrompt | None = None
+        self._signature_question: (
+            tuple[int, SignatureRequest, asyncio.Future[bool]] | None
         ) = None
         #: The blocking surface on screen, if one is.  Like `_approval`, the
         #: turn is parked on its answer; unlike it, the surface is a panel above
@@ -1289,6 +1299,9 @@ class SlifeApp(App[None]):
         if handover.kind == NOTE:
             self._transcript.add_note(handover.text)
             return
+        if handover.kind == SIGN:
+            self._ask_signature(handover)
+            return
         self.deliver(handover.text, handover.channel)
 
     def on_turn_event_message(self, message: TurnEventMessage) -> None:
@@ -1447,6 +1460,9 @@ class SlifeApp(App[None]):
         if self._approval is not None and self._approval.pending:
             self._approval.action_deny()
             return
+        if self._signature is not None and self._signature.pending:
+            self._signature.action_deny()
+            return
         self._cancel_turn()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -1464,7 +1480,10 @@ class SlifeApp(App[None]):
         the bindings stay the transcript's.
         """
         if action in ("approve_request", "deny_request"):
-            return self._approval is not None and self._approval.pending
+            return bool(
+                (self._approval is not None and self._approval.pending)
+                or (self._signature is not None and self._signature.pending)
+            )
         if action in ("scroll_home", "scroll_end") and self._surface_has_focus():
             return False
         return super().check_action(action, parameters)
@@ -1479,13 +1498,17 @@ class SlifeApp(App[None]):
 
     def action_approve_request(self) -> None:
         """Approve the waiting call — the row's `y`, wherever the focus is."""
-        if self._approval is not None:
+        if self._approval is not None and self._approval.pending:
             self._approval.action_approve()
+        elif self._signature is not None and self._signature.pending:
+            self._signature.action_approve()
 
     def action_deny_request(self) -> None:
         """Refuse the waiting call — the row's `n`, wherever the focus is."""
-        if self._approval is not None:
+        if self._approval is not None and self._approval.pending:
             self._approval.action_deny()
+        elif self._signature is not None and self._signature.pending:
+            self._signature.action_deny()
 
     def action_interrupt(self) -> None:
         """Stop the running turn, or quit when there is nothing to stop.
@@ -1867,7 +1890,9 @@ class SlifeApp(App[None]):
 
         Called after the refresh that finishes a dismissal, because during the
         dismissal callback the outgoing screen is still the app's current one.
+        A signature row has the same fate and the same re-home.
         """
+        self._rehome_signature()
         if self._approval_question is None:
             return
         prompt = self._approval
@@ -1912,6 +1937,97 @@ class SlifeApp(App[None]):
         # nothing looks exactly like one that failed.
         if answer:
             self._transcript.add_note(answer)
+
+    # --- signatures ----------------------------------------------------------
+
+    def _ask_signature(self, handover: Handover) -> None:
+        """Put one approval's signature to the person, and answer it off the pump.
+
+        **A person's decision, not the model's.**  The request arrives on the
+        inbox stream because the post's a2a writer asked the window directly;
+        the row is the same question an approval is (y/n), and the answer goes
+        back through `answer_sign` on a connection of its own.
+        """
+        try:
+            request = SignatureRequest.from_wire(json.loads(handover.text))
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._transcript.add_note(f"A signature request was unreadable: {exc}")
+            self.run_worker(
+                self._answer_sign(handover.ticket, False, "unreadable request"),
+                group="signature",
+            )
+            return
+        future: asyncio.Future[bool] = asyncio.Future()
+        self._signature_question = (handover.ticket, request, future)
+        self._mount_signature()
+        self.run_worker(
+            self._finish_signature(handover.ticket, future), group="signature"
+        )
+
+    def _mount_signature(self) -> None:
+        """Mount the pending signature on the transcript in front, and focus it."""
+        assert self._signature_question is not None
+        _ticket, request, future = self._signature_question
+        previous = self._signature
+        if previous is not None and previous.is_mounted:
+            previous.remove()
+        arguments = {
+            "class": request.action_class or "(none)",
+            "tool": request.tool,
+            "arguments": request.arguments,
+        }
+        prompt = self._active_transcript().add_approval(
+            ApprovalPrompt(
+                f"{request.requester} → {request.post}", arguments, future
+            )
+        )
+        self._signature = prompt
+        prompt.focus()
+
+    def _rehome_signature(self) -> None:
+        """Put a still-pending signature back on the screen that is showing."""
+        if self._signature_question is None:
+            return
+        prompt = self._signature
+        if prompt is not None and not prompt.pending:
+            return
+        if prompt is not None and prompt in list(self.screen.query(ApprovalPrompt)):
+            return
+        self._mount_signature()
+
+    async def _finish_signature(
+        self, ticket: int, future: asyncio.Future[bool]
+    ) -> None:
+        """Send the person's signature answer back to the a2a writer."""
+        approved = await future
+        self._signature = None
+        self._signature_question = None
+        draft = self._active_transcript().screen.query_one_optional(HistoryInput)
+        if draft is not None:
+            draft.focus()
+        if self._window is None:
+            return
+        try:
+            answer = await self._window.answer_sign(ticket, approved)
+        except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
+            self._transcript.add_error(
+                t("approval_undelivered", err=exc), ends_turn=False
+            )
+            return
+        if answer:
+            self._transcript.add_note(answer)
+
+    async def _answer_sign(
+        self, ticket: int, approved: bool, reason: str
+    ) -> None:
+        if self._window is None:
+            return
+        try:
+            await self._window.answer_sign(ticket, approved, reason)
+        except Exception as exc:  # noqa: BLE001 - reported where the row was
+            self._transcript.add_error(
+                t("approval_undelivered", err=exc), ends_turn=False
+            )
 
     # --- surfaces ------------------------------------------------------------
 

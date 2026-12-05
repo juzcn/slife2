@@ -422,6 +422,8 @@ class FakeWindowClient:
         #: before pushing: the real call blocks, so "has it started" is a fact
         #: the fake has to say by hand.
         self.attaching = asyncio.Event()
+        #: The signatures the window sent back, in order.
+        self.sign_answers: list[tuple[int, bool, str]] = []
 
     async def connect(self) -> None:
         if self._connect_error is not None:
@@ -439,6 +441,12 @@ class FakeWindowClient:
         # Held rather than returned, like the real one: a fake that came back
         # would let a test pass while the app's worker spun on a dead session.
         await asyncio.Event().wait()
+
+    async def answer_sign(
+        self, ticket: int, approved: bool, reason: str = ""
+    ) -> str:
+        self.sign_answers.append((ticket, approved, reason))
+        return ""
 
     def push(self, text: str, channel: str = "wechat") -> None:
         """Hand the window one message, as the plugin's push does."""

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import socket
 import time
@@ -25,6 +26,7 @@ from fakes import FakeAgentClient
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from slife2.libs.harness.signature import SignatureRequest
 from slife2.libs.host.config import TUI_SERVER_NAME
 from slife2.libs.plugin.audience import for_the_model
 from slife2.libs.plugin.vocabulary import Handover, decode, encode
@@ -151,6 +153,49 @@ async def test_a_handed_over_message_reaches_the_attached_window() -> None:
     assert seen == [Handover(ticket=1, text="hi", channel="wechat")]
 
 
+async def test_a_signature_is_a_handover_and_the_person_s_answer_is_its_terminal() -> None:
+    """The signature road: the plugin asks, the window answers, the caller gets it."""
+    server = control.build_server()
+    request = SignatureRequest(
+        requester="jill",
+        post="jack",
+        tool="pay",
+        arguments={"amount": 10},
+        action_class="payment",
+        task_id="t1",
+    )
+
+    async with (
+        attached(server) as seen,
+        Client(server) as caller,
+        Client(server) as signer,
+    ):
+        asking = asyncio.create_task(
+            caller.call_tool(
+                control.SIGN,
+                {"agent": "jack", "request": json.dumps(request.to_wire())},
+                timeout=None,
+            )
+        )
+        await until(lambda: seen)
+        assert seen[0].kind == control.SIGN
+        assert seen[0].channel == ""
+        assert seen[0].text == json.dumps(request.to_wire())
+        answer = await signer.call_tool(
+            control.ANSWER_SIGN,
+            {
+                "agent": "jack",
+                "ticket": seen[0].ticket,
+                "approved": True,
+                "reason": "looks fine",
+            },
+        )
+        assert answer.data == {"answered": True, "text": ""}
+        verdict = await asking
+
+    assert verdict.data == {"approved": True, "reason": "looks fine"}
+
+
 async def test_submit_answers_once_the_words_are_written() -> None:
     """The acknowledgement, measured: the window has them by the time it returns.
 
@@ -245,7 +290,7 @@ async def test_a_window_that_goes_away_answers_every_caller_still_waiting() -> N
 
 
 async def test_nothing_here_is_offered_to_the_model() -> None:
-    """Four tools, and the hub must leave all of them out of the tool set.
+    """Six tools, and the hub must leave all of them out of the tool set.
 
     None carries the audience mark, and the plugin declares no sources — so it
     contributes no catalogue rows either, which is what makes it one of the
@@ -261,6 +306,8 @@ async def test_nothing_here_is_offered_to_the_model() -> None:
         control.ATTACHED,
         control.SUBMIT,
         control.NOTE,
+        control.SIGN,
+        control.ANSWER_SIGN,
     }
     assert not any(for_the_model(tool.meta) for tool in tools)
 

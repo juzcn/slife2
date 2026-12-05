@@ -79,9 +79,16 @@ from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 
 import slife2.helpers.timeouts as _T
-from slife2.libs.harness.handover import DeliveryFailed, hand_over, note_to_window
+from slife2.libs.harness.handover import (
+    DeliveryFailed,
+    hand_over,
+    note_to_window,
+    sign_at_window,
+)
+from slife2.libs.harness.signature import SignatureRequest
 from slife2.libs.host.config import (
     AGENT_SERVER_NAME,
+    APPROVAL_HUMAN,
     APPROVAL_REQUEST,
     BROADCAST,
     CANCEL_TASK,
@@ -108,7 +115,7 @@ from slife2.libs.host.config import (
     post_for,
 )
 from slife2.libs.host.paths import home, home_key, in_home, subagent_dirs
-from slife2.libs.host.runtime import staffing_of
+from slife2.libs.host.runtime import STAFFING_ATTENDED, staffing_of
 from slife2.libs.plugin.audience import FOR_THE_MODEL
 from slife2.libs.plugin.protocol import (
     close_server,
@@ -683,6 +690,7 @@ def _wire(session: Session) -> None:
         content: str,
         task_id: str,
         kind: str = "task",
+        approval: ApprovalInfo | None = None,
     ) -> None:
         # Only TASK_REQUEST messages are tasks (task_id present); a MESSAGE
         # conversation arrives task-less with kind="message" — no completion.
@@ -701,11 +709,16 @@ def _wire(session: Session) -> None:
         # to refuse, and every callback here has to pass its peer through it or
         # the one that does not is the hole.
         source = safe_name(source)
-        marker_id = (task_id or None) if kind in ("task", "task_input") else None
+        marker_id = (
+            (task_id or None)
+            if kind in ("task", "task_input", "approval")
+            else None
+        )
         marker_type = {
             "task": "task_request",
             "task_input": "task_input",
             "message": "message",
+            "approval": "approval",
         }.get(kind, "task_request")
         session.post(
             f"{marker(sender_net(session, source), source, marker_id, type=marker_type)}"
@@ -1032,6 +1045,74 @@ def _delivery_failed(
         session.settle(task_id, mesh.REJECTED, exc.reason)
 
 
+def _signature_arguments(text: str) -> dict[str, Any]:
+    """The approval's serialized arguments, as the signer's row shows them."""
+    try:
+        value = json.loads(text)
+    except Exception:  # noqa: BLE001 - the signer sees the raw text rather than nothing
+        return {"raw": text}
+    return value if isinstance(value, dict) else {"value": value}
+
+
+async def _approval(
+    session: Session,
+    config: Config,
+    task_id: str,
+    window_client: Client | None,
+) -> bool:
+    """Resolve one inbound approval; True when this writer settled it.
+
+    **The approver's charter decides, not the requester.**  No charter cannot
+    judge; a `human` class needs an attended post and a person's signature; a
+    `machine` class falls through to the ordinary turn, where the model decides.
+    """
+    record = session.mesh.inbound(task_id)
+    info = record.approval if record is not None else None
+    if info is None:
+        session.settle(task_id, mesh.REJECTED, "the approval record is missing")
+        return True
+    post = post_for(config, session.agent)
+    if post is None:
+        session.settle(
+            task_id,
+            mesh.REJECTED,
+            f"{session.agent!r} has no charter, so it cannot approve this task",
+        )
+        return True
+    level = post.level(info.action_class)
+    session.mesh.set_approval_level(task_id, level)
+    if level != APPROVAL_HUMAN:
+        # A machine class: the ordinary member turn, and the model's answer.
+        return False
+    if staffing_of(session.agent) != STAFFING_ATTENDED:
+        session.settle(
+            task_id,
+            mesh.REJECTED,
+            f"{session.agent!r} is unattended; a signature needs a person at "
+            f"a terminal. Send the approval to an attended post.",
+        )
+        return True
+    verdict = await sign_at_window(
+        config,
+        session.agent,
+        SignatureRequest(
+            requester=info.requester,
+            post=session.agent,
+            tool=info.tool,
+            arguments=_signature_arguments(info.arguments_text),
+            action_class=info.action_class,
+            task_id=task_id,
+        ),
+        client=window_client,
+    )
+    session.settle(
+        task_id,
+        mesh.COMPLETED if verdict.approved else mesh.REJECTED,
+        verdict.reason,
+    )
+    return True
+
+
 async def _drain(
     session: Session,
     config: Config,
@@ -1246,6 +1327,14 @@ async def _drain(
                             "a2a_note_no_window agent=%s line=%s", session.agent, what
                         )
                     continue
+                # **An approval is resolved before it becomes a turn.**  The
+                # approver's charter decides: no charter or a `human` class is
+                # settled here (a person signs, or the request is refused); a
+                # `machine` class falls through to the ordinary delivery, where
+                # the model decides and `task_response` is its answer.
+                if kind == "approval":
+                    if await _approval(session, config, task_id, window_client):
+                        continue
                 # **Group traffic wears the network's group vocabulary, not the
                 # sender's.**  On the local network the maker and its subagents
                 # both read `SubagentGroup`; the sender is `@`-named inside it.
@@ -2315,6 +2404,12 @@ def build_server(
             )
         sender, mine = speaker(ctx)
         session = await connected(sender, USED, mine)
+        record = session.mesh.inbound(task_id)
+        if record is not None and record.signature_required:
+            raise ToolError(
+                "this approval's class is human: a person at the post signs it, "
+                "not the model. The signature is answered by the terminal."
+            )
         answer = session.mesh.task_response(task_id, outcome, message)
         if answer != "ok":
             raise ToolError(answer.removeprefix("Error: "))

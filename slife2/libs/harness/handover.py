@@ -54,12 +54,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from collections.abc import AsyncIterator
 
 from fastmcp import Client
 
 import slife2.helpers.timeouts as _T
+from slife2.libs.harness.signature import SignatureRequest, SignatureVerdict
 from slife2.libs.host.config import TUI_SERVER_NAME, Config
 from slife2.libs.plugin.protocol import (
     UnreadableAnswer,
@@ -67,7 +69,13 @@ from slife2.libs.plugin.protocol import (
     open_server,
     tool_payload,
 )
-from slife2.libs.plugin.vocabulary import ATTACHED, NOTE, SUBMIT, refused
+from slife2.libs.plugin.vocabulary import (
+    ATTACHED,
+    NOTE,
+    SIGN,
+    SUBMIT,
+    refused,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +125,7 @@ async def _peer(
     *,
     name: str,
     fallback_tool: str,
-    timeout: float,
+    timeout: float | None,
     client: Client | None,
 ) -> AsyncIterator[Client]:
     """Yield a client for one of our servers, closing it if we opened it.
@@ -296,6 +304,55 @@ async def window_attached(
     except Exception as exc:  # noqa: BLE001 - nothing reached, nothing asked
         logger.debug("no window for %s could be reached: %s", agent, exc)
         return None
+
+
+async def sign_at_window(
+    config: Config,
+    agent: str,
+    request: SignatureRequest,
+    *,
+    client: Client | None = None,
+) -> SignatureVerdict:
+    """Ask the person at *agent*'s window to sign one approval.
+
+    **The window is the signer.**  A post with no window cannot sign; the caller
+    gets a refusal, never a grant, and the request stays open for the caller to
+    route to an attended post.  The connection has no request deadline of its
+    own — a person may think — and the call is bounded by the approval wait.
+    """
+    try:
+        async with _peer(
+            config.server("tui").url,
+            name=TUI_SERVER_NAME,
+            fallback_tool=SIGN,
+            timeout=None,
+            client=client,
+        ) as window:
+            try:
+                answer = await window.call_tool(
+                    SIGN,
+                    {"agent": agent, "request": json.dumps(request.to_wire())},
+                    timeout=(
+                        _T.timeouts.deliver.approval
+                        + _T.timeouts.deliver.reply_first
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 - no person is a refusal, not a raise
+                logger.debug(
+                    "the signature for %s could not be asked: %s", agent, exc
+                )
+                return SignatureVerdict(False, f"the window could not sign: {exc}")
+            payload = tool_payload(answer)
+            approved = payload.get("approved")
+            reason = payload.get("reason", "")
+            if not isinstance(approved, bool):
+                return SignatureVerdict(
+                    False, "the window's signature answer was unreadable"
+                )
+            return SignatureVerdict(approved, str(reason or ""))
+    except Exception as exc:  # noqa: BLE001 - the window could not be reached
+        logger.debug("no window for %s could be reached: %s", agent, exc)
+        return SignatureVerdict(False, f"the window could not be reached: {exc}")
 
 
 class DeliveryFailed(RuntimeError):
