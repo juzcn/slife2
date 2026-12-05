@@ -168,6 +168,21 @@ def test_an_org_profile_refuses_a_name_without_a_post(tmp_path, capsys) -> None:
     assert "coder" in err
 
 
+def test_a_window_crash_is_written_beside_the_agent(isolated_runtime) -> None:
+    """**The terminal is what a crash can destroy; the file is what survives.**
+
+    The traceback goes beside the agent's data, so the next occurrence of the
+    hard-to-reproduce exit has evidence even when the terminal was flooded.
+    """
+    from slife2.libs.host.paths import agent_path
+
+    slife2._write_tui_crash("jack", "Traceback: boom")
+    written = (agent_path("jack") / "tui-crash.log").read_text(encoding="utf-8")
+
+    assert "jack window crashed" in written
+    assert written.endswith("Traceback: boom\n")
+
+
 def test_help_exits_cleanly(capsys) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["--help"])

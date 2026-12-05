@@ -69,6 +69,7 @@ import json
 import signal
 import sys
 import time
+import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -77,6 +78,8 @@ from typing import TYPE_CHECKING, Any
 import truststore
 
 from slife2.helpers import timeouts as _T
+from slife2.helpers.clock import now as clock_now
+from slife2.helpers.console import flush_console_input
 from slife2.libs.host.config import (
     A2A_SERVER_NAME,
     AGENT_SERVER_NAME,
@@ -95,6 +98,7 @@ from slife2.libs.host.config import (
 )
 from slife2.libs.host.paths import (
     add_data_dir_argument,
+    agent_path,
     agents_dir,
     apply_data_dir,
     jobs_dir,
@@ -358,6 +362,25 @@ def _report(
     """
     time_column = f"  {_duration(seconds):>6}" if seconds else ""
     print(f"  {name:<14} {url:<28} {prefix}{detail}{time_column}".rstrip())
+
+
+def _write_tui_crash(agent: str, text: str) -> None:
+    """Keep a window's dying traceback where the flooded terminal cannot lose it.
+
+    The terminal is the one stream a window writes to, and a crash can leave it
+    flooded or already restored to the shell.  One file per agent, appended, so
+    a repeat is visible rather than overwritten.
+    """
+    path = agent_path(agent) / "tui-crash.log"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(f"\n{clock_now()} {agent} window crashed\n{text}\n")
+    except OSError as exc:
+        print(
+            f"slife2: could not write the window crash to {path}: {exc}",
+            file=sys.stderr,
+        )
 
 
 def _org_not_honoured(config: Config) -> int:
@@ -1343,7 +1366,22 @@ def main(argv: list[str] | None = None) -> int:
                 # nothing, and what tells a model that nobody is there is the
                 # claim it was written into (`claim_agent` above), which the
                 # agent server renders into the system prompt.
-                app.run(headless=args.headless)
+                try:
+                    app.run(headless=args.headless)
+                except Exception:
+                    _write_tui_crash(args.agent, traceback.format_exc())
+                    raise
+                finally:
+                    # **The shell inherits the console's pending input.**  A
+                    # terminal's answer to a Textual query — cursor position,
+                    # device attributes, colours — still queued when the window
+                    # exits is read by the shell as typed text; that is the
+                    # wall of escape sequences on the command line after a
+                    # crash.  Drain it while the window is gone and before the
+                    # shell gets the console back.  A headless run has no
+                    # window and no such queue to drain.
+                    if not args.headless:
+                        flush_console_input()
     except AgentInUse as exc:
         print(f"slife2: {exc}", file=sys.stderr)
         return 2
