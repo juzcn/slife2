@@ -2636,6 +2636,31 @@ def post_for(config: Config, agent: str) -> PostSettings | None:
     return profile.posts.get(agent)
 
 
+def post_refusal(config: Config, agent: str) -> str | None:
+    """Why `slife2 run` may not start *agent*, or None when it may.
+
+    **An org profile is a membership.**  A top-level agent absent from its
+    `posts:` would run with no charter — no principal, no approval rules, and
+    no standing to approve for anyone — which is a misconfiguration rather
+    than a lesser mode.  A classic profile has no posts and starts any name,
+    exactly as before.  A subagent is not a post and never asks this.
+
+    The sentence names the active profile and the posts it does have, because
+    the fix is either adding the post or starting under a classic profile.
+    """
+    if organization_mode(config) != "org":
+        return None
+    if post_for(config, agent) is not None:
+        return None
+    profile = active_profile(config)
+    posts = profile.posts if profile is not None else {}
+    known = ", ".join(sorted(posts)) or "(none)"
+    return (
+        f"organization profile {config.organization.active!r} is an org, and "
+        f"{agent!r} is not one of its posts (known: {known})"
+    )
+
+
 #: The default shift when WSL2's mirrored networking shares loopback with
 #: Windows.  Windows is the native side and keeps the documented ports; the WSL
 #: instance moves, because mirrored mode is the one configuration where the two

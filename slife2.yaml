@@ -329,7 +329,8 @@ agent:
 # classic profile is the same thing when this section is absent.  Posts are
 # keyed by agent name; an approval class is `machine` (a machine-staffed post
 # may decide) or `human` (a person at the approver's post must sign), and a
-# class nobody writes takes the default.
+# class nobody writes takes the default.  In an `org` profile, an agent whose
+# name is not a post refuses to start (`slife2 run`); classic is unaffected.
 organization:
   active: dev
   profiles:
@@ -339,16 +340,16 @@ organization:
       mode: org
       posts:
         team-lead:
-          description: 工程团队负责人，拥有合并决定
+          description: 工程团队负责人：负责验收、组织交叉验证、准备合并材料并提请人签署；不代替 reviewer 出审查结论
           approvals:
             default: human
             dependency: machine
             merge: human
         coder:
-          description: 实现改动，提交 patch 供 review
+          description: 实现改动并自测；按 must-fix 修复并附证据，提交 patch 供 review
           principal: team-lead
         reviewer:
-          description: 审查 patch、测试与截图
+          description: 独立审查 patch、测试与截图，出具 approve / approve-with-nits / reject 与 must-fix 定级
           principal: team-lead
 
 # A2UI: the catalog the model draws interactive surfaces with.  `terminal` is

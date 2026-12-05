@@ -91,6 +91,7 @@ from slife2.libs.host.config import (
     apply_org,
     find_config_path,
     load,
+    post_refusal,
 )
 from slife2.libs.host.paths import (
     add_data_dir_argument,
@@ -1209,6 +1210,23 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+
+        # **An org profile is a membership, not a label.**  The name this
+        # command is about to claim is checked against this home's active
+        # profile before anything is claimed or started: a name with no post
+        # would run with no charter, no principal and no approval rules, which
+        # is a misconfiguration rather than a lesser mode.  Only `run` starts
+        # an agent; `probe` asks one that already exists.
+        if args.command == _RUN:
+            refusal = post_refusal(config, args.agent)
+            if refusal:
+                print(
+                    f"slife2: {refusal}\n"
+                    f"  Add the post to {config_path}, or start under a classic "
+                    f"profile.",
+                    file=sys.stderr,
+                )
+                return 2
 
         # **`status`, `down` and `logs` run before the model is resolved.**
         # They are what an operator runs to recover from a stale `default:`;

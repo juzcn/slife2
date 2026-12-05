@@ -580,7 +580,9 @@ releases if the holder dies; there is no stale-lock protocol.
 profile may name a `posts:` entry for the agent; the entry's description is the
 card's and the prompt's, its principal is the post to delegate to, and its
 `approvals` maps an action class to `machine` or `human`. The charter is per
-home and per post; a name absent from the active profile has no charter.
+home and per post; a name absent from the active profile has no charter, and
+an `org` profile refuses to start it — `slife2 run` stops before the name is
+claimed. A `classic` profile has no posts and starts any name.
 **Staffing is a fact, not a setting**: `staffing_of` reads the claim and answers
 `attended`, `unattended` or `unknown`, and the prompt, card and approval path
 share that one reader. **A subagent is not a post**: it keeps `subagent.j2`, has
@@ -2706,8 +2708,10 @@ post has a required `description`, an optional `principal`, and `approvals:
 writes takes the default (`human` when no default is written). `active:`
 selects a profile; `--org NAME` overrides it through the environment for one
 run, cannot enable a profile the file lacks, and is refused when the a2a or
-agent server was not started by this command. The active profile's `mesh`
-overrides `peer_agent.org/unit` for the remote network only; the subagent
+agent server was not started by this command. An `org` profile is a
+membership: `slife2 run` refuses to start an agent whose name is not one of
+its `posts:`; `--org classic` is the explicit way back. The active profile's
+`mesh` overrides `peer_agent.org/unit` for the remote network only; the subagent
 network's unit stays the agent's name. The section is read per call by its
 readers.
 

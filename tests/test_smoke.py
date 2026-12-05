@@ -124,6 +124,50 @@ def test_a_missing_config_is_reported_not_raised(tmp_path, capsys) -> None:
     assert str(tmp_path) in told
 
 
+#: An org profile with one post — and no `nope` in it.
+ORG_WITH_ONE_POST = """\
+providers:
+  default: local/small
+  local:
+    api: openai-completions
+    base_url: https://example.test/v1
+    api_key: none
+    models:
+      - model: small
+        context_window: 2000
+        max_tokens: 400
+embeddings:
+  providers:
+    local:
+      base_url: http://127.0.0.1:17347/v1
+      model: small-emb
+organization:
+  active: dev
+  profiles:
+    dev:
+      mode: org
+      posts:
+        coder:
+          description: implements
+"""
+
+
+def test_an_org_profile_refuses_a_name_without_a_post(tmp_path, capsys) -> None:
+    """**An org profile is a membership, and the gate is the start.**
+
+    Nothing is claimed and no server is ensured for a name the active profile
+    does not list: the sentence names the profile and the posts it does have.
+    """
+    (tmp_path / "slife2.yaml").write_text(ORG_WITH_ONE_POST, encoding="utf-8")
+
+    code = main(["--data-dir", str(tmp_path), "--agent", "nope"])
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "not one of its posts" in err
+    assert "coder" in err
+
+
 def test_help_exits_cleanly(capsys) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["--help"])
@@ -185,6 +229,22 @@ def test_a_recovery_command_does_not_resolve_the_default_model(
 
     assert main([command]) == 0
     assert ran == [command]
+
+
+def test_the_org_post_gate_is_run_only(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`status` is not an agent start, so a name with no post must not stop it.
+
+    The default name is `slife2`, which this org does not list; a gate applied
+    to every command would refuse the operator command that inspects the stack.
+    """
+    (tmp_path / "slife2.yaml").write_text(ORG_WITH_ONE_POST, encoding="utf-8")
+    ran: list[str] = []
+    monkeypatch.setattr(slife2, "_status", lambda *args, **kwargs: ran.append("status") or 0)
+
+    assert main(["status", "--data-dir", str(tmp_path)]) == 0
+    assert ran == ["status"]
 
 
 def test_probe_prints_the_task_reply_and_names_the_task(

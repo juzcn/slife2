@@ -37,6 +37,7 @@ from slife2.libs.host.config import (
     net_settings,
     organization_mode,
     post_for,
+    post_refusal,
     resolve_secret,
 )
 from slife2.libs.host.paths import DATA_ENV_VAR
@@ -2801,6 +2802,46 @@ def test_no_organization_section_is_the_built_in_classic_profile(tmp_path) -> No
     assert active_profile(config) is None
     assert post_for(config, "finance") is None
     assert (config.peer_agent.org, config.peer_agent.unit) == ("default", "default")
+
+
+def test_an_org_profile_refuses_a_name_without_a_post(tmp_path) -> None:
+    """**An org profile is a membership.**  A name with no post is refused at
+    start, and the sentence names the posts the profile does have."""
+    config = load(write(tmp_path, A_ORGANIZATION))
+
+    assert post_refusal(config, "finance") is None
+    refusal = post_refusal(config, "janitor")
+    assert refusal is not None
+    assert "'acme'" in refusal
+    assert "'janitor'" in refusal
+    assert "finance" in refusal
+
+
+def test_a_classic_profile_has_no_post_gate(tmp_path) -> None:
+    """Classic keeps today's behavior: any name starts, no charter is asked for."""
+    config = load(write(tmp_path, ""))
+
+    assert post_refusal(config, "janitor") is None
+
+
+def test_an_org_profile_with_no_posts_names_none(tmp_path) -> None:
+    """An org whose `posts:` is empty refuses every name, and says so."""
+    config = load(
+        write(
+            tmp_path,
+            """
+organization:
+  active: empty
+  profiles:
+    empty:
+      mode: org
+""",
+        )
+    )
+
+    refusal = post_refusal(config, "anyone")
+    assert refusal is not None
+    assert "(none)" in refusal
 
 
 def test_a_classic_profile_refuses_posts(tmp_path) -> None:
