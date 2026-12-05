@@ -127,8 +127,9 @@ follows the release: when the shipped copy changes, your current file is renamed
 to `slife2-deprecated.yaml` and the shipped one takes its place. What the
 installer installs is read from the **shipped** `slife2.yaml` and `machine.yaml`,
 never your home's file: an upgrade does not depend on your edits. The machine
-config is seeded only when it is absent; an existing one is never overwritten,
-because it is the operator's one file for the machine.
+config follows the release too: when the shipped copy changes, your current
+file is renamed to `machine-deprecated.yaml` and the shipped one takes its
+place.
 
 From a source checkout, run the installer there:
 
@@ -505,8 +506,8 @@ built-in defaults.
 
 When an upgrade brings a changed `slife2.yaml`, the installer renames the old
 one to `slife2-deprecated.yaml` and installs the shipped one. slife2 reads only
-`slife2.yaml`. `machine.yaml` is seeded only when absent and is never renamed or
-overwritten: it is the operator's.
+`slife2.yaml`. `machine.yaml` follows the release the same way: a changed
+shipped copy replaces the live one, which is kept as `machine-deprecated.yaml`.
 
 `AGENTS.md` sits beside the configuration and is required as well. It is the
 model's guide to its tools, included in the system prompt every conversation

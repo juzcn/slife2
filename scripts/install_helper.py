@@ -4,9 +4,9 @@
 model's guide (`AGENTS.md`) and the bundled `skills/` and `jobs/` where slife2
 will read them, with **three update rules**: `slife2.yaml` follows the release —
 a changed shipped copy replaces the live one, which is renamed to
-`slife2-deprecated.yaml` — while `AGENTS.md`, `skills/` and `jobs/` are the
-system's delivery and a reinstall replaces them, and `machine.yaml` is seeded
-**only when absent** because it is the operator's one file for the machine.
+`slife2-deprecated.yaml` — and `machine.yaml` follows the release the same way,
+its previous copy kept as `machine-deprecated.yaml` — while `AGENTS.md`,
+`skills/` and `jobs/` are the system's delivery and a reinstall replaces them.
 `AGENTS.md` is the model's guide: a person may read it in the home, but editing
 it is not supported and there is no reference copy to merge.
 `require` reads the *shipped* configuration with the project's own loader
@@ -43,6 +43,9 @@ CONFIG_NAME = "slife2.yaml"
 #: A home's `slife2.yaml` must not carry its sections, so the installer seeds it
 #: beside the machine's own root rather than into the (possibly separate) home.
 MACHINE_NAME = "machine.yaml"
+#: Where the live machine file is kept when the shipped one replaces it.  Like
+#: `slife2-deprecated.yaml`, a name slife2 never reads.
+MACHINE_DEPRECATED_NAME = "machine-deprecated.yaml"
 #: `slife2.libs.host.paths.MACHINE_ENV_VAR`, repeated because `seed` is
 #: stdlib-only and runs before the package is importable.
 MACHINE_ENV_VAR = "SLIFE2_MACHINE_CONFIG"
@@ -279,15 +282,15 @@ def machine_config_path() -> Path:
 
 
 def _seed_machine(source: Path, dry_run: bool) -> int:
-    """Place the shipped `machine.yaml` at the machine root, **only if absent**.
+    """Place the shipped `machine.yaml`, keeping the previous one beside it.
 
-    **The machine file is the operator's, not the release's.**  A reinstall
-    replaces the home's `slife2.yaml` because that is the system's document; the
-    machine's one set of endpoints, broker and tunnel is an operator decision
-    (credentials, a global broker, a port conflict), so an existing file is left
-    alone and never deprecated.  A missing one is created from the shipped
-    template, which is what makes a fresh install work without a second file to
-    copy by hand.
+    **The machine file follows the release like `slife2.yaml`.**  It is the
+    machine-level declaration, and the release is its source: a changed live
+    file is renamed to `machine-deprecated.yaml` and the shipped one takes its
+    place.  The deprecated name is one slife2 never reads, so the operator can
+    consult what the previous release said.  The file is seeded beside the
+    machine root (`~/.slife2`, or wherever `SLIFE2_MACHINE_CONFIG` points), not
+    into the home — one machine has one such file.
     """
     shipped = source.parent / MACHINE_NAME
     if not shipped.is_file():
@@ -298,38 +301,27 @@ def _seed_machine(source: Path, dry_run: bool) -> int:
         )
         return 0
     live = machine_config_path()
-    if live.exists():
-        _say(f"{MACHINE_NAME}: {live} exists; left alone.")
-        return 0
-    if dry_run:
-        _say(f"{MACHINE_NAME}: would create {live} from the shipped template.")
-        return 0
-    try:
-        live.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(shipped, live)
-    except OSError as exc:
-        print(
-            f"{MACHINE_NAME}: {exc}\n"
-            "  the install continues; the machine config was not written, so "
-            "slife2 runs on the built-in endpoints until you create it.",
-            file=sys.stderr,
-        )
-        return 0
-    _say(f"{MACHINE_NAME}: created {live} from the shipped template.")
-    return 0
+    return _seed_file(
+        shipped,
+        live.parent,
+        name=MACHINE_NAME,
+        deprecated_name=MACHINE_DEPRECATED_NAME,
+        label=MACHINE_NAME,
+        dry_run=dry_run,
+    )
 
 
 def seed(source: Path, home: Path, dry_run: bool) -> int:
     """Place the shipped documents, the machine config, and the bundled trees.
 
-    One step, the same source root, and **two update rules in it**: `slife2.yaml`
-    follows the release — the shipped copy replaces a differing live one, which
-    is renamed to `slife2-deprecated.yaml` — while `AGENTS.md`, `skills/` and
-    `jobs/` are the system's delivery and are copied over the home with files of
-    the same name replaced.  `machine.yaml` is seeded **only when absent**: it
-    is the operator's one file for the machine, not a per-release document.  A
-    checkout whose home is the checkout itself is a no-op for the home's files;
-    the machine file is still seeded beside `~/.slife2` when it has none.
+    One step, the same source root, and **three update rules in it**:
+    `slife2.yaml` follows the release — the shipped copy replaces a differing
+    live one, which is renamed to `slife2-deprecated.yaml` — `machine.yaml`
+    follows it the same way, with the previous copy kept as
+    `machine-deprecated.yaml`, while `AGENTS.md`, `skills/` and `jobs/` are the
+    system's delivery and are copied over the home with files of the same name
+    replaced.  A checkout whose home is the checkout itself is a no-op for the
+    home's files; the machine file is still seeded beside `~/.slife2`.
     """
     code = _seed_file(
         source,
