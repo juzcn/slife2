@@ -276,6 +276,7 @@ Options:
 | `--model PROVIDER/MODEL` | Start on this model. A bare provider selects its first model. Default: the configuration's `default`. `run` only. |
 | `--url URL` | Connect the window to an agent server at `URL`. |
 | `--a2a-broker HOST:PORT` | Use this broker for the peer-agent network for this run. It overrides `peer_agent.broker` only, never the subagent network's broker. It cannot enable a network with no `peer_agent:` section, and it is refused when the A2A server is already running on another broker. |
+| `--org NAME` | Use this organization profile for this run instead of `organization.active`. It cannot enable a profile the file lacks, and it is refused when the a2a or agent server was already started by another command. |
 | `--keep-servers` | Leave the shared servers running after this instance exits. |
 | `--headless` | Run the same window, servers, connections, and turns without a display. The agent remains reachable on the peer network. Exit with Ctrl+C. |
 | `--lang {en,zh}` | Set the window's language. Without the flag, it is detected from the operating system. |
@@ -521,6 +522,7 @@ is a `${VAR}` reference resolved at runtime.
 | `agent-task:` | `max_running`, the number of background tasks per agent. |
 | `subagent:` | `max_running`, and the broker and `org` for the local subagent network. |
 | `peer_agent:` | The remote peer-agent network. |
+| `organization:` | Organization profiles: the active profile, its optional mesh namespace, and its posts with their description, principal and approval rules. |
 | `tool_load:` | The loaded-tool cap, and the tools that start loaded and are never evicted. |
 | `tool_result:` | Size budget for a single tool result, in UTF-8 bytes. |
 | `servers:` | Address and port of each plugin server. Defaults are used when absent. |
@@ -683,7 +685,7 @@ schema and stripped before dispatch.
 |---|---|
 | `_timeout` | Seconds for this call, overriding the tool's default. Any value that is not a positive finite number — `0`, a negative, text — fails the call; it is never read as "no limit" or as the default. A tool with its own `timeout` argument enforces it itself. |
 | `_async` | Run the call in the background. The model receives a `task_id`; the result arrives with an `[AgentToolResult:{…}]` marker on the `async-tool:<tool>` channel. `check_async` reports the state; `cancel_async` abandons it. An agent task is one turn: its prompt tells the model not to use `_async` or start another task. |
-| `_approve` | Ask the user before running. The terminal draws an inline row (`y` approves, `n` or `Esc` denies) and answers with `answer_approval`. If the channel has no person behind it, the call runs without asking. A caller that can answer says so with `watched=true`. |
+| `_approve` | Ask before running. `true` asks the local window; in an `org` organization profile a post name delegates, or `{"post": ..., "class": ...}` names the action's class. The approver's charter decides: a `machine` class may be answered by a machine-staffed post, a `human` class is signed by a person at the approver's terminal, and a headless post cannot sign it. The terminal draws an inline row (`y` approves, `n` or `Esc` denies) and answers with `answer_approval`. If the channel has no person behind it, the call runs without asking. A caller that can answer says so with `watched=true`. |
 
 #### Skills and commands
 
@@ -948,6 +950,14 @@ section. A task's `timezone` is an IANA name; leaving it out uses the machine's
 current clock, which does not follow a daylight-saving change.
 
 ### Peer agents
+
+In an `organization:` profile with `mode: org`, a **post** is an agent name with
+a description, an optional principal, and approval classes. `_approve` may name
+the principal post and a class; the approver's charter decides whether a machine
+may answer or a person must sign. `peer_agent_list` rows carry each post's
+description and staffing (`attended` / `unattended`). A profile with no section is
+the built-in classic profile: no posts, no mesh override, and no change from the
+behavior this manual describes elsewhere.
 
 An agent's peers are other agents, reached over the published A2A-over-MQTT
 profile (0.1, over A2A v1.0.0). A person writes `peer_agent:` in `slife2.yaml`;

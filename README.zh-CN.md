@@ -219,6 +219,7 @@ Commands:
 | `--model PROVIDER/MODEL` | 以该模型启动。只写 provider 时选它的第一个模型。默认使用配置的 `default`。仅 `run`。 |
 | `--url URL` | 把窗口连接到 `URL` 处的 agent server。 |
 | `--a2a-broker HOST:PORT` | 本次运行中，peer-agent 网络使用这个 broker。它只覆盖 `peer_agent.broker`，绝不覆盖 subagent 网络的 broker。它不能启用一个没有 `peer_agent:` 节的网络；当 A2A server 已在另一个 broker 上运行时，它会被拒绝。 |
+| `--org NAME` | 本次运行使用这个组织 profile，而不是 `organization.active`。它不能启用文件里没有的 profile；当 a2a 或 agent server 已由另一个命令启动时，它会被拒绝。 |
 | `--keep-servers` | 本实例退出后保留共享 server。 |
 | `--headless` | 在没有显示的情况下运行同一个窗口、server、连接和轮次。agent 仍可在 peer 网络上访问。按 Ctrl+C 退出。 |
 | `--lang {en,zh}` | 设置窗口语言。不带该参数时从操作系统检测。 |
@@ -368,6 +369,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `agent-task:` | `max_running`，每个 agent 的后台任务数。 |
 | `subagent:` | `max_running`，以及本地 subagent 网络的 broker 和 `org`。 |
 | `peer_agent:` | 远端 peer-agent 网络。 |
+| `organization:` | 组织 profile：active profile、可选的 mesh 命名空间，以及岗位的 description、principal 和审批规则。 |
 | `tool_load:` | 已加载工具的上限，以及启动即加载且永不被逐出的工具。 |
 | `tool_result:` | 单个工具结果的大小预算，单位为 UTF-8 字节。 |
 | `servers:` | 每个插件 server 的地址和端口。缺省时使用默认值。 |
@@ -474,7 +476,7 @@ hub 提供四个集合级工具：
 |---|---|
 | `_timeout` | 本次调用的秒数，覆盖工具的默认值。任何不是正有限数的值——`0`、负数、文本——都会使调用失败；它绝不会被读作“不限时”或“默认值”。自带 `timeout` 参数的工具会自己执行该超时。 |
 | `_async` | 在后台运行调用。模型会收到一个 `task_id`；结果带着 `[AgentToolResult:{…}]` marker 从 `async-tool:<tool>` channel 到达。`check_async` 报告状态；`cancel_async` 放弃它。agent task 只有一轮：它的 prompt 告诉模型不要使用 `_async` 或启动另一个任务。 |
-| `_approve` | 运行前询问用户。终端会画出一行内联提示（`y` 批准，`n` 或 `Esc` 拒绝），并用 `answer_approval` 回答。如果 channel 背后没有人，调用会直接运行而不询问。能够回答的调用方用 `watched=true` 声明这一点。 |
+| `_approve` | 运行前询问。`true` 询问本地窗口；在 `org` 组织 profile 中，岗位名表示委托，`{"post": ..., "class": ...}` 还声明动作的类别。审批岗位的章程决定：`machine` 类别可以由机岗裁决，`human` 类别必须由有人值守的岗位在终端签名，headless 岗位不能签。终端会画出一行内联提示（`y` 批准，`n` 或 `Esc` 拒绝），并用 `answer_approval` 回答。如果 channel 背后没有人，调用会直接运行而不询问。能够回答的调用方用 `watched=true` 声明这一点。 |
 
 #### skill 与命令
 
@@ -629,6 +631,8 @@ agent-task:
 账本是 `<data>/agents/<agent>/schedule.db`。没有配置节。任务的 `timezone` 是 IANA 名称；省略时使用机器当前的时钟，它不跟随夏令时的变化。
 
 ### Peer agent
+
+在 `mode: org` 的 `organization:` profile 中，**岗位**是一个 agent 名，带 description、可选的 principal 和审批类别。`_approve` 可以指定 principal 岗位和类别；审批岗位的章程决定这次是机器裁决还是必须由人签名。`peer_agent_list` 的每一行带上岗位的 description 和 staffing（`attended` / `unattended`）。没有该节时是内置的 classic profile：没有岗位、没有 mesh 覆盖，行为与本手册其他部分完全相同。
 
 agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1，基于 A2A v1.0.0）访问。人在 `slife2.yaml` 中写入 `peer_agent:`；模型看到 `peer_agent_*` 工具，而协议名不会出现在它读到的任何内容中。
 
