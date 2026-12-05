@@ -102,27 +102,12 @@ SLIFE2 的"计划模式"几乎没有模式：没有开关、没有状态机，�
 
 ## 十一、组织模式：岗位、值守和两层审批
 
-组织模式把 Agent 之间的 peer 关系提升为组织：**岗位是一个 agent 身份加它在 home 里的章程**——description、principal（超出自己权限时找哪个岗位）和 approvals（每个动作类别 `machine` 或 `human`）。它是 opt-in 的：没有 `organization:` 段就是内置的 classic profile，行为与本文件其他部分完全相同。
+组织模式把 Agent 之间的 peer 关系提升为组织：**岗位是一个 agent 身份加它在 home 里的章程**——description、principal 和 approvals（`machine` / `human`）。它是 opt-in 的：没有 `organization:` 段就是内置的 classic profile，行为与本文件其他部分完全相同。
 
-- **同一岗位，两种值守。** `slife2 --agent finance` 是一个人坐在窗口前；`slife2 --agent finance --headless` 是同一条窗口、同一个身份、同一套 turn，只是没有人。岗位的记忆（turn log、plan、cabinet、已加载工具集）跟着名字走，所以换班不换地址，岗位比人活得久。
-- **审批找岗位，不找人。** `_approve` 可以是 `true`（本地窗口）、`"ceo"`（委托给岗位）或 `{"post": "ceo", "class": "payment"}`（带类别）。审批请求是一条私有的 A2A task：发起方的调用挂起，审批岗位按自己的章程裁决；`machine` 类别可以由机岗答，`human` 类别必须由有人值守的岗位在终端签名。有效级别只升不降：发起方可以要求人签，审批方能升级，谁都不能把 human 降成 machine。
-- **签名是人的，不是模型的。** `human` 类别由审批岗位的窗口画出签名行，人在终端 `y`/`n`；harness 在答复时读该岗位的 claim，headless 或无人值守的岗位拒绝签名，模型自己的 `task_response` 也不能替人签。
-- **换班和缺席有持久化。** 审批请求在 `submitted` 之前写进 `agents/<name>/a2a-inbox.db`；重启后，有人值守的岗位重新收到待签的请求。组织 profile 的 MQTT 会话是持久的（`clean_start=false` 加一天过期），岗位不在时 broker 会替它排队，回来再送。
-- **组织图是可读的。** `peer_agent_list` 的每一行带岗位的 description 和 staffing（`attended` / `unattended`）；group 是团队，subagent 是岗位自己的班子。多个组织用 `organization.profiles` + `active` 配置，`--org NAME` 为一次运行选择；不同信任域的组织应该分 home，因为 profile 共享同一个岗位的记忆。
-
-```yaml
-organization:
-  active: acme
-  profiles:
-    acme:
-      mode: org
-      mesh: {org: acme, unit: ops}
-      posts:
-        finance:
-          description: 费用审核与报销
-          principal: ceo
-          approvals: {default: human, expense: machine}
-```
+- **同一岗位，两种值守。** `--agent finance` 是人坐在窗口前，`--headless` 是同一条窗口、同一个身份、同一套 turn，只是没有人；岗位的记忆跟着名字走，换班不换地址。
+- **审批找岗位，不找人。** `_approve` 可以指定岗位和类别；审批请求是一条私有的 A2A task，发起方的调用挂起，审批岗位按自己的章程裁决——`machine` 可机签，`human` 必须由有人值守的岗位在终端签名，headless 签不了，模型也不能替人签；级别只升不降。
+- **换班和缺席有持久化。** 审批请求在 `submitted` 前写进岗位的 inbox，重启后重新提供；org profile 的 MQTT 会话是持久的，岗位不在时 broker 替它排队。
+- **组织图可读。** `peer_agent_list` 的每一行带 description 和 staffing；group 是团队，subagent 是岗位自己的班子；多个组织用 `organization.profiles` + `active` 或 `--org` 选择，不同信任域分 home。
 
 ---
 
