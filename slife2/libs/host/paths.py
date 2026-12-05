@@ -286,6 +286,25 @@ def runtime_dir() -> Path:
     return _made(path, "the runtime directory", RUNTIME_ENV_VAR)
 
 
+#: The environment variable naming the machine-level config file.  The suite
+#: sets it so a test never reads the developer's machine; an operator sets it
+#: only to move the file.
+MACHINE_ENV_VAR = "SLIFE2_MACHINE_CONFIG"
+
+
+def machine_config_path() -> Path:
+    """The machine config: one file for the plugin endpoints and the one tunnel.
+
+    **Not under a home**, because the plugins are one set per machine
+    (`slife2.libs.host.launcher._reuse` shares them by endpoint): `servers:`,
+    `file-tunnel:` and `wsl_port_offset` are facts about the machine, and a copy
+    per home is the disagreement the split exists to prevent.  A missing file is
+    the built-in defaults; this never creates it.
+    """
+    override = os.environ.get(MACHINE_ENV_VAR)
+    return Path(override) if override else Path.home() / ".slife2" / "machine.yaml"
+
+
 #: The data directory the files being resolved belong to, when a call named one.
 #:
 #: A context variable rather than an argument, because it has to reach code that

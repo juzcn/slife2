@@ -108,6 +108,7 @@ include = [
     "/LICENSE",
     "/pyproject.toml",
     "/slife2.yaml",
+    "/machine.yaml",
     "/AGENTS.md",
 ]
 

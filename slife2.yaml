@@ -1,7 +1,10 @@
-# slife2.yaml — the machine's configuration.
+# slife2.yaml — one home's configuration.
 #
-# One file, read by the launcher and every server. `${VAR}` resolves from the
-# environment, then credstore. User-level settings come first; ports follow.
+# The machine-level sections — `servers:`, `file-tunnel:`, `wsl_port_offset:`
+# and the local `broker:` — live in `~/.slife2/machine.yaml` (or the file
+# `SLIFE2_MACHINE_CONFIG` names), because the plugins are one set per machine.
+# Everything here is read by the launcher and every server. `${VAR}` resolves
+# from the environment, then credstore.
 
 # Chat providers and their models; `default` picks one, every model states
 # `context_window`.
@@ -110,20 +113,6 @@ media:
           voice: longanhuan_v3.6
         - model: qwen-audio-3.0-asr-flash
           kind: asr
-
-# The public-URL provider for local files; `default` picks the one in use.
-file-tunnel:
-  default: cloudflare
-  providers:
-    ngrok:
-      token: ${NGROK_AUTHTOKEN}
-    localhost.run:
-      host: localhost.run
-      user: nokey
-      remote_port: 80
-    cloudflare:
-      # http2 avoids QUIC failures behind a proxy or TUN adapter.
-      protocol: http2
 
 # External MCP servers; tools arrive as `{name}__{tool}`.
 mcp:
@@ -371,15 +360,13 @@ context:
 agent-task:
   max_running: 4
 
-# Subagents and their local broker.
+# Subagents' local network.  Its broker and provider are the machine's
+# (`broker:` in machine.yaml); one local broker serves every home here.
 subagent:
   max_running: 32
-  provider: mosquitto
-  broker:
-    host: localhost
-    port: 1883
 
-# The peer-agent network; `broker` defaults to the subagent network's.
+# The peer-agent network; its broker is its own and may be global.  Left out,
+# it defaults to the machine's local broker.
 peer_agent:
   provider: mosquitto
   # broker: {host: localhost, port: 1883}
@@ -418,31 +405,3 @@ tool_load:
 # Size budget for one tool result, in UTF-8 bytes (minimum 2048).
 tool_result:
   bytes: 32768
-
-# WSL2 mirrored-networking port shift; 0 disables it.
-wsl_port_offset: 100
-
-# One process per entry, at 127.0.0.1:<port>/mcp.
-servers:
-  openai-completions: {port: 24001}
-  anthropic-messages: {port: 24002}
-  openai-responses: {port: 24003}
-  embeddings: {port: 24004}
-  agent: {port: 24000}
-  context: {port: 24010}
-  toolhub: {port: 24020}
-  mcp-tools: {port: 24033}
-  restapi-tools: {port: 24034}
-  cli-server: {port: 24032}
-  skills-server: {port: 24031}
-  job-server: {port: 24042}
-  wechat: {port: 24030}
-  cabinet: {port: 24035}
-  tui: {port: 24005}
-  schedule: {port: 24039}
-  peer-agent: {port: 24040}
-  subagent: {port: 24041}
-  media: {port: 24036}
-  file-tunnel: {port: 24038}
-  agent-task: {port: 24037}
-  a2ui: {port: 24043}

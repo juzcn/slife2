@@ -125,7 +125,7 @@ from slife2.libs.host.model_config import (
     ModelConfig,
     load_model,
 )
-from slife2.libs.host.paths import home
+from slife2.libs.host.paths import home, machine_config_path
 from slife2.libs.host.section import (
     Check,
     Field,
@@ -1456,9 +1456,9 @@ class SubagentSettings:
     What is left is what the *machine* has an opinion about.
     """
 
-    #: Where a subagent's network is, from the same section — the broker, and an
-    #: `org` to override the default one, read through `_MESH_FIELDS` because a
-    #: section holding a network should not spell its keys a second way.
+    #: Where a subagent's network is, from the same section — an `org` to
+    #: override the default one, read through the same mesh field readers; the
+    #: broker itself is the machine's (`broker:` in the machine config).
     #: **`configured` here is this section's presence**, which is what makes a
     #: machine with no `subagent:` a machine whose subagents are not reachable —
     #: the same shape `peer_agent:` has, one section up.
@@ -2152,8 +2152,8 @@ class FileTunnelSettings:
         return {key: resolve_deferred(value) for key, value in found.items()}
 
 
-#: The one broker implementation this build speaks to.  Both mesh sections
-#: accept a `provider:` key and refuse any other written name (`_MESH_FIELDS`);
+#: The one broker implementation this build speaks to.  The remote section
+#: accepts a `provider:` key and refuses any other written name; the local one
 #: the plugin's own `MOSQUITTO` is the same word on the serving side, and
 #: neither imports the other — a host module must not pull in a server.
 _BROKER_PROVIDER = "mosquitto"
@@ -2184,8 +2184,8 @@ class A2ASettings:
     anything else is a `ConfigError` at load.  **The key is a constraint rather
     than a setting**: the name is validated and not stored, because there is
     nothing downstream for it to select.  Adding a provider is a second accepted
-    name in `_MESH_FIELDS` and a driver in `slife2/a2a/`; it is not a config
-    value.
+    name in the mesh field readers and a driver in `slife2/a2a/`; it is not a
+    config value.
     """
 
     #: Whether the operator wrote the section.  Not a field in the file — it is
@@ -2902,15 +2902,8 @@ def _config_file(path: Path, missing: str) -> Path:
     return path
 
 
-def load(explicit: str | Path | None = None) -> Config:
-    """Load the config a home runs on.
-
-    A missing file is a `ConfigError` — there is no built-in configuration to
-    fall back to (SDD Appendix C) — and so is one that cannot be read or does
-    not hold a mapping.
-    """
-    path = find_config_path(explicit)
-
+def _read_mapping_file(path: Path, *, missing_ok: bool = False) -> dict[str, Any]:
+    """One config file's top-level mapping, or `{}` for an absent optional one."""
     yaml = YAML(typ="safe")
     try:
         # **Only a null document is an empty one.**  `load(...) or {}` also
@@ -2919,6 +2912,10 @@ def load(explicit: str | Path | None = None) -> Config:
         # "providers: needs at least one provider", which blames a section for
         # a file that has none.
         document = yaml.load(path)
+    except FileNotFoundError as exc:
+        if missing_ok:
+            return {}
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
     except (YAMLError, OSError) as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
     raw = {} if document is None else document
@@ -2926,46 +2923,92 @@ def load(explicit: str | Path | None = None) -> Config:
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: expected a mapping at the top level")
 
-    return _build(raw, config_dir=path.parent, source=path)
+    return raw
 
 
-#: What each file looked like when it was last read: by path, `((mtime_ns, size),
-#: config)`.
+def load(explicit: str | Path | None = None) -> Config:
+    """Load the config a home runs on, with the machine config beside it.
+
+    A home's file is required; the machine file is optional (its absent
+    defaults are the built-in endpoints).  The two become one `Config`: a
+    reader asks `config.server(...)` without knowing which file the address
+    came from, while **ownership** stays split — a home file that writes a
+    machine-level section is refused (SDD §11.1).
+    """
+    path = find_config_path(explicit)
+    raw = _read_mapping_file(path)
+    machine_path = machine_config_path()
+    machine_raw = _read_mapping_file(machine_path, missing_ok=True)
+    return _build(
+        raw,
+        config_dir=path.parent,
+        source=path,
+        machine_raw=machine_raw,
+        machine_source=machine_path,
+    )
+
+
+#: One file's `(mtime_ns, size)`, or None for an absent optional file.
+_Stamp = tuple[int, int] | None
+
+
+def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
+    """What *path* looked like, or the refusal a failed stat is."""
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        if missing_ok:
+            return None
+        raise ConfigError(f"cannot read {path}: no such file") from None
+    except OSError as exc:
+        # A stat that failed is not a file that changed.  Reading it as one
+        # would hand a fresh `Config` to a caller whose whole staleness test is
+        # object identity, so the edit would look like it never happened
+        # (SDD Appendix C).  `load` reports an unreadable file the same way.
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+#: What each pair of files looked like when it was read: by canonical
+#: `(home file, machine file)`, `((home stamp, machine stamp), config)`.
 #:
-#: **One entry per file, and not one slot, because a process serves more than one
-#: home.**  `find_config_path` resolves in the caller's home, so a daemon shared
-#: by two data directories reads two `slife2.yaml` — and one slot would thrash
-#: between them.  Thrashing is not merely wasteful here: the whole staleness test
-#: a reader makes is `config is not self._config`, so a cache that answered with
-#: a fresh object on every alternation would look to `LiveProviders`, and to
-#: every conversation, like a config that is edited between calls — rebuilding the
-#: provider table, its cached SDK clients, and the model a new conversation starts
-#: on, every single turn.
+#: **One entry per pair, and not one slot, because a process serves more than
+#: one home.**  `find_config_path` resolves in the caller's home, so a daemon
+#: shared by two data directories reads two `slife2.yaml` — and one slot would
+#: thrash between them.  Thrashing is not merely wasteful here: the whole
+#: staleness test a reader makes is `config is not self._config`, so a cache
+#: that answered with a fresh object on every alternation would look to
+#: `LiveProviders`, and to every conversation, like a config that is edited
+#: between calls — rebuilding the provider table, its cached SDK clients, and
+#: the model a new conversation starts on, every single turn.
 #:
-#: There is no "no file" slot, because there is no config-less state to cache:
-#: `load_cached` refuses a home without its file exactly as `load` does.
-_latest: dict[Path, tuple[tuple[int, int], Config]] = {}
+#: **The machine file is in the stamp too.**  It is optional (a missing one is
+#: the built-in endpoints), but editing it changes `config.server(...)`, the
+#: tunnel and the broker for every home — so a home's cached object must be
+#: rebuilt when it changes, or a shared plugin would keep serving the old
+#: address until restart.
+_latest: dict[tuple[Path, Path], tuple[tuple[_Stamp, _Stamp], Config]] = {}
 
 
 def load_cached(explicit: str | Path | None = None) -> Config:
-    """`load`, re-reading the file only when it changed since the last call.
+    """`load`, re-reading the files only when one changed since the last call.
 
     **Identity is the staleness test, and that is the whole point.**  While the
-    file is untouched this hands back the *same* `Config` object, so a reader
-    asks "did an edit happen" with one `is` comparison — no watcher, no version
-    counter, no lock.  `slife2.libs.host.configfile` swaps the file atomically and never
+    home file and the machine file are untouched this hands back the *same*
+    `Config` object, so a reader asks "did an edit happen" with one `is`
+    comparison — no watcher, no version counter, no lock.
+    `slife2.libs.host.configfile` swaps the home file atomically and never
     writes identical bytes, so both `st_mtime_ns` and `st_size` move on a real
     edit and neither does on a no-op; a local edit by hand is picked up the same
-    way, which is the point of caching on the file rather than on a call.
+    way, which is the point of caching on the file rather than on a call.  The
+    machine file is stat'd on the same path (and a missing one is a stable
+    `None`), so creating or editing it reaches the next call.
 
-    A stat on the common path and a parse only when something changed.  A
-    missing file is a `ConfigError`, exactly as in `load`: there is no
-    built-in configuration a home may run on (SDD Appendix C), so there is no
-    config-less state for this cache to hold.
-
-    A file that is there but cannot be *stat'd* raises too, naming the path,
-    rather than being read as "changed" and quietly answered with a fresh
-    object (SDD Appendix C).
+    A missing home file is a `ConfigError`, exactly as in `load`: there is no
+    built-in configuration a home may run on (SDD Appendix C).  A missing
+    machine file is the defaults, not an error.  A file that is there but
+    cannot be *stat'd* raises, naming the path, rather than being read as
+    "changed" and quietly answered with a fresh object (SDD Appendix C).
 
     **And the answer follows the caller's home, like every other read a shared
     plugin makes.**  `find_config_path` resolves in `slife2.libs.host.paths.home`,
@@ -2976,15 +3019,11 @@ def load_cached(explicit: str | Path | None = None) -> Config:
     """
     global _latest
     path = find_config_path(explicit)
-    try:
-        stat = path.stat()
-    except OSError as exc:
-        # A stat that failed is not a file that changed.  Reading it as one
-        # would hand a fresh `Config` to a caller whose whole staleness test is
-        # object identity, so the edit would look like it never happened
-        # (SDD Appendix C).  `load` reports an unreadable file the same way.
-        raise ConfigError(f"cannot read {path}: {exc}") from exc
-    stamp = (stat.st_mtime_ns, stat.st_size)
+    machine_path = machine_config_path()
+    stamp = (
+        _stamp(path, missing_ok=False),
+        _stamp(machine_path, missing_ok=True),
+    )
     # **The key is the canonical spelling.**  Two clients may reach one home
     # through a symlink, a junction, a `..` or a different case, and this cache
     # is read by identity (`config is not self._config` in
@@ -2992,8 +3031,9 @@ def load_cached(explicit: str | Path | None = None) -> Config:
     # one home alternating between two spellings would hand back a different
     # object on every call, and the caller would rebuild and retire its SDK
     # client pool for an edit that never happened.  `paths.home_key` is the same
-    # rule the conversation key uses.
-    key = path.resolve()
+    # rule the conversation key uses — and the machine path is keyed the same
+    # way, because an operator can move it through the environment.
+    key = (path.resolve(), machine_path.resolve())
     cached = _latest.get(key)
     if cached is not None and cached[0] == stamp:
         return cached[1]
@@ -3027,8 +3067,6 @@ def for_the_call(source: Callable[[], Config] | None, injected: Config) -> Confi
 #: reads is a switch nobody throws, and a misspelt section name is a refusal at
 #: load rather than a section that is silently absent.
 _TOP_LEVEL_KEYS = (
-    "wsl_port_offset",
-    "servers",
     "providers",
     "agent",
     "agent-task",
@@ -3044,27 +3082,45 @@ _TOP_LEVEL_KEYS = (
     "cli",
     "skills",
     "media",
-    "file-tunnel",
     "peer_agent",
 )
 
+#: The sections that belong to the machine, not to a home.  The plugins are one
+#: set per machine, so their addresses, the one tunnel and the WSL port shift
+#: are read from the machine config (`~/.slife2/machine.yaml`) and a home's file
+#: that writes one is refused rather than allowed to disagree.
+_MACHINE_KEYS = ("servers", "file-tunnel", "wsl_port_offset", "broker")
+
 
 def _build(
-    raw: dict[str, Any], config_dir: Path | None = None, source: Path | None = None
+    raw: dict[str, Any],
+    config_dir: Path | None = None,
+    source: Path | None = None,
+    *,
+    machine_raw: dict[str, Any] | None = None,
+    machine_source: Path | None = None,
 ) -> Config:
-    """Assemble a Config from a parsed mapping, defaulting what is absent.
+    """Assemble a Config from the home mapping and the machine mapping.
 
     `config_dir` is where a relative `system_prompt` is looked for, so a
     template can sit next to the config that names it.  `source` is the file
-    the mapping was read from, so a refusal names **which** config it is —
+    the home mapping was read from, so a refusal names **which** config it is —
     a machine serves several homes, and `slife2.yaml` alone does not say whose.
+    `machine_raw` is the machine config's mapping (`servers:`, `file-tunnel:`,
+    `wsl_port_offset`), and `machine_source` is the file it came from.
 
     **A section's refusal is a `ConfigError`.**  The section readers raise
     `SectionError` (``slife2.libs.host.section``), and this is the one boundary
     every section passes through — one conversion rather than one per reader.
     """
     try:
-        return _assemble(raw, config_dir, source)
+        return _assemble(
+            raw,
+            config_dir,
+            source,
+            machine_raw or {},
+            machine_source,
+        )
     except SectionError as exc:
         raise ConfigError(str(exc)) from exc
 
@@ -3205,14 +3261,29 @@ def _assemble(
     raw: dict[str, Any],
     config_dir: Path | None = None,
     source: Path | None = None,
+    machine_raw: dict[str, Any] | None = None,
+    machine_source: Path | None = None,
 ) -> Config:
     base = default_config()
+    machine = machine_raw or {}
+    machine_path = machine_source or machine_config_path()
+    # **The machine-level sections are not a home's to write.**  The plugins are
+    # one set per machine (`launcher._reuse`), so a per-home copy of their
+    # addresses, the one tunnel or the WSL shift could only disagree; the
+    # refusal names the file that owns them.
+    for key in _MACHINE_KEYS:
+        if key in raw:
+            raise ConfigError(
+                f"{source if source is not None else DEFAULT_CONFIG_NAME}: `{key}` is "
+                f"machine-level; move it to {machine_path} (or set SLIFE2_MACHINE_CONFIG)"
+            )
     refuse_unknown(
         raw, str(source) if source is not None else DEFAULT_CONFIG_NAME, _TOP_LEVEL_KEYS
     )
+    refuse_unknown(machine, str(machine_path), _MACHINE_KEYS)
 
     servers = dict(base.servers)
-    for name, spec in read_mapping(raw.get("servers"), "servers").items():
+    for name, spec in read_mapping(machine.get("servers"), "servers").items():
         if name not in LOCAL_SERVERS and name not in API_BACKENDS:
             raise ConfigError(
                 f"servers.{name}: not a server this system runs "
@@ -3292,16 +3363,29 @@ def _assemble(
     # host:port twice could write two different ones by accident.  A
     # `peer_agent:` section that names a broker keeps it (`--a2a-broker`, somebody else's,
     # likewise: it is applied inside `_a2a`, after this).
-    subagent = _subagent(raw.get("subagent"), base.subagent)
+    # **The local broker is one per machine**, like the plugins: the subagent
+    # network is this machine's own, and a per-home address could only put two
+    # homes on two brokers while their subagents believe they share one.  The
+    # machine file names it.  **`peer_agent:` is not that broker** — the global
+    # mesh may meet somewhere else, so its own `broker:` stays a home key and
+    # defaults to the local one when the section names none.  `--a2a-broker` is
+    # still the per-session override for somebody else's.
+    machine_broker_host, machine_broker_port = _read_local_broker(
+        machine.get("broker"), "broker"
+    )
+    broker_host = machine_broker_host or base.subagent.network.broker_host
+    broker_port = machine_broker_port or base.subagent.network.broker_port
+    subagent = _subagent(
+        raw.get("subagent"),
+        base.subagent,
+        broker=(broker_host, broker_port),
+    )
     organization = _organization(raw.get("organization"))
     peer_agent = _a2a(
         raw.get(PEER_AGENT_KEY),
         base.peer_agent,
         override=A2A_BROKER_ENV_VAR,
-        default_address=(
-            subagent.network.broker_host,
-            subagent.network.broker_port,
-        ),
+        default_address=(broker_host, broker_port),
     )
     # **The active profile may name the remote mesh's namespace.**  The name is
     # the organization's, and a profile that leaves a half out inherits the
@@ -3336,11 +3420,11 @@ def _assemble(
         organization=organization,
         embeddings=_embeddings(raw.get("embeddings")),
         media=_media(raw.get("media"), base.media),
-        file_tunnel=_file_tunnel(raw.get("file-tunnel"), base.file_tunnel),
+        file_tunnel=_file_tunnel(machine.get("file-tunnel"), base.file_tunnel),
         peer_agent=peer_agent,
         default=str(nested_default or first_reference(providers_raw)),
     )
-    return _with_port_offset(config, port_offset(raw.get("wsl_port_offset")))
+    return _with_port_offset(config, port_offset(machine.get("wsl_port_offset")))
 
 
 def _agent_fields(config_dir: Path | None) -> tuple[Field, ...]:
@@ -3475,14 +3559,59 @@ def _read_broker_provider(value: Any, where: str) -> None:
     return None
 
 
+#: The machine config's `broker:` section: the local broker's address **and the
+#: provider that speaks it**.  The provider is a machine fact here — the local
+#: network has one broker implementation, shared by every home — while
+#: `peer_agent.broker:` keeps the plain address (its provider sits on the
+#: section, because the global broker is the section's own connection).
+_LOCAL_BROKER_FIELDS: tuple[Field, ...] = (
+    Field("provider", _read_broker_provider),
+    *_BROKER_FIELDS,
+)
+
+
+def _read_local_broker(value: Any, where: str) -> tuple[Any, Any]:
+    """The machine's local `broker:`, into `(host, port)`; the provider checked."""
+    found = read_section(value, where, _LOCAL_BROKER_FIELDS)
+    return found.get("host"), found.get("port")
+
+
 #: The keys either mesh section reads.  `peer_agent:` and `subagent:` are two
 #: namespaces on one broker (`Net`), so a `provider:`/`broker:`/`org:` means the
 #: same thing in both; `unit:` is the remote one's alone and `max_running:` the
 #: local one's, so each section adds those from its own tuple.
-_MESH_FIELDS: tuple[Field, ...] = (
-    Field("provider", _read_broker_provider),
-    Field("broker", _read_broker, attrs=("broker_host", "broker_port")),
-    Field("org", read_text),
+def _refuse_machine_broker(value: Any, where: str) -> None:
+    """`subagent.broker:` — the local broker moved to the machine config.
+
+    **`peer_agent.broker:` is not this key.**  The remote mesh may meet on a
+    global broker somewhere else; the local subagent network is one broker on
+    this machine, shared by every home, so its address is the machine's.
+    """
+    raise SectionError(
+        f"{where}: `broker:` is machine-level; put the local broker in the "
+        f"machine config (`~/.slife2/machine.yaml`, or `SLIFE2_MACHINE_CONFIG`). "
+        f"`peer_agent:` keeps its own broker — that one may be global"
+    )
+
+
+def _refuse_machine_provider(value: Any, where: str) -> None:
+    """`subagent.provider:` — the local broker's implementation is the machine's.
+
+    The remote section keeps its `provider:` because that broker is the global
+    mesh's connection; the local one is the machine's single broker, and its
+    implementation belongs beside its address in the machine config.
+    """
+    raise SectionError(
+        f"{where}: `provider:` is machine-level; put it in the machine "
+        f"config's `broker:` section (`~/.slife2/machine.yaml`, or "
+        f"`SLIFE2_MACHINE_CONFIG`). `peer_agent:` keeps its own provider"
+    )
+
+
+_PROVIDER_FIELD = Field("provider", _read_broker_provider)
+_ORG_FIELD = Field("org", read_text)
+_BROKER_FIELD = Field(
+    "broker", _read_broker, attrs=("broker_host", "broker_port")
 )
 
 #: `unit:` is the remote namespace's second segment.  The local network refuses
@@ -3505,16 +3634,27 @@ def _refuse_unit(value: Any, where: str) -> Any:
     )
 
 
-#: The local network's section: a cap, the mesh it reaches its members over, and
-#: the one key it takes only to say there is nothing it could mean.
+#: The local network's section: a cap, the mesh namespace it groups its members
+#: by, and the one key it takes only to say there is nothing it could mean.  Its
+#: `broker:` is the machine's (`_refuse_machine_broker`): one local broker serves
+#: every home.
 _SUBAGENT_FIELDS: tuple[Field, ...] = (
     Field("max_running", read_int, check=_cap("subagent the model names")),
-    *_MESH_FIELDS,
+    Field("provider", _refuse_machine_provider),
+    Field("broker", _refuse_machine_broker),
+    _ORG_FIELD,
     Field("unit", _refuse_unit),
 )
 
-#: The remote network's: the mesh keys plus the namespace's unit.
-_PEER_AGENT_FIELDS: tuple[Field, ...] = (*_MESH_FIELDS, _UNIT_FIELD)
+#: The remote network's: the mesh keys plus the namespace's unit.  **Its
+#: `broker:` is its own**, because the global mesh may meet somewhere else; it
+#: defaults to the machine's local broker when the section names none.
+_PEER_AGENT_FIELDS: tuple[Field, ...] = (
+    _PROVIDER_FIELD,
+    _BROKER_FIELD,
+    _ORG_FIELD,
+    _UNIT_FIELD,
+)
 
 
 def _a2a(
@@ -3593,19 +3733,30 @@ _AGENT_TASK_FIELDS: tuple[Field, ...] = (
 )
 
 
-def _subagent(raw: Any, base: SubagentSettings) -> SubagentSettings:
+def _subagent(
+    raw: Any,
+    base: SubagentSettings,
+    *,
+    broker: tuple[str, int] | None = None,
+) -> SubagentSettings:
     """The `subagent:` section, defaulted — a cap and a network.
 
-    **The network comes from the same mapping**, through the fields the remote
-    section reads: a section holding a network parses its `broker`/`org` the one
-    way those keys are parsed anywhere, so a `subagent:` that names a broker
-    means what a `peer_agent:` naming one means.  The cap is this section's own
-    key and lands on the section, and the rest lands on the network.
+    **The broker is the machine's**, so the section's `org` is the only mesh
+    key it carries; a written `broker:` is refused by `_refuse_machine_broker`.
+    The cap is this section's own key and lands on the section, and the rest
+    lands on the network.
 
     **A `unit:` is refused rather than ignored** — `_refuse_unit` says why there
     is nothing it could mean — which is the one key the two sections take
     differently.
     """
+    if broker is not None:
+        base = replace(
+            base,
+            network=replace(
+                base.network, broker_host=broker[0], broker_port=broker[1]
+            ),
+        )
     if raw is None:
         return base
     found = read_section(raw, "subagent", _SUBAGENT_FIELDS)

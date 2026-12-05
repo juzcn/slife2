@@ -1,10 +1,12 @@
 """The facts the installer needs from inside the project.
 
-`seed` puts the shipped configuration, the model's guide (`AGENTS.md`) and the
-bundled `skills/` and `jobs/` where slife2 will read them, with **two update
-rules**: `slife2.yaml` follows the release — a changed shipped copy replaces
-the live one, which is renamed to `slife2-deprecated.yaml` — while `AGENTS.md`,
-`skills/` and `jobs/` are the system's delivery and a reinstall replaces them.
+`seed` puts the shipped configuration, the machine-level `machine.yaml`, the
+model's guide (`AGENTS.md`) and the bundled `skills/` and `jobs/` where slife2
+will read them, with **three update rules**: `slife2.yaml` follows the release —
+a changed shipped copy replaces the live one, which is renamed to
+`slife2-deprecated.yaml` — while `AGENTS.md`, `skills/` and `jobs/` are the
+system's delivery and a reinstall replaces them, and `machine.yaml` is seeded
+**only when absent** because it is the operator's one file for the machine.
 `AGENTS.md` is the model's guide: a person may read it in the home, but editing
 it is not supported and there is no reference copy to merge.
 `require` reads the *shipped* configuration with the project's own loader
@@ -29,6 +31,7 @@ import slife2, so they run with the project virtualenv's interpreter after
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shlex
 import shutil
@@ -36,6 +39,13 @@ import sys
 from pathlib import Path
 
 CONFIG_NAME = "slife2.yaml"
+#: The machine-level configuration: one file for every home on the machine.
+#: A home's `slife2.yaml` must not carry its sections, so the installer seeds it
+#: beside the machine's own root rather than into the (possibly separate) home.
+MACHINE_NAME = "machine.yaml"
+#: `slife2.libs.host.paths.MACHINE_ENV_VAR`, repeated because `seed` is
+#: stdlib-only and runs before the package is importable.
+MACHINE_ENV_VAR = "SLIFE2_MACHINE_CONFIG"
 #: Where the live configuration is kept when the shipped one replaces it.  A
 #: name slife2 never reads: `find_config_path` looks for `slife2.yaml` only.
 DEPRECATED_NAME = "slife2-deprecated.yaml"
@@ -262,16 +272,64 @@ def seed_trees(source: Path, home: Path, dry_run: bool) -> int:
         return 0
 
 
+def machine_config_path() -> Path:
+    """Where the machine-level configuration lives, as the package names it."""
+    override = os.environ.get(MACHINE_ENV_VAR)
+    return Path(override) if override else Path.home() / ".slife2" / MACHINE_NAME
+
+
+def _seed_machine(source: Path, dry_run: bool) -> int:
+    """Place the shipped `machine.yaml` at the machine root, **only if absent**.
+
+    **The machine file is the operator's, not the release's.**  A reinstall
+    replaces the home's `slife2.yaml` because that is the system's document; the
+    machine's one set of endpoints, broker and tunnel is an operator decision
+    (credentials, a global broker, a port conflict), so an existing file is left
+    alone and never deprecated.  A missing one is created from the shipped
+    template, which is what makes a fresh install work without a second file to
+    copy by hand.
+    """
+    shipped = source.parent / MACHINE_NAME
+    if not shipped.is_file():
+        _warn(
+            f"no shipped {MACHINE_NAME} at {shipped}; the machine config is "
+            f"not seeded, so slife2 runs on the built-in endpoints",
+            MACHINE_NAME,
+        )
+        return 0
+    live = machine_config_path()
+    if live.exists():
+        _say(f"{MACHINE_NAME}: {live} exists; left alone.")
+        return 0
+    if dry_run:
+        _say(f"{MACHINE_NAME}: would create {live} from the shipped template.")
+        return 0
+    try:
+        live.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(shipped, live)
+    except OSError as exc:
+        print(
+            f"{MACHINE_NAME}: {exc}\n"
+            "  the install continues; the machine config was not written, so "
+            "slife2 runs on the built-in endpoints until you create it.",
+            file=sys.stderr,
+        )
+        return 0
+    _say(f"{MACHINE_NAME}: created {live} from the shipped template.")
+    return 0
+
+
 def seed(source: Path, home: Path, dry_run: bool) -> int:
-    """Place the shipped documents, and the bundled skills and jobs.
+    """Place the shipped documents, the machine config, and the bundled trees.
 
     One step, the same source root, and **two update rules in it**: `slife2.yaml`
     follows the release — the shipped copy replaces a differing live one, which
     is renamed to `slife2-deprecated.yaml` — while `AGENTS.md`, `skills/` and
     `jobs/` are the system's delivery and are copied over the home with files of
-    the same name replaced.  A checkout whose home is the checkout itself is a
-    no-op for all of them; a home pointed elsewhere from a checkout gets the
-    same seeding as an installed one.
+    the same name replaced.  `machine.yaml` is seeded **only when absent**: it
+    is the operator's one file for the machine, not a per-release document.  A
+    checkout whose home is the checkout itself is a no-op for the home's files;
+    the machine file is still seeded beside `~/.slife2` when it has none.
     """
     code = _seed_file(
         source,
@@ -283,6 +341,7 @@ def seed(source: Path, home: Path, dry_run: bool) -> int:
     )
     if code:
         return code
+    _seed_machine(source, dry_run)
     _seed_over(
         source.parent / AGENTS_NAME,
         home,
@@ -361,32 +420,34 @@ def secrets(source: Path) -> int:
 
     **The shipped configuration, not the home's**, for the reason `require`
     reads it: the hints describe what the release being placed needs, and the
-    home's file may still name a credential this release dropped.
+    home's file may still name a credential this release dropped.  It reads both
+    shipped files — `slife2.yaml` and `machine.yaml` — because the machine
+    template names the tunnel's `${NGROK_AUTHTOKEN}`.
 
     **A hint, not a check.**  Whether a key is already in the environment or
     in credstore is deliberately not asked: resolving every reference would
     consult the keyring once per key, and the operator can read that off
     `credstore list` — a key already configured is simply a line to ignore.
 
-    One line per credential, in the order the file first names it:
+    One line per credential, in the order the files first name it:
     ``<credential><TAB><origin>, <origin>``.
     """
-    path = source / CONFIG_NAME
-    if not path.is_file():
-        _warn(f"no {CONFIG_NAME} at {path}; nothing to suggest.")
-        return 0
-
     from ruamel.yaml import YAML
     from ruamel.yaml.error import YAMLError
 
-    try:
-        raw = YAML(typ="safe").load(path) or {}
-    except (YAMLError, OSError) as exc:
-        _warn(f"cannot read {path}: {exc}")
-        return 2
-
     found: dict[str, list[str]] = {}
-    _references(raw, "", found)
+    for path in (source / CONFIG_NAME, source / MACHINE_NAME):
+        if not path.is_file():
+            if path.name == CONFIG_NAME:
+                _warn(f"no {CONFIG_NAME} at {path}; nothing to suggest.")
+                return 0
+            continue
+        try:
+            raw = YAML(typ="safe").load(path) or {}
+        except (YAMLError, OSError) as exc:
+            _warn(f"cannot read {path}: {exc}")
+            return 2
+        _references(raw, "", found)
     for name, origins in found.items():
         print(f"{name}\t{', '.join(origins)}")
     return 0
@@ -396,8 +457,9 @@ def require(source: Path, home: Path) -> int:
     """Print `<executable><TAB><origin>[<TAB><install>]` for every program.
 
     **The shipped configuration, not the home's.**  The installer installs what
-    the release it is placing needs, so it reads the `slife2.yaml` in *source* —
-    the same file `seed` places.  The home's file belongs to the server: before
+    the release it is placing needs, so it reads the `slife2.yaml` and
+    `machine.yaml` in *source* — the same files `seed` places.  The home's file
+    belongs to the server: before
     `seed` runs it may still be the last release's, and the operator may have
     edited it.  Reading it here made an upgrade depend on the home's file being
     current — and, when the new build refused an old key, stopped installing
@@ -413,6 +475,11 @@ def require(source: Path, home: Path) -> int:
     so the third column is left off as soon as one such origin is present.
     """
     from slife2.libs.host.config import ConfigError, load
+
+    # **The release's machine template, not the operator's machine file.**
+    # Requirements are what this release needs; the live machine config may
+    # name a provider this build no longer has, or name none at all yet.
+    os.environ[MACHINE_ENV_VAR] = str(source / MACHINE_NAME)
 
     try:
         config = load(source / CONFIG_NAME)

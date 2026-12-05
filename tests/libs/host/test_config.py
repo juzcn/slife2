@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 import slife2.libs.host.config
 from slife2.libs.host.config import (
@@ -40,7 +41,7 @@ from slife2.libs.host.config import (
     post_refusal,
     resolve_secret,
 )
-from slife2.libs.host.paths import DATA_ENV_VAR
+from slife2.libs.host.paths import DATA_ENV_VAR, machine_config_path
 
 #: The real WSL mode reader, captured at import: the autouse `isolated_runtime`
 #: fixture replaces the module attribute with `lambda: False`, and the tests
@@ -92,19 +93,58 @@ embeddings:
 """
 
 
-def write(tmp_path, text: str, *, required: bool = True):
+def _dump(mapping: dict) -> str:
+    return yaml.safe_dump(mapping, sort_keys=False)
+
+
+def write(tmp_path, text: str, *, required: bool = True, machine: bool = True):
     """Write *text* where the loader looks, with the sections every file needs.
 
     **A missing required section is prepended**, because the loader refuses a
-    file without one and a test about `tool_load:` or `servers:` would otherwise
-    be a test about that refusal.  Pass `required=False` when the file's own
-    subject is the absence of a section, or the shape of the top level.
+    file without one and a test about `tool_load:` would otherwise be a test
+    about that refusal.  Pass `required=False` when the file's own subject is
+    the absence of a section, or the shape of the top level.
+
+    **Machine-level sections are written to the machine config**, because that
+    is where they live now: `servers:`, `file-tunnel:`, `wsl_port_offset:` and
+    the local `broker:` are one set per machine, not a home's.  A `broker:`
+    nested under `subagent:` moves there too; `peer_agent.broker:` stays in the
+    home file, because the global mesh may meet somewhere else.  Pass
+    `machine=False` to leave everything in the home file, which is what the
+    refusal tests assert.
     """
     if required:
         if not re.search(r"^providers:", text, re.MULTILINE):
             text = A_MINIMAL_PROVIDER + text
         if not re.search(r"^embeddings:", text, re.MULTILINE):
             text = A_MINIMAL_EMBEDDINGS + text
+    if machine:
+        try:
+            parsed = yaml.safe_load(text)
+        except yaml.YAMLError:
+            parsed = None
+        if isinstance(parsed, dict):
+            moved: dict = {}
+            for key in ("servers", "file-tunnel", "wsl_port_offset", "broker"):
+                if key in parsed:
+                    moved[key] = parsed.pop(key)
+            subagent = parsed.get("subagent")
+            if isinstance(subagent, dict):
+                if "broker" in subagent:
+                    moved["broker"] = subagent.pop("broker")
+                if "provider" in subagent:
+                    broker = moved.setdefault("broker", {})
+                    if isinstance(broker, dict):
+                        broker["provider"] = subagent.pop("provider")
+            machine_path = machine_config_path()
+            if moved:
+                machine_path.parent.mkdir(parents=True, exist_ok=True)
+                machine_path.write_text(_dump(moved), encoding="utf-8")
+                text = _dump(parsed)
+            else:
+                # A later `write` in one test is a fresh file, not a merge: an
+                # earlier case's `servers:` must not leak into this one.
+                machine_path.unlink(missing_ok=True)
     path = tmp_path / "slife2.yaml"
     path.write_text(text, encoding="utf-8")
     return path
@@ -2227,6 +2267,26 @@ def test_load_cached_answers_the_same_object_until_the_file_moves(tmp_path) -> N
     assert second.default == "local/big"
 
 
+def test_load_cached_rebuilds_when_the_machine_file_changes(tmp_path) -> None:
+    """**The machine file is in the staleness stamp.**
+
+    It is optional, but an edit to an endpoint, the tunnel or the broker must
+    reach the next call — otherwise a shared plugin keeps serving the old
+    address until restart.
+    """
+    path = write(tmp_path, "agent:\n  max_iterations: 3\n")
+    first = load_cached(str(path))
+    assert first.subagent.network.broker_port == 1883
+
+    machine_config_path().write_text(
+        "broker: {host: 127.0.0.1, port: 2883}\n", encoding="utf-8"
+    )
+    second = load_cached(str(path))
+
+    assert second is not first
+    assert second.subagent.network.broker_port == 2883
+
+
 def test_load_cached_keys_by_the_canonical_path(tmp_path) -> None:
     """**One file, two spellings, one cached object.**
 
@@ -2566,18 +2626,86 @@ def test_a_broker_port_in_the_file_is_refused_like_the_one_on_the_flag(
     dialled `localhost:0` at every start.  That is a port no process can hold
     (nothing binds this end of a broker connection), so the dial hangs until its
     timeout instead of failing on the line that named it — the same failure the
-    flag's own refusal exists to prevent.  Both networks are checked because
-    both read their `broker:` through the same field (`_BROKER_FIELDS`).
+    flag's own refusal exists to prevent.  Both brokers are checked: the remote
+    one is its own (`peer_agent.broker`), the local one moved to the machine
+    file (`broker:` there, because every home shares it).
     """
     monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
 
-    for section in ("peer_agent", "subagent"):
+    for section, where in (
+        ("peer_agent", "peer_agent.broker.port"),
+        ("subagent", "broker.port"),
+    ):
         for written in ("0", "70000"):
             text = f"{section}:\n  broker:\n    host: localhost\n    port: {written}\n"
             with pytest.raises(ConfigError) as raised:
                 load(write(tmp_path, text))
-            assert f"{section}.broker.port" in str(raised.value)
+            assert where in str(raised.value)
             assert "is not a port" in str(raised.value)
+
+
+def test_a_home_file_refuses_a_machine_level_section(tmp_path) -> None:
+    """**The plugins are one set per machine, so their facts are the machine's.**
+
+    `servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` are
+    refused in a home file by name, with the file that owns them — a home that
+    wrote its own copy could only disagree with the shared plugins.
+    """
+    for key in ("servers", "file-tunnel", "wsl_port_offset", "broker"):
+        with pytest.raises(ConfigError, match="machine-level") as refused:
+            load(write(tmp_path, f"{key}: {{}}\n", machine=False))
+        assert "machine.yaml" in str(refused.value)
+
+
+def test_a_home_subagent_broker_is_refused(tmp_path) -> None:
+    """The local broker is the machine's; `peer_agent.broker:` is not this key."""
+    with pytest.raises(ConfigError, match="machine-level") as refused:
+        load(
+            write(
+                tmp_path,
+                "subagent:\n  broker: {host: localhost, port: 1883}\n",
+                machine=False,
+            )
+        )
+    assert "peer_agent" in str(refused.value), "the message says which key stays"
+
+
+def test_the_local_broker_is_the_machines_and_the_global_one_is_the_homes(
+    tmp_path,
+) -> None:
+    config = load(
+        write(
+            tmp_path,
+            "subagent:\n"
+            "  provider: mosquitto\n"
+            "peer_agent:\n"
+            "  provider: mosquitto\n"
+            "  broker: {host: global.example, port: 2883}\n",
+        )
+    )
+
+    # The local network is on the machine's default broker; the remote one is
+    # on the address its own home named.
+    assert config.subagent.network.broker_port == 1883
+    assert config.peer_agent.broker_host == "global.example"
+    assert config.peer_agent.broker_port == 2883
+
+
+def test_the_machine_broker_reaches_both_networks(tmp_path) -> None:
+    path = write(
+        tmp_path,
+        "subagent:\n  provider: mosquitto\npeer_agent:\n  provider: mosquitto\n",
+    )
+    machine_config_path().write_text(
+        "broker: {host: 127.0.0.1, port: 2883}\n", encoding="utf-8"
+    )
+
+    config = load(path)
+
+    assert config.subagent.network.broker_host == "127.0.0.1"
+    assert config.subagent.network.broker_port == 2883
+    assert config.peer_agent.broker_host == "127.0.0.1"
+    assert config.peer_agent.broker_port == 2883
 
 
 def test_an_ipv6_broker_address_is_split_from_the_right(tmp_path, monkeypatch) -> None:

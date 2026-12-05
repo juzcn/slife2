@@ -2649,11 +2649,11 @@ user message rather than an answer call.
 
 ### 11.1 Configuration file
 
-One `slife2.yaml` inside a home. Its sections are the system's vocabulary:
+One `slife2.yaml` inside a home, and one `machine.yaml` per machine. A home's
+sections are the system's per-home vocabulary:
 
 | Section | Reader |
 |---|---|
-| `servers:` | The launcher, every plugin, the terminal, and the CLI |
 | `providers:` | The agent server, model backends, and the terminal's status bar; `providers.default:` names the starting model |
 | `agent:` | The agent server and agent-task server |
 | `agent-task:` | The agent-task server |
@@ -2668,21 +2668,39 @@ One `slife2.yaml` inside a home. Its sections are the system's vocabulary:
 | `cli:` | `slife2-cli` |
 | `skills:` | `slife2-skills` |
 | `media:` | `slife2-media` |
-| `file-tunnel:` | `slife2-file-tunnel`; `file-tunnel.default:` selects the provider |
 | `peer_agent:` | `slife2-a2a`, the terminal, and the CLI |
 | `organization:` | The agent server (the prompt), `slife2-a2a` (the card and the remote mesh namespace), and the CLI (`--org`) |
+
+**The machine file is `~/.slife2/machine.yaml`**, or the path
+`SLIFE2_MACHINE_CONFIG` names. It holds the sections whose reader is one shared
+set of plugins, so they cannot differ per home:
+
+| Machine section | Reader |
+|---|---|
+| `servers:` | The launcher, every plugin, the terminal, and the CLI |
+| `file-tunnel:` | `slife2-file-tunnel`; `file-tunnel.default:` selects the provider |
+| `broker:` | The a2a plugins and the launcher — the local subagent broker's `provider`, `host` and `port` |
+| `wsl_port_offset` | The config loader |
+
+A home `slife2.yaml` that writes one of those keys is refused by name, with the
+machine file it belongs in. An absent machine file is the built-in defaults, not
+an error. **`peer_agent.broker:` is not the machine broker**: the global mesh may
+meet somewhere else, so the section keeps its own `broker:` and defaults to the
+local one when it names none. `subagent.provider:` and `subagent.broker:` are
+machine-level and refused in a home file.
 
 `default:` is a key of the section it chooses from — `providers.default`,
 `embeddings.default`, `file-tunnel.default` — never a section of its own. Every
 section has one owner, and that owner reads the section in full. A value another
 process also reads is a shared fact, stated rather than accidental: the plugin
-reads its own address from `servers:`; the agent server resolves
+reads its own address from the machine file's `servers:`; the agent server resolves
 `provider/model` from `providers:`; the agent-task server reads `agent:` because
 a task is the agent working; the terminal holds its own `peer_agent:` mesh
 connection. No other section is read by a second process.
 
-`wsl_port_offset` is a top-level number rather than a section. It moves every
-configured server port, and only inside WSL's mirrored networking, where the
+`wsl_port_offset` is a top-level number in the machine file rather than a
+section. It moves every configured server port, and only inside WSL's mirrored
+networking, where the
 Windows and WSL loopbacks are one address space and an unshifted second stack
 would be silently reused. It defaults to 100 there and `0` disables it. The
 shift is applied by the config loader, so every process resolves the same
@@ -2724,8 +2742,8 @@ file mentioned, and the built-in local embedder was an endpoint the file never
 named; both are gone.
 
 A present but invalid section is refused by name at load: an unknown provider, an
-unknown `api`, a port that is not a port, a `servers:` host that is not a host or
-not loopback, or a switch written as anything other than `true` or `false`
+unknown `api`, a port that is not a port, a machine `servers:` host that is not
+a host or not loopback, or a switch written as anything other than `true` or `false`
 (YAML 1.2 made `no` and `off` plain strings). **A key no reader takes is refused
 too**: a misspelt `max_iterations` loaded as "no cap" is the silent ignore the
 loader forbids. An `mcp:` entry may name only the fields of its own transport
@@ -2999,10 +3017,10 @@ other process's, and this process's tokens are not in that listener's map —
 Load and the health monitor therefore start nothing for an inherited URL and
 never write the variable the parent passed down.
 
-**A tunnel is one per machine.** The plugin is shared, and the provider is
-chosen when the process starts; a call from a home whose `file-tunnel:` section
-differs is refused, naming the provider the process was started with. Silently
-using the starter's would publish through a tunnel that home did not choose.
+**A tunnel is one per machine.** The `file-tunnel:` section is the machine
+config's (`~/.slife2/machine.yaml`); a home file that writes one is refused. The
+plugin is shared, so the provider and its options are one decision for the
+machine rather than one per home.
 
 The tunnel is pointed at a loopback listener that serves `GET /share/{token}`
 and nothing else, on a port of its own; the MCP endpoint keeps

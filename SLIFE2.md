@@ -7,7 +7,7 @@ SLIFE2 是一个终端里的通用 Agent：它和语言模型对话，通过 MCP
 SLIFE2 把能力做成插件（plugin）。这是它自己的术语：插件是 SLIFE2 启动并共享的 MCP server，走 loopback 上的 Streamable HTTP；配置里的外部 MCP server 不算插件。
 
 - **进程即边界。** 一个能力只要持有凭据、SDK 或他人的连接，就必须是插件进程。模型 API key 只存在于使用它的模型后端进程里；Agent 循环和终端不持有凭据，也不 import 任何 provider SDK。只操作文件的能力则可以是库，不必多一个进程。
-- **配置即系统描述。** `slife2.yaml` 是机器上"存在什么"的唯一声明：哪些 provider、哪些 server、哪些工具家族。启动器据此推导需要启动的服务器清单；同一 wire protocol 的多个 provider 共用一个模型后端进程；没人使用的协议不会启动。配置按轮次读取，改一个条目，下一轮就生效。
+- **配置即系统描述。** `slife2.yaml` 声明一个 home "存在什么"：哪些 provider、哪些工具家族。机器级的事实——`servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:`——在 `~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG`），因为插件按设计由整台机器共享。启动器据此推导需要启动的服务器清单；同一 wire protocol 的多个 provider 共用一个模型后端进程；没人使用的协议不会启动。配置按轮次读取，改一个条目，下一轮就生效。
 - **机器级共享。** 服务器是机器级基础设施：第二个 SLIFE2 实例会附着到已运行的服务器上，而不是再起一套；最后一个客户端退出时才统一停止。能力只部署一次。
 - **多 Agent，互不串味。** 每个 Agent 用 `--agent NAME` 声明身份，同一台机器可以同时运行多个独立实例；它们共享能力服务，但状态按 `(home, agent, subagent)` 的 conversation key 隔离——两个 home 下的同名 Agent、两个 Subagent、两个对话，都碰不到彼此的状态。
 

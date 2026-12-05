@@ -97,7 +97,7 @@ powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.c
 
 已经打开的 shell 会保留它启动时的 `PATH`；安装器最后几行会打印需要执行的 `source` 行，或者请打开一个新终端。
 
-只有当机器上没有 Python 3.13 时才会安装它；`uv python upgrade 3.13` 可将其升级到更新的补丁版本。安装器会把随附的 `skills/` 和 `jobs/` 放入数据目录，**覆盖同名文件**；你用其他名字添加的 skill 或 job 不受影响。`AGENTS.md` 同样会被覆盖——它是系统给模型的工具指南，不是供你编辑的文件。`slife2.yaml` 随版本更新：随附版本有变化时，你原来的文件会被更名为 `slife2-deprecated.yaml`，随附版本成为新的 `slife2.yaml`。安装器要安装什么，读取的是**随附**的 `slife2.yaml`，绝不是你 home 里的文件：升级不依赖你的修改。
+只有当机器上没有 Python 3.13 时才会安装它；`uv python upgrade 3.13` 可将其升级到更新的补丁版本。安装器会把随附的 `skills/` 和 `jobs/` 放入数据目录，**覆盖同名文件**；你用其他名字添加的 skill 或 job 不受影响。`AGENTS.md` 同样会被覆盖——它是系统给模型的工具指南，不是供你编辑的文件。`slife2.yaml` 随版本更新：随附版本有变化时，你原来的文件会被更名为 `slife2-deprecated.yaml`，随附版本成为新的 `slife2.yaml`。安装器要安装什么，读取的是**随附**的 `slife2.yaml` 和 `machine.yaml`，绝不是你 home 里的文件：升级不依赖你的修改。机器级配置文件只在缺失时播种；已存在的绝不覆盖，因为它是操作者对该机器的唯一决定。
 
 从源码检出目录运行时，就在那里运行安装器：
 
@@ -144,7 +144,7 @@ uv run credstore set DEEPSEEK_API_KEY
 export DEEPSEEK_API_KEY=...
 ```
 
-`slife2.yaml` 是必需的——没有内置配置。安装器把随附文件放入新的 home；源码检出使用代码旁的 `slife2.yaml`。`AGENTS.md` 同样必需；它由安装器写入，重装会替换它。
+`slife2.yaml` 是必需的——没有内置配置。安装器把随附文件放入新的 home；源码检出使用代码旁的 `slife2.yaml`。`AGENTS.md` 同样必需；它由安装器写入，重装会替换它。机器级文件 `machine.yaml` 只在缺失时播种到默认 home 旁（`~/.slife2/machine.yaml`）。
 
 ### Docker
 
@@ -269,7 +269,7 @@ Commands:
 
 subagent 网络通过自己的入口模块 `python -m slife2.plugins.a2a.local_server` 运行同一实现，端口 24041；它没有单独的控制台脚本。
 
-**WSL2 使用 `networkingMode=mirrored` 时，WSL 实例会把这些端口整体偏移 100**（agent 24100、toolhub 24120）。本地 MQTT broker 不偏移：两套栈共享它。镜像模式让 Windows 和 WSL 的 loopback 合为一体，因此默认端口上的 WSL 栈会暴露给 Windows 实例，并被后者静默复用。`wsl_port_offset` 改变偏移量：默认 100，`0` 关闭，在镜像模式之外被忽略。
+**WSL2 使用 `networkingMode=mirrored` 时，WSL 实例会把这些端口整体偏移 100**（agent 24100、toolhub 24120）。本地 MQTT broker 不偏移：两套栈共享它。镜像模式让 Windows 和 WSL 的 loopback 合为一体，因此默认端口上的 WSL 栈会暴露给 Windows 实例，并被后者静默复用。机器配置里的 `wsl_port_offset` 改变偏移量：默认 100，`0` 关闭，在镜像模式之外被忽略。
 
 ## 使用终端界面
 
@@ -346,7 +346,9 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 文件是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录；文件无法加载时，启动会停止，并指出文件与错误。
 
-升级带来变化的 `slife2.yaml` 时，安装器会把旧的更名为 `slife2-deprecated.yaml`，并装入随附的版本。slife2 只读 `slife2.yaml`。
+**一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）。它持有 `servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:`——一台机器一套插件 endpoint、一条隧道、一个 broker，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
+
+升级带来变化的 `slife2.yaml` 时，安装器会把旧的更名为 `slife2-deprecated.yaml`，并装入随附的版本。slife2 只读 `slife2.yaml`。`machine.yaml` 只在缺失时播种，从不更名或覆盖：它属于操作者。
 
 `AGENTS.md` 与配置并列，同样必需。它是模型对其工具的指南，包含在每个对话开头的 system prompt 中。它是系统的交付物，不是供人编辑的文件：重装会替换它，也不存在 `AGENTS-default.md`。你自己要追加的 prompt 内容，应放在 `agent.system_prompt` 点名的模板中。
 
@@ -359,7 +361,6 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `providers:` | chat provider 及其模型；`providers.default:` 点名新对话启动时使用的模型，写作 `provider/model`。 |
 | `embeddings:` | 轮次、工具和文件柜索引使用的 embedding provider；`embeddings.default:` 选择正在使用的那个，每个可以指定一个可选的 `rerank_model`，供召回的精排阶段使用。 |
 | `media:` | 图片、视频、语音和转写 provider。 |
-| `file-tunnel:` | 本地文件的公网 URL provider；`file-tunnel.default:` 选择它。 |
 | `mcp:` | 外部 MCP server（stdio 或 HTTP）。 |
 | `rest-api:` | 暴露为工具的 OpenAPI 文档。 |
 | `cli:` | 机器上已经安装的命令。 |
@@ -367,12 +368,13 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `agent:` | 迭代上限和 system-prompt 模板。 |
 | `context:` | 上下文决策的限额。 |
 | `agent-task:` | `max_running`，每个 agent 的后台任务数。 |
-| `subagent:` | `max_running`，以及本地 subagent 网络的 broker 和 `org`。 |
-| `peer_agent:` | 远端 peer-agent 网络。 |
+| `subagent:` | `max_running` 和本地 subagent 网络的 `org`；broker 和 provider 属于机器配置。 |
+| `peer_agent:` | 远端 peer-agent 网络；它的 broker 是自己的，可以是全域的（缺省时使用机器的本地 broker）。 |
 | `organization:` | 组织 profile：active profile、可选的 mesh 命名空间，以及岗位的 description、principal 和审批规则。 |
 | `tool_load:` | 已加载工具的上限，以及启动即加载且永不被逐出的工具。 |
 | `tool_result:` | 单个工具结果的大小预算，单位为 UTF-8 字节。 |
-| `servers:` | 每个插件 server 的地址和端口。缺省时使用默认值。 |
+
+`servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:` 不是本文件的节：它们属于机器配置（见[位置](#位置)）。
 
 没有 `wechat:`、`cabinet:`、`schedule:` 或 `tui:` 节。微信登录通过扫描二维码创建，并保存在 agent 的目录下。文件柜、调度器和终端收件箱由各自的 server 及其持有的数据启用。
 
@@ -418,7 +420,7 @@ cli:
     install: uv pip install yt-dlp
 ```
 
-随附的 `slife2.yaml` 就地带有注解，是每个 key 的参考。
+随附的 `slife2.yaml` 和 `machine.yaml` 就地带有注解，是每个 key 的参考。
 
 ### 编辑配置
 
@@ -545,7 +547,7 @@ unexpose_local_file(token)   -> the URL stops working
 | `localhost.run` | `ssh` 客户端 | 随机的 `*.lhr.life` 主机名，每隔几小时轮换；TLS 在 provider 处终止。 |
 | `cloudflare` | `cloudflared` 二进制 | 进程生命周期内稳定的 `*.trycloudflare.com` 主机名。 |
 
-内置默认值是 `ngrok`。随附的 `slife2.yaml` 选择 `cloudflare`，它不需要账号；如果未安装 `cloudflared`，把 `active:` 设为 `localhost.run`。未启动、或 URL 无法访问的隧道会被拒绝，而不是被交出去。`tunnel_status` 工具报告状态、URL、可达性、边缘地址和所用的二进制；它是内部诊断工具，不暴露给模型。
+内置默认值是 `ngrok`。随附的 `machine.yaml` 选择 `cloudflare`，它不需要账号；如果未安装 `cloudflared`，把 `active:` 设为 `localhost.run`。未启动、或 URL 无法访问的隧道会被拒绝，而不是被交出去。`tunnel_status` 工具报告状态、URL、可达性、边缘地址和所用的二进制；它是内部诊断工具，不暴露给模型。
 
 ### 文件柜
 
@@ -702,7 +704,7 @@ subagent:
 
 ## 数据位置
 
-一个数据目录（**home**）包含：
+一台机器唯一的 `machine.yaml` 位于默认 home 旁，而不是某个 home 内：`~/.slife2/machine.yaml`，或 `SLIFE2_MACHINE_CONFIG` 点名的路径。一个数据目录（**home**）包含：
 
 ```text
 <data>/

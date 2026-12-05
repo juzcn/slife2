@@ -479,7 +479,6 @@ def test_the_shipped_config_puts_each_sections_explanation_above_its_key() -> No
         "cli",
         "skills",
         "media",
-        "file-tunnel",
     ):
         values = document[section]
         pending = values.ca.comment if values.ca.comment else None

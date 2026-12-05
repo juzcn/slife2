@@ -2195,6 +2195,32 @@ def test_seed_creates_a_missing_live_file(tmp_path: Path) -> None:
     assert not (home / "slife2-deprecated.yaml").exists()
 
 
+def test_seed_creates_a_missing_machine_config_and_never_overwrites_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**The machine file is seeded once and then belongs to the operator.**
+
+    `slife2.yaml` follows the release; `machine.yaml` is the machine's one set
+    of endpoints, broker and tunnel, so a reinstall must not replace it.
+    """
+    source = tmp_path / "repo" / "slife2.yaml"
+    source.parent.mkdir()
+    source.write_text("shipped: true\n", encoding="utf-8")
+    (source.parent / "machine.yaml").write_text("servers: {}\n", encoding="utf-8")
+    machine = tmp_path / "machine.yaml"
+    monkeypatch.setenv("SLIFE2_MACHINE_CONFIG", str(machine))
+
+    result = _seed(source, tmp_path / "home")
+    assert result.returncode == 0, result.stderr
+    assert machine.read_text(encoding="utf-8") == "servers: {}\n"
+
+    machine.write_text("mine: true\n", encoding="utf-8")
+    again = _seed(source, tmp_path / "home")
+    assert again.returncode == 0, again.stderr
+    assert machine.read_text(encoding="utf-8") == "mine: true\n"
+    assert "left alone" in again.stdout
+
+
 def test_seed_replaces_a_changed_live_file_and_keeps_the_old_one(
     tmp_path: Path,
 ) -> None:

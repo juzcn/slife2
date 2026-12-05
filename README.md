@@ -125,8 +125,10 @@ you added under another name stays untouched. `AGENTS.md` is overwritten too —
 it is the system's guide to the model's tools, not a file to edit. `slife2.yaml`
 follows the release: when the shipped copy changes, your current file is renamed
 to `slife2-deprecated.yaml` and the shipped one takes its place. What the
-installer installs is read from the **shipped** `slife2.yaml`, never your home's
-file: an upgrade does not depend on your edits.
+installer installs is read from the **shipped** `slife2.yaml` and `machine.yaml`,
+never your home's file: an upgrade does not depend on your edits. The machine
+config is seeded only when it is absent; an existing one is never overwritten,
+because it is the operator's one file for the machine.
 
 From a source checkout, run the installer there:
 
@@ -180,7 +182,8 @@ export DEEPSEEK_API_KEY=...
 `slife2.yaml` is required — there is no built-in configuration. The installer
 seeds the shipped file into a new home; a checkout uses the `slife2.yaml` beside
 its code. `AGENTS.md` is required too; the installer writes it, and a reinstall
-replaces it.
+replaces it. The machine-level file `machine.yaml` is seeded beside the default
+home (`~/.slife2/machine.yaml`) only when absent.
 
 ### Docker
 
@@ -347,8 +350,8 @@ console script.
 100** (agent 24100, toolhub 24120). The local MQTT broker is not shifted: both
 stacks share it. Mirrored mode makes the Windows and WSL loopbacks one, so a WSL
 stack on the default ports would be visible to — and silently reused by — a
-Windows instance. `wsl_port_offset` changes the shift: default 100, `0` disables
-it, and it is ignored outside mirrored mode.
+Windows instance. `wsl_port_offset` in the machine config changes the shift:
+default 100, `0` disables it, and it is ignored outside mirrored mode.
 
 ## Using the terminal UI
 
@@ -492,9 +495,18 @@ and one embedding provider under `embeddings:`. A missing file stops the start
 with a one-line error naming the directory searched; a file that cannot be loaded
 stops it naming the file and the mistake.
 
+**A machine has one more configuration file**: `machine.yaml` at
+`~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names). It holds
+`servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` — one set
+of plugin endpoints, one tunnel, one broker for every home on the machine,
+because the plugins are shared by design. A home `slife2.yaml` that writes one of
+those keys is refused by name. The file is optional; its absent sections are the
+built-in defaults.
+
 When an upgrade brings a changed `slife2.yaml`, the installer renames the old
 one to `slife2-deprecated.yaml` and installs the shipped one. slife2 reads only
-`slife2.yaml`.
+`slife2.yaml`. `machine.yaml` is seeded only when absent and is never renamed or
+overwritten: it is the operator's.
 
 `AGENTS.md` sits beside the configuration and is required as well. It is the
 model's guide to its tools, included in the system prompt every conversation
@@ -512,7 +524,6 @@ is a `${VAR}` reference resolved at runtime.
 | `providers:` | Chat providers and their models; `providers.default:` names the model a new conversation starts on, as `provider/model`. |
 | `embeddings:` | Embedding providers used by the turn, tool, and cabinet indexes; `embeddings.default:` selects the one in use, and each may name an optional `rerank_model` for the recall's rerank stage. |
 | `media:` | Image, video, speech, and transcription providers. |
-| `file-tunnel:` | The public-URL provider for local files; `file-tunnel.default:` selects it. |
 | `mcp:` | External MCP servers (stdio or HTTP). |
 | `rest-api:` | OpenAPI documents exposed as tools. |
 | `cli:` | Commands already installed on the machine. |
@@ -520,12 +531,15 @@ is a `${VAR}` reference resolved at runtime.
 | `agent:` | The iteration cap and the system-prompt template. |
 | `context:` | Limits for the context decision. |
 | `agent-task:` | `max_running`, the number of background tasks per agent. |
-| `subagent:` | `max_running`, and the broker and `org` for the local subagent network. |
-| `peer_agent:` | The remote peer-agent network. |
+| `subagent:` | `max_running` and the `org` for the local subagent network; its broker and provider are the machine config's. |
+| `peer_agent:` | The remote peer-agent network; its broker is its own and may be global (absent, it defaults to the machine's local broker). |
 | `organization:` | Organization profiles: the active profile, its optional mesh namespace, and its posts with their description, principal and approval rules. |
 | `tool_load:` | The loaded-tool cap, and the tools that start loaded and are never evicted. |
 | `tool_result:` | Size budget for a single tool result, in UTF-8 bytes. |
-| `servers:` | Address and port of each plugin server. Defaults are used when absent. |
+
+`servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` are not
+sections of this file: they are the machine config's (see
+[Location](#location)).
 
 There is no `wechat:`, `cabinet:`, `schedule:`, or `tui:` section. A WeChat login
 is created by scanning a QR code and stored under the agent's directory. The
@@ -585,8 +599,8 @@ cli:
     install: uv pip install yt-dlp
 ```
 
-The shipped `slife2.yaml` is annotated in place and is the reference for every
-key.
+The shipped `slife2.yaml` and `machine.yaml` are annotated in place and are the
+reference for every key.
 
 ### Editing the configuration
 
@@ -792,7 +806,7 @@ configured and inert.
 | `localhost.run` | An `ssh` client | A random `*.lhr.life` hostname that rotates every few hours; TLS terminates at the provider. |
 | `cloudflare` | The `cloudflared` binary | A `*.trycloudflare.com` hostname stable for the process's lifetime. |
 
-The built-in default is `ngrok`. The shipped `slife2.yaml` selects `cloudflare`,
+The built-in default is `ngrok`. The shipped `machine.yaml` selects `cloudflare`,
 which needs no account; set `active:` to `localhost.run` if `cloudflared` is not
 installed. A tunnel that is not up, or whose URL cannot be reached, is refused
 rather than handed out. The `tunnel_status` tool reports the state, URL,
@@ -1074,7 +1088,9 @@ subagent:
 
 ## Data locations
 
-A data directory (a **home**) contains:
+A machine's one `machine.yaml` sits beside the default home, not inside one:
+`~/.slife2/machine.yaml`, or the path `SLIFE2_MACHINE_CONFIG` names. A data
+directory (a **home**) contains:
 
 ```text
 <data>/

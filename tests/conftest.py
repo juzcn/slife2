@@ -41,6 +41,7 @@ from typing import Any
 import pytest
 
 from slife2.libs.host import secrets
+from slife2.libs.host.paths import MACHINE_ENV_VAR
 from slife2.libs.turn import tokens
 
 #: Every module that dials one of *our* servers, and the names it does it
@@ -214,6 +215,9 @@ def isolated_runtime(tmp_path, monkeypatch: pytest.MonkeyPatch) -> Path:
     data = tmp_path / "data"
     monkeypatch.setenv("SLIFE2_DATA_DIR", str(data))
     monkeypatch.setenv("SLIFE2_RUNTIME_DIR", str(tmp_path / "runtime"))
+    # The machine config is one file per machine, and the developer's is not
+    # this test's: point every test at its own, whether or not it writes one.
+    monkeypatch.setenv(MACHINE_ENV_VAR, str(tmp_path / "machine.yaml"))
     # `providers:` is the one section a file cannot leave out, so the shared
     # `A_HOME_CONFIG` supplies it and nothing else; every other section keeps
     # the built-in default the suite has always run on.

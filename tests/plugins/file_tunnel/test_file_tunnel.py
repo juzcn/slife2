@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +28,7 @@ from fastmcp.exceptions import ToolError
 
 import slife2.helpers.timeouts as _T
 from slife2.libs.host.config import FileTunnelSettings, load
-from slife2.libs.host.paths import data_dir
+from slife2.libs.host.paths import MACHINE_ENV_VAR, data_dir
 from slife2.libs.plugin.audience import conversation_meta, for_the_model
 from slife2.plugins.file_tunnel.providers import (
     _TUNNEL_URL_ENV,
@@ -274,37 +273,6 @@ def exposed_url(answer: dict[str, Any]) -> str:
 
 
 # --- the surface --------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_a_home_with_a_different_tunnel_section_is_refused(
-    tmp_path: Path,
-) -> None:
-    """**One tunnel per machine; a different section is refused, not ignored.**
-
-    The provider and its options are chosen when the process starts.  A home
-    that wrote a different `file-tunnel:` cannot be served by the same tunnel,
-    and using the starter's silently would be the config leak this check
-    exists to stop.
-    """
-    picture = tmp_path / "picture.png"
-    picture.write_bytes(b"pixels")
-    starter = load()
-    theirs = replace(
-        starter,
-        file_tunnel=replace(
-            starter.file_tunnel,
-            active="cloudflare",
-            providers={"cloudflare": {}},
-        ),
-    )
-    server = build_server(starter, source=lambda: theirs, provider=FakeTunnel())
-
-    async with Client(server) as client:
-        answer = await ask(client, "expose_local_file", path=str(picture))
-
-    assert "one tunnel per machine" in answer
-    assert "cloudflare" in answer
 
 
 @pytest.mark.asyncio
@@ -1086,20 +1054,23 @@ async def test_a_link_minted_while_the_file_was_absent_never_serves(
     assert (await serve_exposed(exposure)).status_code == 403
 
 
-def test_the_config_the_shipped_file_names_is_one_this_build_builds() -> None:
-    """`slife2.yaml` is what every install seeds, so a provider it ships that
+def test_the_config_the_shipped_file_names_is_one_this_build_builds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`machine.yaml` is what every install seeds, so a provider it ships that
     this build cannot construct is a tunnel that fails on first run.
 
-    Reads the real file, whose `${VAR}` references stay unresolved until
+    Reads the real files, whose `${VAR}` references stay unresolved until
     `options_for` runs when a tunnel starts — the load no longer opens
     credstore in every server process.  A shipped config that only parses on
     the machine it was written on is the bug this catches.
     """
     root = REPO
+    monkeypatch.setenv(MACHINE_ENV_VAR, str(root / "machine.yaml"))
     section = load(root / "slife2.yaml").file_tunnel
     assert section.active in KNOWN_PROVIDERS
     for name in KNOWN_PROVIDERS:
-        assert name in section.providers, f"{name} missing from slife2.yaml"
+        assert name in section.providers, f"{name} missing from machine.yaml"
 
 
 def test_the_default_active_provider_is_the_module_constant() -> None:
@@ -1109,10 +1080,13 @@ def test_the_default_active_provider_is_the_module_constant() -> None:
     assert FileTunnelSettings().active == DEFAULT_PROVIDER
 
 
-def test_the_shipped_config_reaches_the_plugin() -> None:
-    """The section, the `servers:` entry and the plugin's own key have to agree
-    or the plugin starts with no address to forward to."""
+def test_the_shipped_config_reaches_the_plugin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The machine section, the `servers:` entry and the plugin's own key have
+    to agree or the plugin starts with no address to forward to."""
     root = REPO
+    monkeypatch.setenv(MACHINE_ENV_VAR, str(root / "machine.yaml"))
     config = load(root / "slife2.yaml")
     assert config.server("file-tunnel").port == 24038
     assert "file-tunnel" in config.plugins()

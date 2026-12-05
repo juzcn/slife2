@@ -1,0 +1,55 @@
+# machine.yaml — the machine-level configuration, seeded to
+# `~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names).
+#
+# One set of plugin endpoints, one local broker and one public-URL provider for
+# every home on this machine: the plugins are shared by design, so these facts
+# belong here and not in any home's `slife2.yaml`.
+
+# One process per entry, at 127.0.0.1:<port>/mcp.
+servers:
+  openai-completions: {port: 24001}
+  anthropic-messages: {port: 24002}
+  openai-responses: {port: 24003}
+  embeddings: {port: 24004}
+  agent: {port: 24000}
+  context: {port: 24010}
+  toolhub: {port: 24020}
+  mcp-tools: {port: 24033}
+  restapi-tools: {port: 24034}
+  cli-server: {port: 24032}
+  skills-server: {port: 24031}
+  job-server: {port: 24042}
+  wechat: {port: 24030}
+  cabinet: {port: 24035}
+  tui: {port: 24005}
+  schedule: {port: 24039}
+  peer-agent: {port: 24040}
+  subagent: {port: 24041}
+  media: {port: 24036}
+  file-tunnel: {port: 24038}
+  agent-task: {port: 24037}
+  a2ui: {port: 24043}
+
+# The local subagent network's broker.  `peer_agent:` may name a different,
+# global one; left out, the remote mesh meets here too.
+broker:
+  provider: mosquitto
+  host: localhost
+  port: 1883
+
+# WSL2 mirrored-networking port shift; 0 disables it.
+wsl_port_offset: 100
+
+# The public-URL provider for local files; `default` picks the one in use.
+file-tunnel:
+  default: cloudflare
+  providers:
+    ngrok:
+      token: ${NGROK_AUTHTOKEN}
+    localhost.run:
+      host: localhost.run
+      user: nokey
+      remote_port: 80
+    cloudflare:
+      # http2 avoids QUIC failures behind a proxy or TUN adapter.
+      protocol: http2

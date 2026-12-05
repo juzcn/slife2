@@ -43,7 +43,7 @@ from fastmcp import Client
 import slife2.helpers.timeouts as _T
 from slife2.libs.host import launcher, statefile
 from slife2.libs.host.config import LOCAL_SERVERS, REQUIRED_AUTOLOAD, load
-from slife2.libs.host.paths import DATA_ENV_VAR
+from slife2.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR
 from tests.e2e.edges import (
     MODEL,
     WECHAT_AGENT,
@@ -146,19 +146,19 @@ def _free_ports(names: Iterable[str]) -> dict[str, int]:
     return chosen
 
 
-def _config_text(provider_url: str, ports: dict[str, int], broker_port: int) -> str:
+def _config_text(
+    provider_url: str, ports: dict[str, int], broker_port: int
+) -> tuple[str, str]:
+    """The home file and the machine file, because the addresses are the machine's."""
     servers = "\n".join(f"  {name}: {{port: {port}}}" for name, port in ports.items())
     # **The names the system works by are read from their one spelling.**  A
     # copy here is a copy that falls behind (it did when `_turn_compact`
     # arrived), and the e2e lane is outside the fast run that would have said
     # so — its first sign is every scenario failing to load this file.
     required = "\n".join(f"    - {name}" for name in REQUIRED_AUTOLOAD)
-    return f"""\
-# Written by the e2e test: no sections a turn does not need, and every address
-# on a port this process picked.
-servers:
-{servers}
-
+    home = f"""\
+# Written by the e2e test: no sections a turn does not need; the addresses are
+# in the machine file beside it.
 # **Deliberately not the default.**  One number bounds both sides of the
 # arrangement — the harness shortening an output too large for a conversation,
 # and a tool of ours handing text back — and a test that read it from the
@@ -203,18 +203,27 @@ embeddings:
       model: {MODEL}
       api_key: {API_KEY}
 
-# Both networks meet on the broker this process serves, because a machine meets
-# its own subagents somewhere and a remote mesh that says nothing meets there.
-# The edges are stubs — the broker and the bridge are the two networks whose
-# far end is not slife2 — and everything between a message and an answer is the
-# real stack.
+# The global mesh names its own broker — it may meet somewhere else — and here
+# it is the stub this process serves.  The *local* broker is the machine's and
+# lives in the machine file beside this one; the subagent section only turns the
+# local network on.
 peer_agent:
   broker: {{host: 127.0.0.1, port: {broker_port}}}
 
-subagent:
-  broker: {{host: 127.0.0.1, port: {broker_port}}}
+subagent: {{}}
 
 """
+    machine = f"""\
+# The addresses and the local broker: one set per machine, not per home.
+servers:
+{servers}
+
+broker:
+  provider: mosquitto
+  host: 127.0.0.1
+  port: {broker_port}
+"""
+    return home, machine
 
 
 def _seed_wechat_login(data: Path, base_url: str) -> None:
@@ -277,6 +286,7 @@ async def stack(
     config = None
     try:
         monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+        monkeypatch.setenv(MACHINE_ENV_VAR, str(tmp_path / "machine.yaml"))
         _seed_wechat_login(tmp_path, ilink.base_url)
         # **Derived from `LOCAL_SERVERS`, not written out.**  A hand-kept list is
         # a list that goes stale, and this one had: `subagent` was missing, so it
@@ -289,9 +299,11 @@ async def stack(
         # names now gets a port nobody else is on, which is what `_config_text`'s
         # own comment promises.
         ports = _free_ports((*LOCAL_SERVERS, "openai-completions"))
-        (tmp_path / "slife2.yaml").write_text(
-            _config_text(provider.base_url, ports, broker.port), encoding="utf-8"
+        home_text, machine_text = _config_text(
+            provider.base_url, ports, broker.port
         )
+        (tmp_path / "slife2.yaml").write_text(home_text, encoding="utf-8")
+        (tmp_path / "machine.yaml").write_text(machine_text, encoding="utf-8")
         config = load()
         outcomes = list(launcher.ensure_all(config))
         failed = [one for one in outcomes if not one.ok]
