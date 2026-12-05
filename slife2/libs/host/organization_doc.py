@@ -257,7 +257,7 @@ def fetch_retained(
     deadline = time.monotonic() + timeout
     try:
         while not result and not refused and time.monotonic() < deadline:
-            client.loop(timeout=0.1)
+            client.loop(timeout=_T.timeouts.pacing.broker_poll)
     finally:
         client.disconnect()
     if refused:
