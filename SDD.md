@@ -2695,7 +2695,10 @@ present but refuse, saying what to add.
 
 `organization:` is the one section whose absent default is a **profile**: the
 built-in classic profile, which is today's behavior — no posts, no mesh
-override, and no card or roster change. A profile has `mode: classic | org`, an
+override, and no card or roster change. **A profile may state `mode: classic`
+too**, and `active: classic` selects the original behavior explicitly; the
+built-in profile is the same thing when the section is absent. A profile has
+`mode: classic | org`, an
 optional `mesh: {org, unit}` (org only), and `posts:` keyed by agent name; a
 post has a required `description`, an optional `principal`, and `approvals:
 {class: machine|human, default: ...}`. A classic profile refuses `posts` and

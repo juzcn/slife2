@@ -323,25 +323,33 @@ agent:
   # A Jinja2 template beside this file; omit for the shipped one.
   # system_prompt: prompts/jack.j2
 
-# The organization model, opt-in.  With no section the built-in classic profile
-# keeps today's behavior; `mode: org` enables posts, their charters, and the
-# remote mesh namespace.  `active` picks a profile; `--org NAME` overrides it
-# for one run.  A profile's posts are keyed by agent name; an approval class is
-# `machine` (a machine-staffed post may decide) or `human` (a person at the
-# approver's post must sign), and a class nobody writes takes the default.
-# organization:
-#   active: acme
-#   profiles:
-#     acme:
-#       mode: org
-#       mesh: {org: acme, unit: ops}
-#       posts:
-#         finance:
-#           description: 费用审核与报销
-#           principal: ceo
-#           approvals:
-#             default: human
-#             expense: machine
+# The organization model.  `active` picks the profile; `classic` is the
+# original behavior and `dev` is the coding team.  `--org NAME` overrides it
+# for one run.  A classic profile cannot carry posts or a mesh; the built-in
+# classic profile is the same thing when this section is absent.  Posts are
+# keyed by agent name; an approval class is `machine` (a machine-staffed post
+# may decide) or `human` (a person at the approver's post must sign), and a
+# class nobody writes takes the default.
+organization:
+  active: dev
+  profiles:
+    classic:
+      mode: classic
+    dev:
+      mode: org
+      posts:
+        team-lead:
+          description: 工程团队负责人，拥有合并决定
+          approvals:
+            default: human
+            dependency: machine
+            merge: human
+        coder:
+          description: 实现改动，提交 patch 供 review
+          principal: team-lead
+        reviewer:
+          description: 审查 patch、测试与截图
+          principal: team-lead
 
 # A2UI: the catalog the model draws interactive surfaces with.  `terminal` is
 # the shipped terminal catalog; a path names a custom JSON document (its
