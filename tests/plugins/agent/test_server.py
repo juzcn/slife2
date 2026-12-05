@@ -4131,9 +4131,7 @@ def _one_tool_call(arguments: dict[str, Any]) -> FakeBackend:
         ScriptedTurn(
             result=StreamChatResult(
                 text="checking",
-                tool_calls=(
-                    ToolCall(id="c1", name="skill_list", arguments=arguments),
-                ),
+                tool_calls=(ToolCall(id="c1", name="skill_list", arguments=arguments),),
                 stop_reason="tool_calls",
             ),
             chunks=[Chunk(text="checking")],

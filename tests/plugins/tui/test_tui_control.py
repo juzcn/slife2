@@ -153,7 +153,9 @@ async def test_a_handed_over_message_reaches_the_attached_window() -> None:
     assert seen == [Handover(ticket=1, text="hi", channel="wechat")]
 
 
-async def test_a_signature_is_a_handover_and_the_person_s_answer_is_its_terminal() -> None:
+async def test_a_signature_is_a_handover_and_the_person_s_answer_is_its_terminal() -> (
+    None
+):
     """The signature road: the plugin asks, the window answers, the caller gets it."""
     server = control.build_server()
     request = SignatureRequest(

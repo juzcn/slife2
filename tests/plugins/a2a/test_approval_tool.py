@@ -79,9 +79,7 @@ async def ask(client: Client, **overrides: Any):
         "action_class": "payment",
     }
     arguments.update(overrides)
-    return await client.call_tool(
-        TOOL, arguments, meta=conversation_meta(AGENT)
-    )
+    return await client.call_tool(TOOL, arguments, meta=conversation_meta(AGENT))
 
 
 @pytest.mark.asyncio
@@ -112,9 +110,7 @@ async def test_a_completed_approval_grants_the_gated_call(monkeypatch) -> None:
 async def test_a_rejected_approval_refuses_with_its_reason(monkeypatch) -> None:
     sent = Sent()
     monkeypatch.setattr(A2AMesh, "connect", connected)
-    monkeypatch.setattr(
-        A2AMesh, "send_message", a_send(sent, REJECTED, "not this one")
-    )
+    monkeypatch.setattr(A2AMesh, "send_message", a_send(sent, REJECTED, "not this one"))
 
     async with Client(build_server(source=config, connecting=False)) as client:
         answer = await ask(client)
@@ -211,9 +207,7 @@ async def test_a_human_class_needs_a_person_and_a_machine_class_falls_through(
             (task_id, outcome, text)
         ),
     )
-    monkeypatch.setattr(
-        a2a_server, "staffing_of", lambda _name: "unattended"
-    )
+    monkeypatch.setattr(a2a_server, "staffing_of", lambda _name: "unattended")
     session = _an_approval_session()
 
     human = _org_config(approvals={"default": APPROVAL_HUMAN})
@@ -267,12 +261,8 @@ async def test_a_persistent_waiter_keeps_waiting_through_unreachable() -> None:
     mesh = A2AMesh(A2ASettings(configured=True), AGENT, persistent=True)
     session = Session(agent=AGENT, net=REMOTE, mesh=mesh)
     _wire(session)
-    future: asyncio.Future[dict[str, Any]] = (
-        asyncio.get_running_loop().create_future()
-    )
-    session.approvals["t1"] = ApprovalWait(
-        future, "jill", "payment", "c1", "t1"
-    )
+    future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+    session.approvals["t1"] = ApprovalWait(future, "jill", "payment", "c1", "t1")
 
     session.mesh.on_task_completion("t1", "never reached", UNREACHABLE, "jill")
 
@@ -288,9 +278,7 @@ async def test_a_persistent_waiter_keeps_waiting_through_unreachable() -> None:
     plain_session.approvals["t1"] = ApprovalWait(
         plain_future, "jill", "payment", "c1", "t1"
     )
-    plain_session.mesh.on_task_completion(
-        "t1", "never reached", UNREACHABLE, "jill"
-    )
+    plain_session.mesh.on_task_completion("t1", "never reached", UNREACHABLE, "jill")
     assert plain_future.done()
     assert plain_future.result()["deferred"] is True
 
@@ -356,9 +344,7 @@ async def test_a_restored_approval_is_left_for_an_unattended_or_failed_window(
 
 @pytest.mark.asyncio
 async def test_a_restored_machine_class_is_left_pending(monkeypatch) -> None:
-    monkeypatch.setattr(
-        a2a_server, "staffing_of", lambda _name: STAFFING_ATTENDED
-    )
+    monkeypatch.setattr(a2a_server, "staffing_of", lambda _name: STAFFING_ATTENDED)
     session = _an_approval_session()
     record = session.mesh.inbound("t1")
     assert record is not None

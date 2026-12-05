@@ -680,9 +680,7 @@ class AgentCore:
         self,
         loop: Loop,
         conversation_id: ConversationId,
-        approve: Callable[
-            [ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]
-        ]
+        approve: Callable[[ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]]
         | None = None,
         deliver: Deliver | None = None,
         compressor: Compressor | None = None,

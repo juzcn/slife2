@@ -42,7 +42,7 @@ async def request_approval(
         return ApprovalVerdict(
             False,
             "Error: this machine is not on the peer network, so there is no "
-            'post to ask; set `peer_agent:` or use `_approve: true`.',
+            "post to ask; set `peer_agent:` or use `_approve: true`.",
         )
     arguments = json.dumps(call.arguments, ensure_ascii=False, default=str)
     if len(arguments) > APPROVAL_ARGUMENT_CHARS:

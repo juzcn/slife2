@@ -128,9 +128,7 @@ class InboxStore:
         self._subagent = ""
 
     @classmethod
-    def open(
-        cls, path: Path, *, agent: str = "", subagent: str = ""
-    ) -> InboxStore:
+    def open(cls, path: Path, *, agent: str = "", subagent: str = "") -> InboxStore:
         store = cls(path)
         store._agent = agent
         store._subagent = subagent
@@ -403,8 +401,6 @@ class InboxStore:
             )
 
 
-def open_inbox(
-    path: Path, *, agent: str = "", subagent: str = ""
-) -> InboxStore:
+def open_inbox(path: Path, *, agent: str = "", subagent: str = "") -> InboxStore:
     """Open (or create) one member's approval inbox."""
     return InboxStore.open(path, agent=agent, subagent=subagent)

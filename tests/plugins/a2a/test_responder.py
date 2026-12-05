@@ -236,10 +236,8 @@ async def test_an_approval_task_is_marked_and_handed_with_its_info(
     """The variables are the classification, and the record carries the class."""
     task_id = _new_task()
     handed: list[tuple[str, Any]] = []
-    mesh.on_inbound_task = (
-        lambda source, content, tid, kind="task", approval=None: handed.append(
-            (kind, approval)
-        )
+    mesh.on_inbound_task = lambda source, content, tid, kind="task", approval=None: (
+        handed.append((kind, approval))
     )
     message = _send(task_id, "m1", "please approve")
     message["params"]["metadata"]["variables"] = {

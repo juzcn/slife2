@@ -442,9 +442,7 @@ class FakeWindowClient:
         # would let a test pass while the app's worker spun on a dead session.
         await asyncio.Event().wait()
 
-    async def answer_sign(
-        self, ticket: int, approved: bool, reason: str = ""
-    ) -> str:
+    async def answer_sign(self, ticket: int, approved: bool, reason: str = "") -> str:
         self.sign_answers.append((ticket, approved, reason))
         return ""
 

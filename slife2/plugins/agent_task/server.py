@@ -961,9 +961,7 @@ def build_server(
         #: agent's task follows the profile it started under.
         org = not task.subagent and organization_mode(current) == "org"
 
-        async def approve(
-            call: ToolCall, request: ApprovalRequest
-        ) -> ApprovalVerdict:
+        async def approve(call: ToolCall, request: ApprovalRequest) -> ApprovalVerdict:
             """A task has no window, so its local rule is today's grant.
 
             A top-level agent's task in an org profile may delegate; a task

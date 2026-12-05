@@ -605,9 +605,7 @@ def read_approval(value: Any) -> tuple[ApprovalRequest | None, str | None]:
                 f"a delegated approval takes `post` and `class`"
             )
         return (
-            ApprovalRequest(
-                post=post.strip(), action_class=action_class.strip()
-            ),
+            ApprovalRequest(post=post.strip(), action_class=action_class.strip()),
             None,
         )
     return None, (
@@ -838,8 +836,7 @@ class ToolRegistry:
         #: turn: augmenting sixty schemas per request would be paying the
         #: per-request tax this design already pays twice (see `META_PROPERTIES`).
         self._advertised: list[ToolSpec] = [
-            advertised(t.spec, meta_properties=self._meta)
-            for t in self._tools.values()
+            advertised(t.spec, meta_properties=self._meta) for t in self._tools.values()
         ]
 
     @property
@@ -888,9 +885,7 @@ class ToolRegistry:
         if found is None:
             return False
         self._tools[found.spec.name] = found
-        self._advertised.append(
-            advertised(found.spec, meta_properties=self._meta)
-        )
+        self._advertised.append(advertised(found.spec, meta_properties=self._meta))
         logger.info("acquired %r for a call outside the request's list", name)
         return True
 

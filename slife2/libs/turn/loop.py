@@ -208,9 +208,7 @@ class AgentLoop:
         *,
         max_iterations: int = 0,
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
-        approve: Callable[
-            [ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]
-        ]
+        approve: Callable[[ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]]
         | None = None,
         surface: Callable[[ToolCall, dict[str, Any]], Awaitable[tuple[str, bool]]]
         | None = None,
@@ -846,9 +844,7 @@ class AgentLoop:
         if meta.timeout_error is not None:
             return await self._tools.execute(_not_run(call, meta.timeout_error))
         if meta.approval_error is not None:
-            return await self._tools.execute(
-                _not_run(call, meta.approval_error)
-            )
+            return await self._tools.execute(_not_run(call, meta.approval_error))
         # **A name outside the list is resolved before the timeout is bound**,
         # because whether the tool declares its own `timeout` is a fact about
         # its schema, and a tool this request did not carry has no schema here

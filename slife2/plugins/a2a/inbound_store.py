@@ -149,9 +149,7 @@ class InboundStore:
         try:
             self._durable.update_inbound(task)
         except Exception:  # noqa: BLE001 - the live record is the answer here
-            logger.exception(
-                "a2a_inbox_update_failed task=%s", task.task_id
-            )
+            logger.exception("a2a_inbox_update_failed task=%s", task.task_id)
 
     # ── Lifecycle ───────────────────────────────────────────────────────
 

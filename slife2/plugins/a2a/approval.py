@@ -75,9 +75,7 @@ class ApprovalInfo:
 
     def text(self) -> str:
         """The task's message: what the approver's model reads."""
-        class_phrase = (
-            f" (class {self.action_class!r})" if self.action_class else ""
-        )
+        class_phrase = f" (class {self.action_class!r})" if self.action_class else ""
         return (
             f"{self.requester} asks you to approve a call to {self.tool!r}"
             f"{class_phrase}. Arguments: {self.arguments_text}. "

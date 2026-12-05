@@ -705,9 +705,7 @@ async def test_a_denied_call_runs_nothing_and_mounts_nothing() -> None:
         seen.append("ran")
         return "did it"
 
-    async def deny(
-        _call: ToolCall, _request: ApprovalRequest
-    ) -> ApprovalVerdict:
+    async def deny(_call: ToolCall, _request: ApprovalRequest) -> ApprovalVerdict:
         return ApprovalVerdict(False)
 
     observer = ListObserver()
@@ -832,9 +830,7 @@ async def test_a_bad_approve_shape_is_answered_without_dispatch() -> None:
         seen.append("ran")
         return "did it"
 
-    call = ToolCall(
-        id="1", name="sensitive", arguments={"_approve": {"post": "ceo"}}
-    )
+    call = ToolCall(id="1", name="sensitive", arguments={"_approve": {"post": "ceo"}})
     messages: list[Message] = []
     await one(call, [a_tool("sensitive", sensitive)]).run_turn(messages, "hi")
 

@@ -333,14 +333,11 @@ async def sign_at_window(
                     SIGN,
                     {"agent": agent, "request": json.dumps(request.to_wire())},
                     timeout=(
-                        _T.timeouts.deliver.approval
-                        + _T.timeouts.deliver.reply_first
+                        _T.timeouts.deliver.approval + _T.timeouts.deliver.reply_first
                     ),
                 )
             except Exception as exc:  # noqa: BLE001 - no person is a refusal, not a raise
-                logger.debug(
-                    "the signature for %s could not be asked: %s", agent, exc
-                )
+                logger.debug("the signature for %s could not be asked: %s", agent, exc)
                 return SignatureVerdict(
                     False, f"the window could not sign: {exc}", reached=False
                 )

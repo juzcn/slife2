@@ -718,9 +718,7 @@ def _wire(session: Session) -> None:
         # the one that does not is the hole.
         source = safe_name(source)
         marker_id = (
-            (task_id or None)
-            if kind in ("task", "task_input", "approval")
-            else None
+            (task_id or None) if kind in ("task", "task_input", "approval") else None
         )
         marker_type = {
             "task": "task_request",
@@ -1459,8 +1457,7 @@ async def _drain(
                         # what it never delivered.  An unknown write may have
                         # landed, and retrying that is how one task runs twice.
                         logger.info(
-                            "a2a_delivery_held agent=%s task=%s: the window is "
-                            "away",
+                            "a2a_delivery_held agent=%s task=%s: the window is away",
                             describe((session.agent, session.subagent)),
                             task_id,
                         )
@@ -2046,15 +2043,11 @@ def build_server(
                     store = inbox_store.InboxStore.open(ledger.path)
                     agent = store.agent
                     if not agent:
-                        logger.warning(
-                            "a2a_inbox_no_agent path=%s", ledger.path
-                        )
+                        logger.warning("a2a_inbox_no_agent path=%s", ledger.path)
                         continue
                     pending = store.pending_approvals()
                 except Exception as exc:  # noqa: BLE001 - damage is named, not healed
-                    logger.error(
-                        "a2a_inbox_damaged path=%s: %s", ledger.path, exc
-                    )
+                    logger.error("a2a_inbox_damaged path=%s: %s", ledger.path, exc)
                     continue
                 if pending:
                     key = (home_key(ledger.home), agent)
@@ -2498,9 +2491,7 @@ def build_server(
                         await asyncio.to_thread(
                             durable.update_outbound,
                             task_id,
-                            "answered"
-                            if verdict.get("approved")
-                            else "refused",
+                            "answered" if verdict.get("approved") else "refused",
                             str(verdict.get("reason") or ""),
                         )
                 return verdict
@@ -2829,9 +2820,7 @@ def build_server(
                     # A member nothing has woken has no card: `offline` is
                     # this roster's word for it, and it was not assumed from a
                     # card at all.
-                    found.setdefault(
-                        safe_name(name), ("offline", False, "", "unknown")
-                    )
+                    found.setdefault(safe_name(name), ("offline", False, "", "unknown"))
         own_row: dict[str, Any] = {
             "agent_name": safe_name(own.agent_name),
             "status": safe_name(own.status),

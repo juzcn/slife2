@@ -157,6 +157,8 @@ class _PersistentMqttConfig(MqttConfig):
         props.SessionExpiryInterval = int(_T.timeouts.retain.a2a_session)
         kwargs["properties"] = props
         return kwargs
+
+
 #: The profile's identifier alphabet for org/unit/agent ids.  A name outside
 #: it cannot be a topic segment or an MQTT client id, so `connect` refuses it
 #: before dialling rather than letting the broker answer with a lesser error.
@@ -166,6 +168,7 @@ _IDENTITY_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 def is_member_name(name: str) -> bool:
     """Whether *name* can be an MQTT identity on this mesh's topic space."""
     return bool(_IDENTITY_RE.fullmatch(name))
+
 
 # A2A-over-MQTT requester retry profile (the profile's standard defaults,
 # implemented by the SDK's Requester — mirrored here for the push model):
@@ -900,9 +903,7 @@ class A2AMesh:
         #: window is away; the name probe deliberately does not.
         self._persistent = persistent
         self._session_cfg = (
-            _PersistentMqttConfig(
-                host=config.broker_host, port=config.broker_port
-            )
+            _PersistentMqttConfig(host=config.broker_host, port=config.broker_port)
             if persistent
             else self._mqtt_cfg
         )
@@ -1555,9 +1556,7 @@ class A2AMesh:
         # them, but a line saying "online" again would be a heartbeat dressed
         # as news.
         changed = (
-            prev is None
-            or prev.status != status
-            or prev.presence_assumed != assumed
+            prev is None or prev.status != status or prev.presence_assumed != assumed
         )
         self._peers[agent_id] = _PresencePeer(
             agent_id, status, assumed, description, staffing
@@ -2646,9 +2645,7 @@ class A2AMesh:
                     self._durable.finish_inbound, record.task_id, outcome, text
                 )
             except Exception as exc:  # noqa: BLE001 - the decision still stands; the file is a mirror
-                logger.error(
-                    "a2a_inbox_finish_failed task=%s: %s", record.task_id, exc
-                )
+                logger.error("a2a_inbox_finish_failed task=%s: %s", record.task_id, exc)
         client = self._outbound
         if client is None or not self._connected or not record.response_topic:
             return
@@ -2758,9 +2755,7 @@ class A2AMesh:
         # that this member asked, so the model can re-send or cancel instead of
         # believing the request never existed.
         if self._durable is not None:
-            live = {
-                row["task_id"] for row in rows if row["direction"] == "sent"
-            }
+            live = {row["task_id"] for row in rows if row["direction"] == "sent"}
             for record in self._durable.outbound_approvals():
                 if record.task_id in live:
                     continue

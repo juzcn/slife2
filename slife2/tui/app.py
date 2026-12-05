@@ -1989,9 +1989,7 @@ class SlifeApp(App[None]):
             "arguments": request.arguments,
         }
         prompt = self._active_transcript().add_approval(
-            ApprovalPrompt(
-                f"{request.requester} → {request.post}", arguments, future
-            )
+            ApprovalPrompt(f"{request.requester} → {request.post}", arguments, future)
         )
         self._signature = prompt
         prompt.focus()
@@ -2029,9 +2027,7 @@ class SlifeApp(App[None]):
         if answer:
             self._transcript.add_note(answer)
 
-    async def _answer_sign(
-        self, ticket: int, approved: bool, reason: str
-    ) -> None:
+    async def _answer_sign(self, ticket: int, approved: bool, reason: str) -> None:
         if self._window is None:
             return
         try:

@@ -83,9 +83,7 @@ def make_row(
     return Harness(name, arguments or {"path": "/tmp/notes.md"}, future), future
 
 
-def make_app(
-    respond, watch=None, window=None
-) -> tuple[SlifeApp, FakeAgentClient]:
+def make_app(respond, watch=None, window=None) -> tuple[SlifeApp, FakeAgentClient]:
     """A window with a scripted client, as `tests/tui/test_tui.py` builds one."""
     client = FakeAgentClient(respond)
     app = SlifeApp(
@@ -150,9 +148,7 @@ async def test_a_delegated_approval_draws_a_waiting_line() -> None:
     """The window is not asked: the post decides, and the line says who."""
 
     def respond(_prompt: str, on_event) -> str:
-        on_event(
-            ApprovalDelegated("c1", "pay", "ceo", "payment", {"amount": 10})
-        )
+        on_event(ApprovalDelegated("c1", "pay", "ceo", "payment", {"amount": 10}))
         on_event(
             TurnFinished(
                 text="done",

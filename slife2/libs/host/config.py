@@ -2263,8 +2263,7 @@ def add_org_argument(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="NAME",
         help=(
-            "use this organization profile for this run instead of "
-            "organization.active"
+            "use this organization profile for this run instead of organization.active"
         ),
     )
 
@@ -3097,9 +3096,7 @@ def _organization(raw: Any) -> OrganizationSettings:
             f"organization.active: {active!r} is not a profile in this file "
             f"(known: {', '.join(sorted(profiles))})"
         )
-    return OrganizationSettings(
-        active=active, profiles=profiles, overridden=overridden
-    )
+    return OrganizationSettings(active=active, profiles=profiles, overridden=overridden)
 
 
 def _profile(raw: Any, where: str) -> ProfileSettings:
@@ -3139,8 +3136,7 @@ def _post(raw: Any, where: str) -> PostSettings:
     description = read_text(section.get("description"), f"{where}.description")
     if not description:
         raise ConfigError(
-            f"{where}: a post needs a description — the card and the prompt "
-            f"show it"
+            f"{where}: a post needs a description — the card and the prompt show it"
         )
     principal = read_text(section.get("principal"), f"{where}.principal") or ""
     return PostSettings(

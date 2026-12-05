@@ -177,7 +177,9 @@ def test_a_subagent_never_reads_a_post(isolated_runtime: Path) -> None:
     """
     live = _org_config("researcher", "A POST FOR THE SUBAGENT")
 
-    messages = opening_messages("jack", "researcher", live, SubagentSpec(role="research"))
+    messages = opening_messages(
+        "jack", "researcher", live, SubagentSpec(role="research")
+    )
 
     assert messages
     assert "A POST FOR THE SUBAGENT" not in messages[0].content

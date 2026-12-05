@@ -1507,9 +1507,7 @@ class TurnRuntime:
         *,
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
         max_iterations: int,
-        approve: Callable[
-            [ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]
-        ]
+        approve: Callable[[ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]]
         | None = None,
         surface: Callable[[ToolCall, dict[str, Any]], Awaitable[tuple[str, bool]]]
         | None = None,

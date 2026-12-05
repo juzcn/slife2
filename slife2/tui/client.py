@@ -922,9 +922,7 @@ class WindowClient(Protocol):
         """
         ...
 
-    async def answer_sign(
-        self, ticket: int, approved: bool, reason: str = ""
-    ) -> str:
+    async def answer_sign(self, ticket: int, approved: bool, reason: str = "") -> str:
         """Answer the signature row the window is showing.
 
         **A call of its own, on a connection of its own**: `attach` holds this
@@ -994,9 +992,7 @@ class MCPWindowClient(_MCPClient):
             ATTACH, {"agent": self._agent}, _progress(decode_handover, on_handover)
         )
 
-    async def answer_sign(
-        self, ticket: int, approved: bool, reason: str = ""
-    ) -> str:
+    async def answer_sign(self, ticket: int, approved: bool, reason: str = "") -> str:
         if self._answer_client is None:
             self._answer_client = await open_server(
                 self._url, name=TUI_SERVER_NAME, fallback_tool=ANSWER_SIGN
