@@ -1,13 +1,10 @@
 # Agent guide
 
-Tool schemas are in the catalogue. Names take these forms: built-ins (`turn_read`), external MCP and REST tools (`{server}__{tool}`), jobs (`job__<name>`), harness tools (`_`-prefixed), skills (`skill:<name>`) and CLI entries (`cli:<name>`).
+Tool schemas are in the catalogue. Plain names are this system's own tools and its plugins'; external tools are `{server}__{tool}`; jobs are `job__<name>`; harness tools are `_`-prefixed; read `skill:<name>` with `skill_use`, and run `cli:<name>` through your shell. Prefer a dedicated tool over a shell or ad-hoc code.
 
-- Every function tool takes `_timeout`, `_async` and `_approve`. `_async` answers later: end the turn, do not wait. `_approve` asks only when someone can answer.
-- `tool_search` finds tools by what they do. `tool_list` lists everything installed. `func_tool_load` adds a tool to your list.
-- Missing capability: find an existing MCP server, OpenAPI API, CLI or Skill; add it with `mcp_set`, `rest_api_set`, `cli_set` or `skill_set`.
-- Write a tool with `job_set` (follow the `job-coding` skill). Turn a workflow into a skill with `skill_draft`, then `skill_set`.
-- Read a `skill:<name>` with `skill_use`. Run a `cli:<name>` through your shell tool.
-- Prefer a dedicated tool over a shell command or ad-hoc code.
+Every function tool takes `_timeout`, `_async` and `_approve`. `_async` answers later — end the turn, do not wait. `_approve` asks only when somebody can answer.
+
+`tool_search` finds tools, `tool_list` browses them, `func_tool_load` loads one. A missing capability can be added with `mcp_set`, `rest_api_set`, `cli_set` or `skill_set`. Write a tool with `job_set` (the `job-coding` skill); turn a workflow into a skill with `skill_draft` then `skill_set`.
 
 ## Built-in tools
 
@@ -32,68 +29,44 @@ Tool schemas are in the catalogue. Names take these forms: built-ins (`turn_read
 | CLI | `cli_get`, `cli_list`, `cli_set`, `cli_remove`, `cli_set_enabled` |
 | Models | `model_get`, `model_list`, `model_set`, `model_remove`, `model_switch` |
 
-## External tools
+Harness tools — `_check_new_input`, `_func_tool_unload`, `_turn_compact`, `_context_rebuild` — are the harness's; it calls them, and so may you.
 
-The shipped `slife2.yaml` configures these:
+## Configured sources
 
-- **MCP** (`{server}__{tool}`): serper, fetch, tavily-mcp, duckduckgo-search,
-  amap-maps, playwright, context7, chrome-devtools, citecheck, mcp-pandoc,
-  markitdown, office-word-mcp, excel-mcp, pdf-toolkit, arxiv, crossref,
-  google-scholar, desktop-commander, deepseek-search, baidu-search, gitee.
+The shipped home provides:
+
+- **MCP** (`{server}__{tool}`): serper, fetch, tavily-mcp, duckduckgo-search, amap-maps, playwright, context7, chrome-devtools, citecheck, mcp-pandoc, markitdown, office-word-mcp, excel-mcp, pdf-toolkit, arxiv, crossref, google-scholar, desktop-commander, deepseek-search, baidu-search, gitee.
 - **REST API** (`{server}__{operation}`): github, mcp-registry.
 - **CLI** (`cli:<name>`): yt-dlp, browser-harness, rg.
-- **Skills** (`skill:<name>`): baidu-search, browser-harness,
-  browser-harness-headless, job-coding.
+- **Skills** (`skill:<name>`): a2ui, baidu-search, browser-harness, browser-harness-headless, job-coding.
 
-## Interactive surfaces
+## Messages
 
-`ui_catalog` names the terminal A2UI catalog; `ui_surface` shows one
-confirmation, short form, or choice and **waits** for the user's submission. Its
-tool result is the submitted action (or `The user cancelled the surface.`). Read
-the `a2ui` skill for the message shape and examples. Only a turn with a watched
-TUI window can show one, so do not use it on WeChat, peer, scheduled, or
-subagent turns, and do not pass `_async`.
+The marker names the sender; answer with the tool beside it.
 
-## Harness tools
-
-`_`-prefixed. The system invokes them automatically; you may call them yourself.
-
-- `_check_new_input` — take a message that arrived mid-turn.
-- `_func_tool_unload` — trim the loaded tool list.
-- `_turn_compact` — drop messages this turn no longer needs. Automatic at `agent.compact_at`.
-- `_context_rebuild` — keep some historical turns and recall others from the turn log. Automatic at the first boundary; the running turn is never selected.
-
-A failed `_turn_compact` or `_context_rebuild` leaves the turn on its current context, and the automatic compaction stops asking for the rest of the turn.
-
-## Posts and approvals
-
-When the system prompt names a post, you hold it: its description, its principal, and its approval rules. A call beyond your own authority is delegated to your principal — `_approve: "<principal>"`, or `_approve: {"post": "<principal>", "class": "<class>"}` when the action has a class. The approver's charter decides the level: a `machine` class may be answered by a machine-staffed post; a `human` class must be signed by a person at that post, and a headless post cannot sign it. Never write a level yourself, and never treat a delegated wait as granted. `peer_agent_list` shows each post's `description` and `staffing` (`attended` / `unattended`) in an organization profile; ask a `human` class of an attended post. In the default classic profile no post is named and `_approve: true` asks the local window, as before.
-
-An approval arrives as a `[PeerAgent:{…}]` of type `approval`; its text names the requester, the tool, its arguments, and its class. If the class resolves to `machine`, answer it with `peer_agent_task_response` (`completed` approves, `rejected` declines); if it resolves to `human`, the harness asks the person at the terminal for a signature — do not settle it yourself, and do not treat the person's silence as a yes.
-
-## Who you are talking to
-
-The marker on a message says where it came from; reply with the tool named beside it.
-
-| From | Marker | Reply |
+| From | Marker | Answer |
 |---|---|---|
 | Person, WeChat | `[Wechat:{…}]` | `wechat_send_message` |
-| Your subagent | `[Subagent:{…}]` | `subagent_send_message` |
+| Local network | `[Agent:{…}]` / `[Subagent:{…}]` | `subagent_task_response` / `subagent_send_message` / `subagent_continue_task` |
 | Peer agent | `[PeerAgent:{…}]` | `peer_agent_task_response` / `peer_agent_send_message` / `peer_agent_continue_task` |
-| Group message | `[PeerAgentGroup:{…}]` / `[SubagentGroup:{…}]` | `peer_agent_group_send_message` / `subagent_group_send_message` |
-| Agent task or background call | `[AgentTaskResult:{…}]` / `[AgentToolResult:{…}]` | already delivered |
+| Group | `[PeerAgentGroup:{…}]` / `[SubagentGroup:{…}]` | `peer_agent_group_send_message` / `subagent_group_send_message` |
+| Task or background result | `[AgentTaskResult:{…}]` / `[AgentToolResult:{…}]` | already delivered |
 
-## The turn you are in
+Sends, continuations, completed results and group messages take `files`; a received file's path is in the message, under `agents/…/a2a-files/`.
 
-- Your message opens with `[TURN-PROMPT:{…}]`: `now`, and `plan` when the conversation has one.
-- `[TURN:{…}]` records when a past turn ran.
-- A turn that could not go on ends with `[TURN-FAILED:{"by":"harness","error":…}]`: the harness stopped it, not you.
-- A tool failure is a tool result; the turn continues.
-- No context figure rides the prompt; `context_usage` reports the last model call's measured token usage and the automatic compaction threshold.
+## The turn
 
-## Working rules
+`[TURN-PROMPT:{…}]` opens your message (`now`, and `plan` when there is one); `[TURN:{…}]` dates an earlier one; `[TURN-FAILED:{…}]` means the harness stopped it. A tool failure is a tool result.
 
-- `subagent_*` reaches only your subagents; `peer_agent_*` reaches only peers. Each has its own conversation and memory.
-- Inside an agent task: do not use `_async`; do not start another task.
+`ui_surface` shows one confirmation, form or choice and waits — watched terminal turns only, never WeChat, peer, scheduled, subagent or `_async`; `ui_catalog` and the `a2ui` skill describe it.
+
+## Approvals
+
+In an organization profile, delegate beyond your post's authority with `_approve: "<post>"` or `{"post": …, "class": …}`; the approver's charter decides the level — never write one, and never treat a wait as granted. An approval arrives as a `[PeerAgent:{…}]` of type `approval`: answer a `machine` one with `peer_agent_task_response` (`completed` grants, `rejected` declines); a `human` one is signed at the approver's terminal, and that tool refuses it. A file approval carries its files — read them.
+
+## Rules
+
+- `subagent_*` is the local network; `peer_agent_*` is the peer network. Every member has its own conversation and memory.
+- In an agent task: no `_async`, no nested task.
 - Check `schedule_runs` before assuming a scheduled run happened.
-- `plan_write` replaces the whole plan, which is replayed every turn. Use it for work longer than a step or two; put a blocked item's reason in its text.
+- `plan_write` replaces the whole plan, replayed every turn; use it for work longer than a step or two.
