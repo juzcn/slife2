@@ -107,7 +107,7 @@ from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall, Usage
 from slife2.libs.turn.prompt import (
     opening_messages,
-    organization_namespace,
+    organization_domain,
 )
 from slife2.libs.turn.runtime import (
     ModelRef,
@@ -814,7 +814,7 @@ class AgentCore:
         # namespace is kept on the loop so an unchanged turn re-reads no
         # config: only the snapshot's stat is taken.
         staffing_mesh = (
-            organization_namespace(live, post_profile)
+            organization_domain(live, post_profile)
             if not subagent and post_profile
             else None
         )
@@ -1537,7 +1537,7 @@ class AgentCore:
                 live = self.current()
                 loop.post, loop.post_profile = post_name, post_profile
                 loop.staffing_mesh = (
-                    organization_namespace(live, post_profile) if post_profile else None
+                    organization_domain(live, post_profile) if post_profile else None
                 )
                 loop.roster_stamp = (
                     organization_doc.roster_stamp(*loop.staffing_mesh, post_profile)

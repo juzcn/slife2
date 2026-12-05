@@ -209,12 +209,21 @@ def _render(template: str | Path | None, context: dict[str, object]) -> str:
         raise ConfigError(f"cannot render {path}: {exc}") from exc
 
 
-def organization_namespace(live: Config, post_profile: str) -> tuple[str, str] | None:
-    """The `{org}/{unit}` the taken profile meets in, or None without one."""
+def organization_domain(
+    live: Config, post_profile: str
+) -> tuple[str, int, str, str] | None:
+    """The domain the taken profile meets in, or None without one.
+
+    The whole domain — broker address and namespace — because the snapshot is
+    keyed by it: two homes on one machine may meet in the same `{org}/{unit}`
+    on two brokers, and the cards behind the two snapshots are not the same.
+    """
     profile = live.organization.profiles.get(post_profile)
     if profile is None:
         return None
     return (
+        live.peer_agent.broker_host,
+        live.peer_agent.broker_port,
         profile.mesh.org or live.peer_agent.org,
         profile.mesh.unit or live.peer_agent.unit,
     )
@@ -238,12 +247,14 @@ def staffing_snapshot(
         return None, []
     if claim is None or not claim.post or not claim.post_profile:
         return None, []
-    namespace = organization_namespace(live, claim.post_profile)
-    if namespace is None:
+    domain = organization_domain(live, claim.post_profile)
+    if domain is None:
         return None, []
-    org, unit = namespace
+    host, port, org, unit = domain
     try:
-        roster = organization_doc.read_roster(org, unit, claim.post_profile)
+        roster = organization_doc.read_roster(
+            host, port, org, unit, claim.post_profile
+        )
     except organization_doc.DocumentError as exc:
         logger.warning("the staffing snapshot could not be read: %s", exc)
         return None, []

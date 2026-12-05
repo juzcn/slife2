@@ -181,6 +181,8 @@ def test_the_prompt_carries_the_organizations_staffing(isolated_runtime: Path) -
 
     live = _org_config("jack", "the release post")
     organization_doc.write_roster(
+        "localhost",
+        1883,
         "default",
         "default",
         "acme",

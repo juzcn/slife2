@@ -121,6 +121,8 @@ from slife2.libs.host.config import (
     Config,
     ConfigError,
     Net,
+    is_member_name,
+    is_profile_name,
     load,
     load_cached,
     net_settings,
@@ -906,7 +908,14 @@ def _wire(session: Session) -> None:
         # re-renders at a turn boundary — a note would leave the leader reading
         # yesterday's roster until somebody happened to speak to it.
         if event == "post":
-            own_post, own_profile = post_of(session.agent)
+            # **The claim is the session home's file**, and this callback runs
+            # on the MQTT reader with no call's home around it.  A daemon serves
+            # several homes, so the ambient one may be another home's — and the
+            # same agent name there may hold no post at all, which would drop
+            # the announcement (the same reason `write_roster_for` sets the
+            # home before reading).
+            with in_home(session.root):
+                own_post, own_profile = post_of(session.agent)
             if not own_post or card.profile != own_profile:
                 # **Only this organization's members are woken.**  A post name
                 # can exist in two profiles meeting in one mesh; the card's
@@ -1847,11 +1856,20 @@ def build_server(
                 f"peer plugin keeps trying."
             ) from exc
         try:
-            await asyncio.to_thread(organization_doc.write_cache, org, unit, payload)
+            await asyncio.to_thread(
+                organization_doc.write_cache,
+                settings.broker_host,
+                settings.broker_port,
+                org,
+                unit,
+                payload,
+            )
         except OSError as exc:
             logger.warning(
                 "organization write: %s could not be cached: %s",
-                organization_doc.cache_path(org, unit),
+                organization_doc.cache_path(
+                    settings.broker_host, settings.broker_port, org, unit
+                ),
                 exc,
             )
         logger.info(
@@ -1929,14 +1947,12 @@ def build_server(
                 f"cannot take a post."
             )
         # **A take or a leave is a domain act, so the card must be there to
-        # say it.**  An agent with no session yet is connected for this: the
-        # check reads the roster's retained cards and the refreshed card is
-        # republished, which is how the other agents learn who holds what.  A
-        # broker that is not answering fails the call rather than leaving a
-        # role the domain never heard about.
-        session = sessions.get((home_key(home()), agent, ""))
-        if session is None:
-            session = await connected(agent, USED, "")
+        # say it.**  The session is connected for this — even one built
+        # without a broker: the check reads the roster's retained cards, which
+        # only a live subscription delivers, and a cold cache would read as
+        # "nobody holds it".  A broker that is not answering fails the call
+        # rather than leaving a role the domain never heard about.
+        session = await connected(agent, USED, "")
         if desired:
             holder = await post_taken_by(session, desired, profile=profile)
             if holder:
@@ -1960,12 +1976,35 @@ def build_server(
             if charter is not None
             else mesh.DEFAULT_CARD_DESCRIPTION
         )
+        # **Crossing the classic/post line changes the broker session and the
+        # durable inbox**, which are constructor facts: only a new mesh can
+        # make a taken post's approvals outlive the process, or give a left
+        # post its clean session back.  A move between two posts — and a
+        # namespace move — is `rebind`'s own comparison.
+        crossing = (claim.post == "") != (desired == "")
         async with session.lock:
-            # **The profile may name another mesh.**  Rebinding here moves
-            # this member to the namespace its new role meets in; the card
-            # is refreshed for the case the namespace did not move but the
-            # description and post name did.
-            await rebind(session)
+            try:
+                await rebind(session, rebuild=crossing)
+            except Exception:
+                # **A binding that cannot produce a mesh is not a binding.**
+                # The claim was written before the build — the holder check
+                # and the card both need it first — so a damaged inbox that
+                # refuses `mesh_for` must hand the old claim back: the model
+                # is told the take failed, and the run stays the role it had.
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(write_claim, claim)
+                raise
+            if not session.mesh.is_connected:
+                # A rebuilt mesh is not connected; the role reaches the
+                # domain as the card its connect publishes.
+                try:
+                    await session.mesh.connect()
+                except Exception as e:  # noqa: BLE001 - the claim is the binding; the card is a hint and the next join publishes it
+                    logger.warning(
+                        "the mesh for %s could not rejoin after a post change: %s",
+                        agent,
+                        e,
+                    )
             changed = session.mesh.refresh_card(
                 description=description,
                 staffing=staffing_of(agent),
@@ -1996,7 +2035,7 @@ def build_server(
             "approvals": dict(charter.approvals) if charter is not None else {},
         }
 
-    async def rebind(session: Session) -> None:
+    async def rebind(session: Session, *, rebuild: bool = False) -> None:
         """Move a member onto the address the config names now, if it moved.
 
         **The caller holds the session's lock.**  That is the same lock every
@@ -2008,31 +2047,41 @@ def build_server(
         abandoned, not revived: a send on it is over, and its ladder is told so
         like any other teardown.  A pending departure belonged to the mesh being
         replaced and is cancelled with it.
+
+        **The replacement is built by `mesh_for`, because the address is not
+        the only constructor fact.**  The card's description, staffing and post,
+        the broker session's persistence and the durable approval inbox are all
+        read from the claim there; a bare `A2AMesh(wanted, …)` dropped every one
+        of them on a config edit, so an org run came back with a classic card
+        and no approvals that outlive the process.
+
+        **`rebuild` replaces the mesh even when the address did not move.**
+        `peer_agent_take_post`/`peer_agent_leave_post` change the claim without
+        changing the namespace, and crossing the classic/post boundary is a
+        persistence change no card can make: the broker session and the inbox
+        are constructor facts, so the mesh has to be built again.
         """
-        wanted = settings_for(session.agent)
-        if session.mesh.settings == wanted:
-            return
-        if session.departure is not None:
-            session.departure.cancel()
-            session.departure = None
-        previous = session.mesh
-        session.mesh = A2AMesh(
-            wanted,
-            session.agent,
-            subagent=session.subagent,
-            root=session.root,
-        )
+        with in_home(session.root):
+            wanted = settings_for(session.agent)
+            if not rebuild and session.mesh.settings == wanted:
+                return
+            if session.departure is not None:
+                session.departure.cancel()
+                session.departure = None
+            previous = session.mesh
+            session.mesh = mesh_for(session.agent, session.subagent, session.root)
         # The callbacks are the mesh's, so the new one has none until this runs.
         _wire(session)
+        watch_roster(session)
         logger.info(
             "a2a_mesh_rebound agent=%s from=%s/%s/%s to=%s/%s/%s",
             describe((session.agent, session.subagent)),
             previous.settings.broker_host,
             previous.settings.broker_port,
             f"{previous.settings.org}/{previous.settings.unit}",
-            wanted.broker_host,
-            wanted.broker_port,
-            f"{wanted.org}/{wanted.unit}",
+            session.mesh.settings.broker_host,
+            session.mesh.settings.broker_port,
+            f"{session.mesh.settings.org}/{session.mesh.settings.unit}",
         )
         try:
             await previous.disconnect()
@@ -2101,7 +2150,12 @@ def build_server(
                     for name in profile.posts
                 }
                 organization_doc.write_roster(
-                    settings.org, settings.unit, post_profile, posts
+                    settings.broker_host,
+                    settings.broker_port,
+                    settings.org,
+                    settings.unit,
+                    post_profile,
+                    posts,
                 )
         except (ConfigError, OSError) as exc:
             logger.warning(
@@ -2115,6 +2169,16 @@ def build_server(
                 session.agent,
                 exc,
             )
+
+    def watch_roster(session: Session) -> None:
+        """Point *session*'s mesh at the snapshot writer.
+
+        **Every mesh this session ever builds, not only the first.**  `rebind`
+        replaces the mesh, and the callback is a field of the mesh: a
+        replacement that is not rewired stops writing the snapshot, so the
+        prompt's staffing sentence freezes at the last card the old mesh saw.
+        """
+        session.mesh.on_roster = lambda: write_roster_for(session)
 
     def session_of(agent: str, subagent: str = "", root: Path | None = None) -> Session:
         """This member's mesh, built on first use and kept.
@@ -2169,7 +2233,7 @@ def build_server(
                     ),
                 )
             _wire(found)
-            found.mesh.on_roster = lambda: write_roster_for(found)
+            watch_roster(found)
             found.writer = asyncio.create_task(writer_in(where, found))
             sessions[key] = found
         return found
@@ -2456,7 +2520,9 @@ def build_server(
         """
         logger.info("a2a_broker %s", ensure_broker(settings))
 
-    async def cache_organization_document(message: Any) -> None:
+    async def cache_organization_document(
+        message: Any, settings: A2ASettings
+    ) -> None:
         """Keep the domain's document cached where a config load can read it.
 
         **A message that is not a document this build reads is named and
@@ -2466,6 +2532,11 @@ def build_server(
         serving the damaged bytes would be worse.  A cleared retained message
         (an empty payload) is different: it means the domain has no document,
         so the cache goes and the next read names the topic.
+
+        **`settings` is the broker the message arrived on.**  The topic names
+        the namespace but not the address, and the cache is keyed by the whole
+        domain: two homes on this machine may meet in one `{org}/{unit}` on two
+        brokers, and a document from one is not the other's.
         """
         found = organization_doc.namespace(str(message.topic))
         if found is None:
@@ -2473,7 +2544,14 @@ def build_server(
         org, unit = found
         payload = bytes(message.payload)
         if not payload:
-            if await asyncio.to_thread(organization_doc.clear_cache, org, unit):
+            cleared = await asyncio.to_thread(
+                organization_doc.clear_cache,
+                settings.broker_host,
+                settings.broker_port,
+                org,
+                unit,
+            )
+            if cleared:
                 logger.info("organization_document_cleared topic=%s", message.topic)
             return
         topic_name = str(message.topic)
@@ -2488,7 +2566,14 @@ def build_server(
             )
             return
         try:
-            await asyncio.to_thread(organization_doc.write_cache, org, unit, payload)
+            await asyncio.to_thread(
+                organization_doc.write_cache,
+                settings.broker_host,
+                settings.broker_port,
+                org,
+                unit,
+                payload,
+            )
         except OSError as exc:
             logger.error(
                 "organization_document_unwritable topic=%s: %s", topic_name, exc
@@ -2601,21 +2686,19 @@ def build_server(
                 )
             await asyncio.sleep(_T.timeouts.pacing.organization_document)
 
-    async def organization_sync() -> None:
-        """Keep the broker's organization documents and this machine's cache.
+    async def watch_broker(settings: A2ASettings) -> None:
+        """Keep one broker's retained documents cached; reconnect until cancelled.
 
-        One connection does both directions: the publisher's retained message
-        and the subscriber's cached copy are the same document seen from two
-        ends, and a second client id would only be a second reconnect policy for
-        one file.  A broker that goes away is retried at the mesh's own delay;
-        the last cache stays until a document replaces it.
+        The wildcard covers every namespace on the address, so one connection
+        serves every domain that meets there.  The identifier is **the
+        machine's and the address's**: the builder identity keeps two
+        installations off one broker from kicking each other, and the address
+        keeps two brokers on one machine apart.
         """
-        identifier = f"slife2-org-{digest(str(runtime_dir()))}"
+        machine = str(runtime_dir())
+        address = f"{machine}\x00{settings.broker_host}\x00{settings.broker_port}"
+        identifier = f"slife2-org-{digest(address)}"
         while True:
-            settings = mesh_settings()
-            if not settings.configured:
-                await asyncio.sleep(_T.timeouts.pacing.organization_document)
-                continue
             try:
                 async with aiomqtt.Client(
                     hostname=settings.broker_host,
@@ -2625,14 +2708,8 @@ def build_server(
                     timeout=_T.timeouts.deliver.mqtt_connect,
                 ) as client:
                     await client.subscribe(organization_doc.WILDCARD, qos=1)
-                    publisher = asyncio.create_task(publish_organization_documents())
-                    try:
-                        async for message in client.messages:
-                            await cache_organization_document(message)
-                    finally:
-                        publisher.cancel()
-                        with contextlib.suppress(asyncio.CancelledError, Exception):
-                            await publisher
+                    async for message in client.messages:
+                        await cache_organization_document(message, settings)
             except asyncio.CancelledError:
                 raise
             except (aiomqtt.MqttError, OSError, ValueError) as exc:
@@ -2642,6 +2719,98 @@ def build_server(
                     exc,
                 )
                 await asyncio.sleep(_T.timeouts.pacing.mesh_retry_delay)
+
+    def configured_brokers() -> tuple[dict[tuple[str, int], A2ASettings], bool]:
+        """Every broker this machine's homes are configured to meet on.
+
+        Read from the same registry and with the same loader the publisher
+        uses.  **One entry per broker, not per namespace.**  The subscription
+        is the wildcard over every namespace on the address, so two homes that
+        meet on one broker in two `{org}/{unit}` namespaces share one
+        connection (and must: a second connection with the same client id would
+        kick the first offline).
+
+        The second answer is whether every home was readable.  **A home that
+        is not readable now is exactly what a broker-sourced consumer looks
+        like after its cache is deleted**, and the subscription is what
+        repairs that cache — so its broker must not be treated as gone.  Only
+        a complete read may retire a watcher.
+        """
+        found: dict[tuple[str, int], A2ASettings] = {}
+        complete = True
+        for root in known_homes():
+            try:
+                config = load(root / DEFAULT_CONFIG_NAME)
+            except (ConfigError, OSError) as exc:
+                logger.debug(
+                    "organization sync: %s is not readable now: %s", root, exc
+                )
+                complete = False
+                continue
+            settings = config.peer_agent
+            if settings.configured:
+                found[(settings.broker_host, settings.broker_port)] = settings
+        return found, complete
+
+    async def stop_watcher(task: asyncio.Task) -> None:
+        """Cancel one subscriber and let it finish leaving its broker."""
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+
+    async def organization_sync() -> None:
+        """Keep every broker this machine's homes meet on cached.
+
+        **One subscriber per broker, not one per process.**  The peer plugin is
+        shared by every home on the machine while `peer_agent:` is a home's
+        section, so the second home may meet somewhere else — and its document
+        is read by a config load this process never otherwise sees.  The
+        registry is re-read every tick, so a home registered after start-up is
+        picked up and an edited broker moves its subscription.
+
+        **The publisher is one task, not one per broker.**  It reads each
+        home's own config and publishes to that home's broker, so the direction
+        is already per home; only the subscription needed splitting.
+
+        A broker that goes away is retried at the mesh's own delay; the last
+        cache stays until a document replaces it.
+        """
+        watchers: dict[tuple[str, int], asyncio.Task] = {}
+        publisher = asyncio.create_task(publish_organization_documents())
+        try:
+            while True:
+                if publisher.done() and not publisher.cancelled():
+                    logger.error(
+                        "organization publisher stopped: %s",
+                        publisher.exception(),
+                    )
+                    publisher = asyncio.create_task(publish_organization_documents())
+                try:
+                    wanted, complete = await asyncio.to_thread(configured_brokers)
+                except (OSError, ValueError) as exc:
+                    logger.error(
+                        "organization sync: the home registry could not be read: %s",
+                        exc,
+                    )
+                    wanted, complete = {}, False
+                if complete:
+                    for key in set(watchers) - set(wanted):
+                        await stop_watcher(watchers.pop(key))
+                for key, settings in wanted.items():
+                    task = watchers.get(key)
+                    if task is not None and task.done():
+                        await stop_watcher(task)
+                        task = None
+                    if task is None:
+                        watchers[key] = asyncio.create_task(watch_broker(settings))
+                await asyncio.sleep(_T.timeouts.pacing.organization_document)
+        finally:
+            tasks = [publisher, *watchers.values()]
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
 
     @contextlib.asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncGenerator[dict[str, object]]:
@@ -2673,12 +2842,20 @@ def build_server(
             settings = mesh_settings()
             if connecting and settings.configured:
                 start_broker(settings)
-                # **The document is the domain's, so only the remote network
-                # has one.**  The local network's members are an agent's
-                # subagents, not posts, and the section this task reads is
-                # `organization:` — remote-only by construction.
-                if net is REMOTE:
-                    organization_task = asyncio.create_task(organization_sync())
+            # **The document is the domain's, so only the remote network has
+            # one.**  The local network's members are an agent's subagents, not
+            # posts, and the section this task reads is `organization:` —
+            # remote-only by construction.
+            #
+            # **The manager is started even when the ambient home has no
+            # `peer_agent:`**, because a shared process serves the other homes
+            # too: whether *this* process's starting directory is on a domain
+            # says nothing about a publisher or consumer home registered later.
+            # It discovers brokers from the registry itself, and with none it
+            # simply sleeps.  `connecting=False` is a build that must not dial,
+            # so a test's process keeps it off.
+            if connecting and net is REMOTE:
+                organization_task = asyncio.create_task(organization_sync())
             # **Approvals that outlived the previous process are read now, not
             # by the window.**  A damaged file is named and skipped for its
             # agent; the plugin carries on for every other member.
@@ -3101,7 +3278,7 @@ def build_server(
             line is rendered; a timeout leaves the task open and answers
             `deferred`, and a cancelled caller withdraws the task.
             """
-            if not post or not mesh.is_member_name(post):
+            if not post or not is_member_name(post):
                 raise ToolError(
                     f"{post!r} is not a post name — a name is letters, digits, "
                     f"`_`, `.` and `-`."
@@ -3281,8 +3458,8 @@ def build_server(
         async def organization_list(ctx: Context) -> dict[str, Any]:
             config = live()
             organization = config.organization
-            agent, mine = speaker(ctx)
-            post_name, post_profile = ("", "") if mine else post_of(agent)
+            agent, _ = speaker(ctx)
+            post_name, post_profile = post_of(agent)
             # **The roster is the taken organization's**, because a profile's
             # posts meet in that profile's mesh.  `status: unfilled` is the
             # catalog's answer, not a guess: the cards carry the post each
@@ -3292,7 +3469,12 @@ def build_server(
             if post_name:
                 profile = organization.profiles.get(post_profile)
                 if profile is not None:
-                    session = session_of(agent, mine)
+                    session = session_of(agent)
+                    async with session.lock:
+                        # The roster is the mesh's, so a member built before an
+                        # address edit must be moved first — the same rule
+                        # `peer_agent_list` follows.
+                        await rebind(session)
                     held = {
                         card.post: card
                         for card in session.mesh.list_agents()
@@ -3443,10 +3625,16 @@ def build_server(
         ) -> dict[str, Any]:
             if not profile or not post:
                 raise ToolError("organization_set: `profile` and `post` are required.")
-            if not mesh.is_member_name(profile) or not mesh.is_member_name(post):
+            if not is_profile_name(profile):
                 raise ToolError(
-                    f"{profile!r}/{post!r} is not a post name — a name is "
-                    f"letters, digits, `_`, `.` and `-`."
+                    f"{profile!r} is not a profile name — a profile is written "
+                    f"after the last dot of `--post post.profile`, so it is "
+                    f"letters, digits, `_` and `-`."
+                )
+            if not is_member_name(post):
+                raise ToolError(
+                    f"{post!r} is not a post name — a post is named in "
+                    f"`_approve`, so it is letters, digits, `_`, `.` and `-`."
                 )
             if not description.strip():
                 raise ToolError("organization_set: a post needs a description.")
@@ -3518,9 +3706,7 @@ def build_server(
             approval rules follow — the name, the conversation and its memory do
             not move.  `peer_agent_leave_post` is the way back to classic.
             """
-            agent, mine = speaker(ctx)
-            if mine:
-                raise ToolError("a subagent is not a post; only an agent can take one.")
+            agent, _ = speaker(ctx)
             try:
                 desired, profile = post_reference(post, live().organization.profiles)
             except ConfigError as exc:
@@ -3544,11 +3730,7 @@ def build_server(
         )
         async def peer_agent_leave_post(ctx: Context) -> dict[str, Any]:
             """Clock off: the other half of `peer_agent_take_post`."""
-            agent, mine = speaker(ctx)
-            if mine:
-                raise ToolError(
-                    "a subagent is not a post; only an agent can leave one."
-                )
+            agent, _ = speaker(ctx)
             return await bind_post(agent, "", "")
 
     @mcp.tool(

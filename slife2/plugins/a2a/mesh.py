@@ -70,7 +70,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -101,7 +100,7 @@ from paho.mqtt.subscribeoptions import SubscribeOptions
 
 import slife2.helpers.timeouts as _T
 from slife2.libs.harness import notes
-from slife2.libs.host.config import A2ASettings
+from slife2.libs.host.config import IDENTIFIER_RE, A2ASettings
 from slife2.libs.host.paths import home
 from slife2.plugins.a2a import groups
 from slife2.plugins.a2a import parts as wire
@@ -170,17 +169,6 @@ class _PersistentMqttConfig(MqttConfig):
         props.SessionExpiryInterval = int(_T.timeouts.retain.a2a_session)
         kwargs["properties"] = props
         return kwargs
-
-
-#: The profile's identifier alphabet for org/unit/agent ids.  A name outside
-#: it cannot be a topic segment or an MQTT client id, so `connect` refuses it
-#: before dialling rather than letting the broker answer with a lesser error.
-_IDENTITY_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
-
-
-def is_member_name(name: str) -> bool:
-    """Whether *name* can be an MQTT identity on this mesh's topic space."""
-    return bool(_IDENTITY_RE.fullmatch(name))
 
 
 # A2A-over-MQTT requester retry profile (the profile's standard defaults,
@@ -1301,10 +1289,10 @@ class A2AMesh:
             ("unit", self._topics.unit),
             ("agent", self.agent_name),
         ):
-            if not _IDENTITY_RE.fullmatch(value or ""):
+            if not IDENTIFIER_RE.fullmatch(value or ""):
                 raise RuntimeError(
                     f"A2A identity {label} {value!r} is not a valid profile "
-                    f"identifier — it must match {_IDENTITY_RE.pattern}."
+                    f"identifier — it must match {IDENTIFIER_RE.pattern}."
                 )
 
     def _note_collision(self, claim: str) -> None:
@@ -1705,6 +1693,14 @@ class A2AMesh:
         # sentence reads the cache, so the file follows the cache.
         self.on_roster()
         if post_changed:
+            # **A clock-off leaves the organization's own card without a
+            # profile**, because the extensions are one binding: `post` and
+            # `profile` are gone together.  The change is still news to the
+            # organization the agent *was* in, so the event carries that
+            # profile while the card (the fact) carries none.  Without it the
+            # member filter in `on_agent_change` reads the leave as another
+            # organization's business and drops it.
+            event_profile = profile or (prev.profile if prev is not None else "")
             self.on_agent_change(
                 AgentCard(
                     agent_name=AgentName(agent_id),
@@ -1713,7 +1709,7 @@ class A2AMesh:
                     description=description,
                     staffing=staffing,
                     post=post,
-                    profile=profile,
+                    profile=event_profile,
                 ),
                 "post",
             )

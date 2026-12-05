@@ -15,8 +15,12 @@ second kind of task traffic.  It still rides the same broker and the same
 
 **A retained message is the distribution, and a file is the durable copy.**  The
 publisher's `slife2.yaml` holds the profiles; this module's cache holds what the
-broker last said, one file per namespace under the machine's runtime directory.
-The cache is reconstructible: deleting it costs one fetch, never the document.
+broker last said, one file per **domain** — the broker address *and* the
+`{org}/{unit}` namespace on it — under the machine's runtime directory.  The
+address is part of the key because `peer_agent:` is a home's section: two homes
+on one machine may meet on two brokers, and the same namespace there is two
+different domains.  The cache is reconstructible: deleting it costs one fetch,
+never the document.
 
 **A document is validated here only structurally.**  What a profile or a post
 means is `slife2.libs.host.config`'s question and is asked with the same reader a
@@ -88,17 +92,23 @@ def namespace(topic_name: str) -> tuple[str, str] | None:
     return parts[0], parts[1]
 
 
-def cache_path(org: str, unit: str) -> Path:
-    """Where the last document for `{org}/{unit}` was cached on this machine.
+def cache_path(host: str, port: int, org: str, unit: str) -> Path:
+    """Where the last document for one domain was cached on this machine.
 
-    **One file per namespace under the machine's runtime**, because the document
+    **One file per domain under the machine's runtime**, because the document
     is the domain's and not any one home's: two homes on this machine that meet
-    in the same namespace read the same bytes, and a home in another namespace
-    reads another.  The name is a digest — the namespace is two topic segments
-    rather than a path — and the directory is `runtime/`, which
-    `slife2.libs.host.paths` already calls reconstructible.
+    on the same broker in the same namespace read the same bytes, and a home in
+    another domain reads another.  The namespace alone is not the domain —
+    `peer_agent:` is a home's section, so two homes may meet in the same
+    `{org}/{unit}` on two different brokers.  The name is a digest — a broker
+    address and two topic segments rather than a path — and the directory is
+    `runtime/`, which `slife2.libs.host.paths` already calls reconstructible.
     """
-    return runtime_dir() / "organization" / f"{digest(f'{org}\x00{unit}')}.json"
+    return (
+        runtime_dir()
+        / "organization"
+        / f"{digest(f'{host}\x00{port}\x00{org}\x00{unit}')}.json"
+    )
 
 
 def encode(profiles: Mapping[str, Any], publisher: str) -> bytes:
@@ -155,8 +165,8 @@ def decode(payload: bytes, where: str) -> dict[str, Any]:
     return document
 
 
-def read_cache(org: str, unit: str) -> dict[str, Any] | None:
-    """The cached document for `{org}/{unit}`, or None when nothing is cached.
+def read_cache(host: str, port: int, org: str, unit: str) -> dict[str, Any] | None:
+    """The cached document for one domain, or None when nothing is cached.
 
     A missing cache is the ordinary first read — the CLI fetches once and the
     plugin's subscription keeps it — not damage.  A cache that is *there* and
@@ -164,18 +174,21 @@ def read_cache(org: str, unit: str) -> dict[str, Any] | None:
     the caller to the broker for a document this machine already has a broken
     copy of.
     """
-    path = cache_path(org, unit)
+    path = cache_path(host, port, org, unit)
     try:
         payload = path.read_bytes()
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise DocumentError(f"{path}: cannot be read: {exc}") from exc
-    return decode(payload, f"{path} (the organization document for {org}/{unit})")
+    return decode(
+        payload,
+        f"{path} (the organization document for {org}/{unit} on {host}:{port})",
+    )
 
 
-def write_cache(org: str, unit: str, payload: bytes) -> Path:
-    """Publish *payload* as `{org}/{unit}`'s cached document, atomically.
+def write_cache(host: str, port: int, org: str, unit: str, payload: bytes) -> Path:
+    """Publish *payload* as one domain's cached document, atomically.
 
     A reader is another process — the agent server, the CLI — so this is the
     same write-beside-and-rename the home registry uses, and for the same
@@ -183,7 +196,7 @@ def write_cache(org: str, unit: str, payload: bytes) -> Path:
     bytes take, and the loader refuses what it cannot read rather than
     defaulting it.
     """
-    path = cache_path(org, unit)
+    path = cache_path(host, port, org, unit)
     tmp = stage(path, payload.decode("utf-8"))
     try:
         replace_file(tmp, path)
@@ -193,14 +206,14 @@ def write_cache(org: str, unit: str, payload: bytes) -> Path:
     return path
 
 
-def clear_cache(org: str, unit: str) -> bool:
-    """Drop the cached document; True when one was there.
+def clear_cache(host: str, port: int, org: str, unit: str) -> bool:
+    """Drop one domain's cached document; True when one was there.
 
     What a cleared retained message means: the domain has no organization any
     more, so the next reader must fail naming the topic rather than keep
     serving the last document somebody published.
     """
-    path = cache_path(org, unit)
+    path = cache_path(host, port, org, unit)
     try:
         path.unlink()
     except FileNotFoundError:
@@ -221,16 +234,23 @@ ROSTER_SCHEMA = 1
 _ROSTER_KEYS = ("schema", "org", "unit", "profile", "updated_at", "posts")
 
 
-def roster_path(org: str, unit: str, profile: str) -> Path:
-    """Where one organization's current staffing is written."""
+def roster_path(host: str, port: int, org: str, unit: str, profile: str) -> Path:
+    """Where one organization's current staffing is written.
+
+    Keyed by the whole domain for `cache_path`'s reason: the cards the snapshot
+    is built from are the ones that arrived on *this broker*, and two homes on
+    one machine may meet on two brokers.
+    """
     return (
         runtime_dir()
         / "organization"
-        / f"{digest(f'{org}\x00{unit}\x00{profile}')}-roster.json"
+        / f"{digest(f'{host}\x00{port}\x00{org}\x00{unit}\x00{profile}')}-roster.json"
     )
 
 
 def write_roster(
+    host: str,
+    port: int,
     org: str,
     unit: str,
     profile: str,
@@ -254,7 +274,7 @@ def write_roster(
     payload = json.dumps(
         document, sort_keys=True, ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")
-    path = roster_path(org, unit, profile)
+    path = roster_path(host, port, org, unit, profile)
     tmp = stage(path, payload.decode("utf-8"))
     try:
         replace_file(tmp, path)
@@ -264,16 +284,21 @@ def write_roster(
     return path
 
 
-def read_roster(org: str, unit: str, profile: str) -> dict[str, Any] | None:
+def read_roster(
+    host: str, port: int, org: str, unit: str, profile: str
+) -> dict[str, Any] | None:
     """The staffing snapshot, or None when the plugin has not written one."""
-    path = roster_path(org, unit, profile)
+    path = roster_path(host, port, org, unit, profile)
     try:
         payload = path.read_bytes()
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise DocumentError(f"{path}: cannot be read: {exc}") from exc
-    where = f"{path} (the staffing snapshot for {org}/{unit} profile {profile})"
+    where = (
+        f"{path} (the staffing snapshot for {org}/{unit} profile {profile} "
+        f"on {host}:{port})"
+    )
     try:
         document = json.loads(payload)
     except (UnicodeDecodeError, ValueError) as exc:
@@ -296,7 +321,9 @@ def read_roster(org: str, unit: str, profile: str) -> dict[str, Any] | None:
     return document
 
 
-def roster_stamp(org: str, unit: str, profile: str) -> tuple[int, int] | None:
+def roster_stamp(
+    host: str, port: int, org: str, unit: str, profile: str
+) -> tuple[int, int] | None:
     """The snapshot's `(mtime_ns, size)`, or None when it is not there.
 
     The agent server's prompt re-render is keyed on this: the plugin rewrites
@@ -304,7 +331,7 @@ def roster_stamp(org: str, unit: str, profile: str) -> tuple[int, int] | None:
     sentence again without the model asking for it.
     """
     try:
-        stat = roster_path(org, unit, profile).stat()
+        stat = roster_path(host, port, org, unit, profile).stat()
     except FileNotFoundError:
         return None
     return (stat.st_mtime_ns, stat.st_size)

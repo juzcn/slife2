@@ -162,7 +162,7 @@ async def test_organization_create_writes_publishes_and_caches(broker) -> None:
     document = organization_doc.decode(payload, topic_name)
     assert document["publisher"] == str(data.resolve())
     assert document["profiles"] == PROFILES
-    cached = organization_doc.read_cache("acme", "eng")
+    cached = organization_doc.read_cache("127.0.0.1", broker.port, "acme", "eng")
     assert cached is not None and cached["profiles"] == PROFILES
 
 
@@ -238,9 +238,11 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
         + f"  broker: {{host: 127.0.0.1, port: {broker.port}}}\n",
     )
     write_claim(AgentClaim.now(AGENT))
+    meshes: list[A2AMesh] = []
 
     async def connect(self) -> None:
         self._connected = True
+        meshes.append(self)
 
     # The clock-in/clock-off tools connect the member so the card can be
     # republished; the mesh's own transport is not this test's subject.
@@ -274,6 +276,7 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
                 meta=conversation_meta(AGENT),
             )
         ).data
+        taken_mesh = meshes[-1]
         taken_claim = read_claim(AGENT)
         listed_after = (
             await client.call_tool(
@@ -285,6 +288,7 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
                 "peer_agent_leave_post", {}, meta=conversation_meta(AGENT)
             )
         ).data
+        left_mesh = meshes[-1]
         await client.call_tool(
             ORGANIZATION_REMOVE,
             {"profile": "dev", "post": "reviewer"},
@@ -317,7 +321,7 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
 
     # The plugin wrote the snapshot the agent server's prompt reads: this
     # run's post is online, the other one is waiting.
-    roster = organization_doc.read_roster("acme", "eng", "dev")
+    roster = organization_doc.read_roster("127.0.0.1", broker.port, "acme", "eng", "dev")
     assert roster is not None
     assert roster["posts"]["finance"] == {"agent": AGENT, "status": "online"}
     assert roster["posts"]["reviewer"] == {"agent": "", "status": "unfilled"}
@@ -335,4 +339,13 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
     assert (taken_claim.post, taken_claim.post_profile) == ("finance", "dev")
     assert left["post"] == ""
     assert read_claim(AGENT).post == ""
+
+    # **A role taken at runtime is the one `--post` would have taken.**  The
+    # mesh that comes with it is the post's: the broker session persists and
+    # approvals have their durable inbox.  Clocking off is the classic mesh
+    # again — the crossing is a constructor fact, so it is a new mesh.
+    assert taken_mesh.session_persistent
+    assert taken_mesh.durable is not None
+    assert not left_mesh.session_persistent
+    assert left_mesh.durable is None
     assert "reviewer" not in after_remove.organization.profiles["dev"].posts

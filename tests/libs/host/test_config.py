@@ -3059,6 +3059,37 @@ organization:
         )
 
 
+def test_a_profile_and_a_post_are_names_that_can_be_written(tmp_path) -> None:
+    """**A name has to work where it is used.**
+
+    A post is what `_approve` names, and a profile is the half after the last
+    dot of `--post post.profile`.  A name outside those alphabets is refused at
+    load rather than becoming a role no approval — or no command — can address.
+    """
+    with pytest.raises(ConfigError, match="not a profile name"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  profiles:
+    dev.eu: {posts: {finance: {description: x}}}
+""",
+            )
+        )
+    with pytest.raises(ConfigError, match="not a post name"):
+        load(
+            write(
+                tmp_path,
+                """
+organization:
+  profiles:
+    dev: {posts: {"finance team": {description: x}}}
+""",
+            )
+        )
+
+
 def test_an_approval_level_is_machine_or_human(tmp_path) -> None:
     with pytest.raises(ConfigError, match="not machine or human"):
         load(
@@ -3174,10 +3205,23 @@ A_DEV_DOCUMENT = {
 def publish_document(profiles=A_DEV_DOCUMENT, *, publisher="/admin/home") -> None:
     """Put *profiles* where the peer plugin's subscription would leave them."""
     organization_doc.write_cache(
+        "localhost",
+        1883,
         "acme",
         "eng",
         organization_doc.encode(profiles, publisher),
     )
+
+
+def test_the_document_cache_is_one_per_domain_not_one_per_namespace() -> None:
+    """**The broker is half the domain.**  `peer_agent:` is a home's section,
+    so two homes on one machine may meet in the same `{org}/{unit}` on two
+    brokers; a document from one is not the other's."""
+    organization_doc.write_cache(
+        "one.test", 1883, "acme", "eng", organization_doc.encode(A_DEV_DOCUMENT, "/x")
+    )
+    assert organization_doc.read_cache("one.test", 1883, "acme", "eng") is not None
+    assert organization_doc.read_cache("two.test", 1883, "acme", "eng") is None
 
 
 def test_a_broker_sourced_organization_reads_the_domains_document(tmp_path) -> None:

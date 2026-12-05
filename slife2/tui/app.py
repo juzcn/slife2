@@ -75,6 +75,7 @@ from slife2.libs.harness import notes
 from slife2.libs.harness.i18n import t
 from slife2.libs.harness.signature import SignatureRequest
 from slife2.libs.host.config import DEFAULT_AGENT, prompt_budget
+from slife2.libs.host.runtime import DamagedRecord, read_claim
 from slife2.libs.plugin.vocabulary import NOTE, RUNNING, SIGN, Handover
 from slife2.libs.turn.events import (
     ApprovalDelegated,
@@ -2229,6 +2230,25 @@ class SlifeApp(App[None]):
 
     # --- status --------------------------------------------------------------
 
+    def _agent_label(self) -> str:
+        """The name the bar draws: the agent, and the post this run holds.
+
+        A post is a role, not a second name, so the bar shows both —
+        `jack.coder.dev`, the spelling `--post coder.dev` takes.  The claim is
+        the binding, and the peer plugin rewrites it on
+        `peer_agent_take_post`/`peer_agent_leave_post`, so reading it here is
+        what makes the bar follow the role without a second notification path.
+        A damaged claim falls back to the plain name: a status row must not be
+        the thing that ends the window.
+        """
+        try:
+            claim = read_claim(self._agent)
+        except DamagedRecord:
+            return self._agent
+        if claim is None or not claim.post or not claim.post_profile:
+            return self._agent
+        return f"{self._agent}.{claim.post}.{claim.post_profile}"
+
     def _refresh_status(self) -> None:
         """Derive the bar from what is left to do, not from a worker's state.
 
@@ -2243,7 +2263,7 @@ class SlifeApp(App[None]):
             connection=self._connection_text,
             connected=self._connected,
             connecting=self._connecting,
-            agent=self._agent,
+            agent=self._agent_label(),
             model=self._model_label,
             busy=self._turn is not None or bool(self._submissions),
             # What is still waiting rather than including the turn being

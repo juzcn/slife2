@@ -312,7 +312,7 @@ subagent 网络通过自己的入口模块 `python -m slife2.plugins.a2a.local_s
 
 关闭再打开窗口、重启 server，或经过空闲清理，都不会开始新对话。对话记录会按原始时间戳、工具调用和结果恢复；推理折叠在它实时运行时折叠的位置。
 
-状态栏报告上一次模型调用留下的上下文大小，以及它占 **prompt 预算**（模型窗口减去 `max_tokens`，provider 把两者算在同一个窗口里）的比例。每一轮开始时，`_context_rebuild` 的回答会点名上下文决策保留了什么、召回了什么。它还报告 `tools 26/358`：先是 hub 已加载的集合，然后是目录的大小。skill、job 和 CLI 条目都计入总数，已下线 server 的工具也计入；前半部分是下一次请求实际携带的内容。两个数字来自同一次询问。
+状态栏开头是本次运行的名字：`jack`，担任 profile `dev` 的 `coder` 岗位时则是 `jack.coder.dev`。它还报告上一次模型调用留下的上下文大小，以及它占 **prompt 预算**（模型窗口减去 `max_tokens`，provider 把两者算在同一个窗口里）的比例。每一轮开始时，`_context_rebuild` 的回答会点名上下文决策保留了什么、召回了什么。它还报告 `tools 26/358`：先是 hub 已加载的集合，然后是目录的大小。skill、job 和 CLI 条目都计入总数，已下线 server 的工具也计入；前半部分是下一次请求实际携带的内容。两个数字来自同一次询问。
 
 旁边的 `服务器 18/19` 是你配置的 MCP/REST server：已应答（`ready`）的数量，分母是已开启的条目数。slife2 自己的插件和 jobs 目录不计入——插件坏了是一轮 turn 失败，不是缺 server。只有一个失败时直接点名（`✗desk`），多个时给计数；`enabled: false` 的条目不计入分母。窗口在启动时和每轮结束后读取 hub 自己的 `servers` 答案；如果还有 server 在连接中，会重复读取，所以冷启动的 `2/19` 会自己收敛到 `19/19`，不用等下一轮。
 
@@ -634,7 +634,7 @@ agent-task:
 
 ### Peer agent
 
-**岗位是角色，不是 agent 名。** `organization:` 的每个 profile 是一个组织的岗位目录，每个岗位带 description、可选的 principal 和审批类别。一次运行用 `--post coder.dev` 上岗（profile `dev` 的 `coder` 岗位）；**没有 `--post` 就是 classic**：没有章程、没有审批规则，行为与本手册其他部分完全相同。agent 名是它的记忆和 mesh 身份，岗位只是这次运行担任的角色，两者可以独立变化。运行中的 agent 用 `peer_agent_take_post` 上岗，用 `peer_agent_leave_post` 下班；下一轮的提示词、卡片、花名册和 `_approve` schema 随之更新。
+**岗位是角色，不是 agent 名。** `organization:` 的每个 profile 是一个组织的岗位目录，每个岗位带 description、可选的 principal 和审批类别。一次运行用 `--post coder.dev` 上岗（profile `dev` 的 `coder` 岗位）；**没有 `--post` 就是 classic**：没有章程、没有审批规则，行为与本手册其他部分完全相同。agent 名是它的记忆和 mesh 身份，岗位只是这次运行担任的角色，两者可以独立变化。运行中的 agent 用 `peer_agent_take_post` 上岗，用 `peer_agent_leave_post` 下班；下一轮的提示词、卡片、花名册和 `_approve` schema 随之更新。运行中上岗与 `--post` 是同一个绑定：broker 会在窗口离开时保留该岗位的会话，审批也有跨重启持久化的 inbox；下班则回到干净会话。
 
 `_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 agent，由该 agent 的章程决定是机器裁决还是必须由人签名。`peer_agent_list` 的每一行带上岗位的 description、staffing（`attended` / `unattended`）和岗位名。**一个岗位同时只有一个担任者**：如果别处 online 的卡片已经占着这个岗位，无论是启动时的 `--post` 还是运行中的 `peer_agent_take_post` 都会被拒绝，必须等对方先下班。上岗/下班都会重新发布 retained 卡片，harness 以 `⚑` 的 PeerAgent channel 消息推送给**同一组织（profile）里持有岗位的 agent**——这是一轮 turn，提示词里的值守句子随之重渲染，不必等别人先来消息。classic peer，或共用同一 mesh 的另一 profile 成员，只缓存卡片，不会被唤醒。`organization_list` 直接给出 `holders`（每个岗位的担任者与状态）、`waiting_for`（还没人值守的岗位）和 `staffed`（本组织所有岗位都有 online 担任者）——这正是 leader 在分配工作前等待的条件。`organization_*` 工具负责列出、读取、修改和删除岗位；一个域只有一个发布 home。没有该节时没有岗位，所有运行都是 classic，除非显式点名一个。
 

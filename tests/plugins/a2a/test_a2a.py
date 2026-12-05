@@ -501,6 +501,47 @@ def test_a_peer_card_is_read_for_description_and_staffing() -> None:
     assert peer.staffing == "attended"
 
 
+def test_a_peer_clocking_off_keeps_the_organization_on_the_event() -> None:
+    """**The leave is the organization's news too.**
+
+    A leave drops `slife2/post` and `slife2/profile` together — they are one
+    binding — so the card no longer says which organization lost a holder.
+    The event carries the profile the agent *was* in; without it the member
+    filter in `on_agent_change` reads the leave as another organization's
+    business and drops it.
+    """
+    from slife2.plugins.a2a.mesh import A2AMesh
+
+    mesh = A2AMesh(settings(), AGENT)
+    events: list[tuple[AgentCard, str]] = []
+    mesh.on_agent_change = lambda card, event: events.append((card, event))
+    topic = f"$a2a/v1/discovery/{mesh._topics.org}/{mesh._topics.unit}/{PEER}"
+
+    def card(post: str, profile: str) -> bytes:
+        extensions = []
+        if post:
+            extensions.append({"slife2/post": post})
+        if profile:
+            extensions.append({"slife2/profile": profile})
+        return json.dumps(
+            {
+                "name": PEER,
+                "description": "the coder post",
+                "capabilities": {"extensions": extensions},
+            }
+        ).encode()
+
+    mesh._handle_discovery(FakeMessage(topic, card("coder", "dev"), "online"))
+    events.clear()  # the first card is a presence transition, not a role change
+    mesh._handle_discovery(FakeMessage(topic, card("", ""), "online"))
+
+    role_events = [(one, event) for one, event in events if event == "post"]
+    assert len(role_events) == 1
+    carried, _ = role_events[0]
+    assert carried.post == ""
+    assert carried.profile == "dev"
+
+
 def test_a_persistent_session_keeps_subscriptions_and_the_probe_does_not() -> None:
     """**The broker holds the member's topics while the window is away.**
 
@@ -2982,7 +3023,14 @@ async def test_a_post_already_taken_cannot_be_taken_again(monkeypatch) -> None:
         )
         return cards
 
+    async def connect(self) -> None:
+        self._connected = True
+
     monkeypatch.setattr(A2AMesh, "list_agents", list_agents)
+    # A take is a domain act now: the tool connects (or confirms) the member
+    # so the roster it checks is a live one.  This test's transport is the
+    # monkeypatched roster, so connect is the no-dial version too.
+    monkeypatch.setattr(A2AMesh, "connect", connect)
 
     server = build_server(source=lambda: config, connecting=False)
     async with Client(server) as client:
@@ -3038,6 +3086,57 @@ async def test_the_roster_carries_post_facts_only_when_a_post_was_taken() -> Non
     assert own["description"] == "the release post"
     assert own["post"] == "release"
     assert own["staffing"] == "unattended"
+
+
+@pytest.mark.asyncio
+async def test_a_rebind_is_built_from_the_claim_not_a_bare_mesh() -> None:
+    """**A config edit must not turn an org run classic.**
+
+    The mesh is rebuilt when the address moves, and the replacement has to be
+    built by the same reader the first one was: the card's description,
+    staffing and post come from the claim.  A bare `A2AMesh(wanted, …)` lost
+    all three (and the persistent session and durable inbox with them) until
+    the next join.
+    """
+    from slife2.libs.host.config import (
+        OrganizationSettings,
+        PostSettings,
+        ProfileSettings,
+    )
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(AgentClaim.now(AGENT, post="release", post_profile="acme"))
+    config = default_config()
+    object.__setattr__(config, "peer_agent", settings())
+    object.__setattr__(
+        config,
+        "organization",
+        OrganizationSettings(
+            profiles={
+                "acme": ProfileSettings(
+                    posts={"release": PostSettings(description="the release post")}
+                )
+            },
+        ),
+    )
+    source = {"config": config}
+    server = build_server(source=lambda: source["config"], connecting=False)
+    async with Client(server) as client:
+        first = (
+            await client.call_tool(PEER_LIST, {}, meta=conversation_meta(AGENT))
+        ).data
+        # Another namespace: the session's mesh is replaced on this read.
+        source["config"] = replace(
+            config, peer_agent=replace(config.peer_agent, unit="moved")
+        )
+        second = (
+            await client.call_tool(PEER_LIST, {}, meta=conversation_meta(AGENT))
+        ).data
+
+    assert first["agents"][0]["post"] == "release"
+    assert second["agents"][0]["post"] == "release"
+    assert second["agents"][0]["description"] == "the release post"
+    assert second["agents"][0]["staffing"] == "attended"
 
 
 # ── the window's call, which is what puts an agent on the mesh ──────────────

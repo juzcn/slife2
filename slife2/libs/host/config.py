@@ -2316,6 +2316,25 @@ APPROVAL_MACHINE = "machine"
 APPROVAL_HUMAN = "human"
 APPROVAL_LEVELS = (APPROVAL_MACHINE, APPROVAL_HUMAN)
 
+#: The A2A profile's identifier alphabet: the mesh's org/unit/agent ids and the
+#: names `_approve` can carry.  One spelling, because a post an approval cannot
+#: name is a role nobody can delegate to.
+IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+#: A profile is the suffix of `--post post.profile`, split at its **last** dot,
+#: so a dot in a profile name would make the profile unaddressable.
+PROFILE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def is_member_name(name: str) -> bool:
+    """Whether *name* is in the mesh identifier alphabet."""
+    return bool(IDENTIFIER_RE.fullmatch(name))
+
+
+def is_profile_name(name: str) -> bool:
+    """Whether *name* can be named as the profile half of `post.profile`."""
+    return bool(PROFILE_RE.fullmatch(name))
+
 
 @dataclass(frozen=True)
 class PostSettings:
@@ -3244,10 +3263,17 @@ def parse_organization_profiles(
     """
     try:
         profiles_raw = read_mapping(raw, where)
-        return {
-            str(name): _profile(spec, f"{where}.{name}")
-            for name, spec in profiles_raw.items()
-        }
+        profiles: dict[str, ProfileSettings] = {}
+        for name, spec in profiles_raw.items():
+            name = str(name)
+            if not is_profile_name(name):
+                raise ConfigError(
+                    f"{where}.{name}: {name!r} is not a profile name — a profile "
+                    f"is named in `--post POST.PROFILE`, split at its last dot, "
+                    f"so it is letters, digits, `_` and `-`"
+                )
+            profiles[name] = _profile(spec, f"{where}.{name}")
+        return profiles
     except SectionError as exc:
         raise ConfigError(str(exc)) from exc
 
@@ -3377,9 +3403,10 @@ def _organization(
                 "meets in"
             )
         org, unit = peer_agent.org, peer_agent.unit
+        host, port = peer_agent.broker_host, peer_agent.broker_port
         document_topic = organization_doc.topic(org, unit)
         try:
-            document = organization_doc.read_cache(org, unit)
+            document = organization_doc.read_cache(host, port, org, unit)
         except organization_doc.DocumentError as exc:
             raise ConfigError(str(exc)) from exc
         if document is None and fetch_shared:
@@ -3404,23 +3431,23 @@ def _organization(
             except organization_doc.DocumentError as exc:
                 raise ConfigError(str(exc)) from exc
             try:
-                organization_doc.write_cache(org, unit, payload)
+                organization_doc.write_cache(host, port, org, unit, payload)
             except OSError as exc:
                 raise ConfigError(
                     f"the organization document at {document_topic} was read, "
-                    f"but {organization_doc.cache_path(org, unit)} could not be "
-                    f"written: {exc}"
+                    f"but {organization_doc.cache_path(host, port, org, unit)} "
+                    f"could not be written: {exc}"
                 ) from exc
         if document is None:
             raise ConfigError(
                 f"organization.source: broker, but no organization document is "
-                f"cached for {org}/{unit} at "
-                f"{organization_doc.cache_path(org, unit)}. The peer plugin "
-                f"keeps it from {document_topic} on {peer_agent.address}; a "
-                f"first run fetches it, so start `slife2` again if this home has "
-                f"never been on that domain."
+                f"cached for {org}/{unit} on {peer_agent.address} at "
+                f"{organization_doc.cache_path(host, port, org, unit)}. The peer "
+                f"plugin keeps it from {document_topic} on "
+                f"{peer_agent.address}; a first run fetches it, so start "
+                f"`slife2` again if this home has never been on that domain."
             )
-        document_path = organization_doc.cache_path(org, unit)
+        document_path = organization_doc.cache_path(host, port, org, unit)
         document_publisher = str(document["publisher"])
         document_updated_at = str(document["updated_at"])
         profiles = parse_organization_profiles(
@@ -3472,10 +3499,16 @@ def _profile(raw: Any, where: str) -> ProfileSettings:
                     f"{where}.mode: org to use the organization model"
                 )
     posts_raw = read_mapping(section.get("posts"), f"{where}.posts")
-    posts = {
-        str(name): _post(spec, f"{where}.posts.{name}")
-        for name, spec in posts_raw.items()
-    }
+    posts: dict[str, PostSettings] = {}
+    for name, spec in posts_raw.items():
+        name = str(name)
+        if not is_member_name(name):
+            raise ConfigError(
+                f"{where}.posts.{name}: {name!r} is not a post name — a post is "
+                f"named in `_approve` and in `--post POST.PROFILE`, so it is "
+                f"letters, digits, `_`, `.` and `-`"
+            )
+        posts[name] = _post(spec, f"{where}.posts.{name}")
     mesh = (
         _mesh_namespace(section.get("mesh"), f"{where}.mesh")
         if "mesh" in section

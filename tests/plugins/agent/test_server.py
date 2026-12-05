@@ -4269,6 +4269,8 @@ async def test_a_staffing_snapshot_reaches_the_prompt_and_refreshes(
         _org_config(), context_client=context, hub_client=hub, backend=backend
     )
     organization_doc.write_roster(
+        "localhost",
+        1883,
         "default",
         "default",
         "acme",
@@ -4277,6 +4279,8 @@ async def test_a_staffing_snapshot_reaches_the_prompt_and_refreshes(
 
     await send(server, "one", watched=True)
     organization_doc.write_roster(
+        "localhost",
+        1883,
         "default",
         "default",
         "acme",

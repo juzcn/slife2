@@ -1182,6 +1182,24 @@ async def test_a_connection_error_is_shown_literally_not_as_markup() -> None:
         assert "refused [[bold] [[/] broken" in str(bar.content)
 
 
+async def test_the_status_bar_names_the_post_a_run_holds() -> None:
+    """**The bar shows the role beside the name**: `jack.coder.dev`, the same
+    spelling `--post coder.dev` takes.  The claim is the binding, so a take or
+    leave while the window is open moves the bar with it.
+    """
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(AgentClaim.now("jack", post="coder", post_profile="dev"))
+    app = make_app(answering("ok"))
+    async with app.run_test(size=SIZE):
+        assert "jack.coder.dev" in status(app)
+
+        write_claim(AgentClaim.now("jack"))  # clocked off
+        app._refresh_status()
+        assert "jack.coder.dev" not in status(app)
+        assert "jack" in status(app)
+
+
 async def test_home_and_end_follow_the_watch_screen_not_the_hidden_one() -> None:
     """The app's priority scroll keys act on the screen in front.
 

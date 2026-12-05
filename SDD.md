@@ -2136,8 +2136,12 @@ Rules specific to this system:
 18. **The broker address and namespace are read per call.** An edited
     `peer_agent:` reaches a member that already exists at its next call: the
     mesh built for the old address is torn down and a new one is built on the
-    address the config names now. A roster read follows the same rule. The old
-    address's outstanding sends end like any teardown's.
+    address the config names now. **The replacement is built from the member's
+    claim**, the same reader the first mesh used: the card's post facts, the
+    broker session's persistence and the durable approval inbox are constructor
+    facts, and a bare mesh would drop them until the next join. A roster read
+    follows the same rule. The old address's outstanding sends end like any
+    teardown's.
 19. **A card's post facts are the remote network's, and the run's.**
     The card's description is the taken post's description, and
     `capabilities.extensions` carries `slife2/staffing`
@@ -2158,10 +2162,13 @@ Rules specific to this system:
     sentence is re-rendered at a turn boundary, so the announcement is a turn —
     otherwise a leader would read the previous roster until somebody happened
     to speak to it. **The announcement is the organization's**: the card carries
-    `slife2/profile`, and only members of that profile are woken. A classic run
-    has no posts and no delegated `_approve`, and another profile sharing the
-    mesh is somebody else's organization — both cache the card but are not
-    woken. `organization_list` answers what the line does not: every
+    `slife2/profile`, and only members of that profile are woken. A clock-off
+    removes `slife2/post` and `slife2/profile` together (they are one binding),
+    so the event carries the profile the agent *left* — otherwise the member
+    filter would read the leave as another organization's business and drop it.
+    A classic run has no posts and no delegated `_approve`, and another profile
+    sharing the mesh is somebody else's organization — both cache the card but
+    are not woken. `organization_list` answers what the line does not: every
     post in the run's organization with its holder, or `unfilled`; `waiting_for`
     is the posts nobody is on duty for, and `staffed` is true only when every
     post has an online holder — the condition a leader gates work on.
@@ -2200,6 +2207,12 @@ Rules specific to this system:
     not the peer's, and the queued reply may still arrive.  The local broker is
     configured with `max_queued_messages`; a remote broker's persistence is the
     operator's.  A classic profile keeps clean sessions and today's behavior.
+    **`peer_agent_take_post`/`peer_agent_leave_post` are the same binding at
+    runtime, persistence included**: crossing the classic/post line rebuilds
+    the mesh, because `clean_start`, the session expiry and the durable inbox
+    are constructor facts — a card alone cannot make the broker hold the
+    session.  A move between two posts keeps the mesh (both are org runs) and
+    only refreshes the card, unless the profile names another namespace.
 23. **A message may carry files, in A2A's own part semantics.**  A local path
     is sent as `Part.raw` (base64 in JSON) and an `http(s)` source as a
     `Part.url` reference — never fetched here — with `filename` and
@@ -2474,6 +2487,11 @@ to an agent with no window is refused by name (`NO_WINDOW`).
   live in the status tool. A turn that dies at the transport puts the bar
   offline — the client's link is what it reports, not the exception — while a
   refusal that left the link up is the transcript's error alone.
+- **The status bar's agent name carries the post this run holds.**
+  `jack.coder.dev` is post `coder` in profile `dev` — the spelling `--post`
+  takes — and a classic run is plain `jack`. The claim is read at each refresh,
+  so `peer_agent_take_post`/`peer_agent_leave_post` move the bar with the role
+  rather than with the flag the window started on.
 - **The status bar's `tools` count is loaded/total**, both from the hub's answer
   to one ask. The window replaces both with the pair the last model call was
   built from.
@@ -2755,10 +2773,20 @@ read per call by its readers.
 `profiles:` from the retained document at
 `$slife2/v1/organization/{peer_agent.org}/{peer_agent.unit}`, cached by the peer
 plugin under the machine's runtime directory; local `profiles:` are refused.
+**The cache is keyed by the whole domain — the broker address and the
+namespace** — because `peer_agent:` is a home's section: two homes on one
+machine may meet in the same `{org}/{unit}` on two brokers. The plugin keeps
+one wildcard subscription per broker its known homes are configured for (one
+connection serves every namespace there), so a home the daemon was not started
+by still has its document kept current.
 `publish: true` is the other end: this home's profiles are the authoritative
 ones, the peer plugin republishes them on start and on change, and a document
 another home published is refused without an explicit takeover. The two are
 mutually exclusive.
+A profile name is the half after the last dot of `--post post.profile`, so it
+is letters, digits, `_` and `-`; a post is named in `_approve`, so it follows
+the mesh identifier alphabet (letters, digits, `_`, `.` and `-`). Both are
+refused at load rather than becoming a role no approval or command can name.
 
 `providers:` and `embeddings:` are not switches and have no defaults. The file
 must name at least one provider and at least one embedding provider; an absent or

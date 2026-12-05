@@ -422,9 +422,11 @@ Closing and reopening the window, restarting the servers, or an idle sweep does
 not start a new conversation. The transcript is restored with its timestamps,
 tool calls, and results; reasoning is folded where it was folded live.
 
-The status bar reports the context size left by the last model call and its
-fraction of the **prompt budget** (the model's window minus its `max_tokens`,
-which the provider counts against the same window). At the start of each turn,
+The status bar opens with the run's name: `jack`, or `jack.coder.dev` while the
+run holds post `coder` in profile `dev`. It reports the context size left by
+the last model call and its fraction of the **prompt budget** (the model's
+window minus its `max_tokens`, which the provider counts against the same
+window). At the start of each turn,
 `_context_rebuild`'s answer names what the context decision kept and what it
 recalled. It also reports `tools 26/358`: the hub's loaded set, then the
 catalogue's size. Skills, jobs, and CLI entries count in the total, and so do
@@ -974,7 +976,10 @@ approval rules, today's behavior. The agent's name is its memory and its mesh
 identity; the post is what it is doing this run, so the two can change
 independently. `peer_agent_take_post` clocks a running agent into a post and
 `peer_agent_leave_post` clocks it out; the next turn's prompt, card, roster and
-`_approve` schema follow.
+`_approve` schema follow. Clocking in is the same binding as `--post`: the
+broker holds the post's session while the window is away, and its approvals
+have the durable inbox that outlives a restart; clocking off returns the run
+to a clean session.
 
 `_approve` may name a post and a class; the requester resolves the post to the
 agent currently holding it, and that agent's charter decides whether a machine
