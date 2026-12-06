@@ -121,11 +121,9 @@ import asyncio
 import contextlib
 import hashlib
 import logging
-import os
 import re
 import sqlite3
 import threading
-import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -135,7 +133,7 @@ import sqlite_vec
 
 from slife2.helpers.clock import now
 from slife2.helpers.fs import confined
-from slife2.libs.host.paths import home, work_dir
+from slife2.libs.host.paths import home, replace_file, stage, work_dir
 from slife2.libs.paging import page_window
 from slife2.libs.store import textindex
 from slife2.libs.store.index import (
@@ -540,12 +538,10 @@ def mirror_path(spec: Spec, key: str) -> str:
     return f"{spec.mirror}/{mirror_stem(key)}.md" if spec.mirror else ""
 
 
-#: One mirror is written at a time.  **Not for the temp name** — that is
-#: unique per write — but for the destination: on Windows two threads replacing
-#: onto one path at the same moment can make one `os.replace` fail.  A write
-#: that fails there now rolls its row back with it, but a caller that did
-#: nothing wrong would still be reporting a race it could not see.  The writes
-#: are small, and the cabinet is one process.
+#: One mirror is written at a time.  **Not for the temp name** — `stage` mints
+#: one per write — but for the destination: two threads writing one key are one
+#: document at a time, rather than whichever rename happens to land last.  The
+#: writes are small, and the cabinet is one process.
 _MIRROR_LOCK = threading.Lock()
 
 
@@ -553,30 +549,26 @@ def _write_mirror(root: Path, relative: str, text: str) -> None:
     """Put the document's text at *relative*, creating the directory it needs.
 
     **The mirror is the document**, for every mirrored kind: the row holds the
-    metadata and the address, and this file is the one copy of the text.  A
-    temp file and `os.replace`, so a reader never sees half a document — and
-    the staged temp is what lets `CabinetStore.write` put the file in place
+    metadata and the address, and this file is the one copy of the text.  The
+    publish is the shared `stage`/`replace_file` pair — **flushed and fsynced
+    before the rename**, because a crash between the two would otherwise
+    publish a zero-length or partial file as the document's only copy.  The
+    staged temp is also what lets `CabinetStore.write` put the file in place
     before its row's transaction commits.
+
+    `newline=""` keeps the bytes the text's own: a dump's mirror is read back
+    by line and character offsets, so a platform translation of them would
+    change every address.
     """
     path = root / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # **A temp name per write, not per path.**  Two writes of one key overlap
-    # normally (the embedding before the transaction is awaited), and a shared
-    # `<name>.tmp` would let the second writer's `os.replace` find the first had
-    # already moved it — raising after the row was committed, so a call fails
-    # that had stored its document.  The lock covers the destination for the
-    # same reason.
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     with _MIRROR_LOCK:
+        tmp = stage(path, text, newline="")
         try:
-            # **The text as it is**, not a platform translation of it: a dump's
-            # mirror is the one copy of its output, and a reader's line and
-            # character addresses have to be the output's own.
-            tmp.write_text(text, encoding="utf-8", newline="")
-            os.replace(tmp, path)
+            replace_file(tmp, path)
         except BaseException:
             with contextlib.suppress(OSError):
                 tmp.unlink()
+            raise
             raise
 
 

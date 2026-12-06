@@ -536,6 +536,34 @@ def test_a_listing_counts_and_pages_one_snapshot(
     assert [entry["key"] for entry in listed["entries"]] == ["one"]
 
 
+def test_a_mirror_reaches_the_disk_before_its_name_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**A crash between the rename and writeback must not publish an empty file.**
+
+    The mirror is the document's only copy, and `write_text` + `os.replace`
+    renames a temporary whose bytes may not have reached the disk.  The shared
+    `stage`/`replace_file` pair flushes and fsyncs first; the order is the
+    claim, so the test records both calls.
+    """
+    from slife2.libs.host import paths as host_paths
+
+    events: list[str] = []
+    real_replace = cabinet_store.replace_file
+
+    def replace(src: Path, dst: Path) -> None:
+        events.append("replace")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(cabinet_store, "replace_file", replace)
+    monkeypatch.setattr(host_paths.os, "fsync", lambda fd: events.append("fsync"))
+
+    cabinet_store._write_mirror(tmp_path, "notes/x.md", "body")
+
+    assert events == ["fsync", "replace"]
+    assert (tmp_path / "notes" / "x.md").read_text(encoding="utf-8") == "body"
+
+
 def test_two_mirror_writes_do_not_share_a_temporary_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -546,13 +574,17 @@ def test_two_mirror_writes_do_not_share_a_temporary_file(
     stored its note reported a failure.  The pause makes both writers reach the
     move together, which is the window that used to fail.
     """
-    real_replace = cabinet_store.os.replace
+    from slife2.libs.host import paths as host_paths
+
+    real_replace = host_paths.os.replace
 
     def replace(src: Path, dst: Path) -> None:
         time.sleep(0.01)
         real_replace(src, dst)
 
-    monkeypatch.setattr(cabinet_store.os, "replace", replace)
+    # The mirror publishes through the shared `stage`/`replace_file` pair, so
+    # the rename being slowed is that module's `os.replace`.
+    monkeypatch.setattr(host_paths.os, "replace", replace)
     errors: list[BaseException] = []
 
     def write(text: str) -> None:

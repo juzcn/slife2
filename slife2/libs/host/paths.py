@@ -610,16 +610,21 @@ def replace_file(src: Path, dst: Path) -> None:
             time.sleep(_T.timeouts.pacing.file_release)
 
 
-def stage(path: Path, text: str) -> Path:
+def stage(path: Path, text: str, *, newline: str | None = None) -> Path:
     """Write *text* into a fresh temporary beside *path*, flushed and fsynced.
 
-    **One mechanical half for four callers.**  The home registry, a server
-    record, a client record and a state file all publish by "write beside the
-    target, rename onto it", and each had spelled the temp, the flush and the
-    fsync for itself — one of them (`runtime._write_json_atomic`) without the
-    fsync, and with a fixed `.tmp` name two writers could share.  What differs
-    between the callers is the *policy* of a failed write — raise, or warn and
-    answer `False` — and that stays with them; this is only the mechanism.
+    **One mechanical half for the durable writes.**  The home registry, a
+    server record, a client record, a state file and a cabinet mirror all
+    publish by "write beside the target, rename onto it", and each had spelled
+    the temp, the flush and the fsync for itself — one of them
+    (`runtime._write_json_atomic`) without the fsync, and with a fixed `.tmp`
+    name two writers could share.  What differs between the callers is the
+    *policy* of a failed write — raise, or warn and answer `False` — and that
+    stays with them; this is only the mechanism.
+
+    `newline` is the open mode's own: a caller whose bytes are addressed (a
+    cabinet mirror's line and character offsets are the output's own) passes
+    `""` so the platform does not translate them.
 
     The caller renames the answer onto `path` with `replace_file` (or unlinks
     it).  A failure here leaves no temporary behind: the file it would have
@@ -628,7 +633,7 @@ def stage(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as handle:
             handle.write(text)
             # **The bytes reach the disk before the name does.**  `os.replace`
             # publishes whatever the file holds, and a crash in the window can

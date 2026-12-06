@@ -1885,8 +1885,12 @@ The cabinet is per conversation: an agent's own conversation has
 **The file is the document.** For every mirrored kind — note, diary, report,
 dump — the text is written to its file and the file put in place before the
 row's transaction commits, so a filesystem that refuses the file takes the row,
-its keyword text and its vectors back with it, and **there is no body column**:
-the row is metadata and the address, not a second copy. The file holds the text
+its keyword text and its vectors back with it. **The file is staged beside its
+target, flushed and fsynced, and only then renamed** (`paths.stage` and
+`replace_file`), so a crash cannot publish a zero-length or partial mirror as
+the document's only copy; the bytes are the caller's own, not a platform's
+translation. **There is no body column**: the row is metadata and the address,
+not a second copy. The file holds the text
 exactly as the caller gave it; a note's subject, a day's date and a report's
 title are the row's and are never prepended to it. **A mirror file that is gone
 is refused by name when read, and skipped by the index passes.** **Every answer
@@ -3295,7 +3299,6 @@ costs and with how the current code behaves.
 
 | Issue | Cost | Current behavior |
 |---|---|---|
-| A cabinet mirror is not fsynced before its rename | A crash between the rename and writeback can publish a zero-length or partial mirror, which is the document's only copy. Not reproduced. | `_write_mirror` uses `write_text` + `os.replace`; the shared `paths.stage`/`replace_file` pair is what flushes and fsyncs the durable cases. |
 
 ### 14.2 Deferred capabilities
 
