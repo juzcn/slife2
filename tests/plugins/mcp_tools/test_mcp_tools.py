@@ -370,6 +370,132 @@ async def test_get_then_set_is_a_no_op(isolated_runtime) -> None:
 
 
 @pytest.mark.asyncio
+async def test_get_hides_a_literal_credential_and_set_keeps_it(
+    isolated_runtime,
+) -> None:
+    """**A literal `env` value is a credential, and a model never reads it.**
+
+    `mcp_get` answers with the entry a `set` takes back, so hiding a literal
+    without keeping it on the way in would delete the key on the next write —
+    the regression `rest_api_set`'s `keep_key` exists to prevent.  The empty
+    value the caller passes back is read as "the file's value", and `set` writes
+    it unchanged.
+    """
+    write_config(isolated_runtime, CONFIG.replace("${MCP_TEST_KEY}", "sk-literal"))
+    before = section(isolated_runtime)
+
+    async with Client(
+        build_server(load(), client_factory=answering(upstream()))
+    ) as client:
+        shown = await ask(client, "mcp_get", name="existing")
+        assert shown["config"]["env"] == {"SERPER_API_KEY": ""}, (
+            "a literal is shown as empty, and the reference would be shown"
+        )
+        await ask(client, "mcp_set", name="existing", config=shown["config"])
+
+    assert section(isolated_runtime) == before, "the literal survived the round trip"
+
+
+@pytest.mark.asyncio
+async def test_a_literal_header_is_hidden_and_kept_too(isolated_runtime) -> None:
+    """`headers` is the other field a secret rides in, and the rule is one rule."""
+    headers = {
+        "Authorization": "Bearer sk-literal",
+        "Accept": "application/json",
+    }
+    async with Client(family(isolated_runtime)) as client:
+        await ask(
+            client,
+            "mcp_set",
+            name="remote",
+            config=mcp_config(
+                transport="http", url="https://x.test/mcp", headers=headers
+            ),
+        )
+        shown = await ask(client, "mcp_get", name="remote")
+        assert shown["config"]["headers"] == {"Authorization": "", "Accept": ""}
+        await ask(client, "mcp_set", name="remote", config=shown["config"])
+
+    assert section(isolated_runtime)["remote"]["headers"] == headers
+
+
+@pytest.mark.asyncio
+async def test_set_writes_a_literal_that_is_not_hidden_on_the_way_in(
+    isolated_runtime,
+) -> None:
+    """A value the caller names is written as given, not swallowed by the keep rule."""
+    async with Client(family(isolated_runtime)) as client:
+        await ask(
+            client,
+            "mcp_set",
+            name="existing",
+            config=mcp_config(
+                command="in-memory", env={"SERPER_API_KEY": "sk-new", "LIMIT": "4000"}
+            ),
+        )
+
+    assert section(isolated_runtime)["existing"]["env"] == {
+        "SERPER_API_KEY": "sk-new",
+        "LIMIT": "4000",
+    }
+
+
+@pytest.mark.asyncio
+async def test_set_clears_a_reference_given_empty(isolated_runtime) -> None:
+    """A reference is shown by `get`, so an empty one is the caller clearing it."""
+    async with Client(family(isolated_runtime)) as client:
+        config = (await ask(client, "mcp_get", name="existing"))["config"]
+        assert config["env"] == {"SERPER_API_KEY": "${MCP_TEST_KEY}"}
+        config["env"]["SERPER_API_KEY"] = ""
+        await ask(client, "mcp_set", name="existing", config=config)
+
+    assert "env" not in section(isolated_runtime)["existing"]
+
+
+@pytest.mark.asyncio
+async def test_unresolved_names_each_reference_in_get_list_and_set(
+    isolated_runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**A reference that resolves to nothing is named where it is written.**
+
+    The connection still starts without the key — `resolved_env` omits it and
+    warns — so `state: ready` hides the miss until the child's first call fails.
+    The name is the one fact that turns a log warning into something the model
+    can act on, and it belongs in the listing and both halves of the edit.
+    """
+    monkeypatch.delenv("MCP_MISSING_KEY", raising=False)
+    write_config(
+        isolated_runtime, CONFIG.replace("${MCP_TEST_KEY}", "${MCP_MISSING_KEY}")
+    )
+
+    async with Client(
+        build_server(load(), client_factory=answering(upstream()))
+    ) as client:
+        shown = await ask(client, "mcp_get", name="existing")
+        listed = await ask(client, "mcp_list")
+        written = await ask(client, "mcp_set", name="existing", config=shown["config"])
+
+    assert shown["unresolved"] == ["${MCP_MISSING_KEY}"]
+    assert listed["servers"][0]["unresolved"] == ["${MCP_MISSING_KEY}"]
+    assert written["unresolved"] == ["${MCP_MISSING_KEY}"]
+
+    # And a literal that does resolve stops being reported.
+    async with Client(
+        build_server(load(), client_factory=answering(upstream()))
+    ) as client:
+        fixed = await ask(
+            client,
+            "mcp_set",
+            name="existing",
+            config=mcp_config(command="in-memory", env={"SERPER_API_KEY": "sk-fixed"}),
+        )
+    assert "unresolved" not in fixed
+    assert section(isolated_runtime)["existing"]["env"] == {
+        "SERPER_API_KEY": "sk-fixed"
+    }
+
+
+@pytest.mark.asyncio
 async def test_the_set_schema_is_the_prompt(isolated_runtime) -> None:
     """The transport enum and the required fields are visible before the call."""
     async with Client(family(isolated_runtime)) as client:

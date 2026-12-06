@@ -782,6 +782,36 @@ async def test_a_saved_file_is_copied_never_moved() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_cancelled_save_leaves_no_claimed_file(
+    isolated_runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**Cancellation is an ending too, and it used to keep the empty file.**
+
+    `unique_path` claims the destination before the bytes arrive, and the
+    take-back was `except Exception` — which does not catch `CancelledError`.
+    A call cancelled during the copy left an empty file no listing showed and
+    no remove could reach, permanently occupying the name.
+    """
+    source = data_dir() / "cancelled.txt"
+    source.write_bytes(b"the bytes\n")
+    opened = store_of(index_path("jack"))
+    real = cabinet_server.off_loop
+
+    async def cancel_copy(func, *args, **kwargs):
+        if func is cabinet_server.shutil.copy2:
+            raise asyncio.CancelledError
+        return await real(func, *args, **kwargs)
+
+    monkeypatch.setattr(cabinet_server, "off_loop", cancel_copy)
+    with pytest.raises(asyncio.CancelledError):
+        await cabinet_server._save_entry(
+            opened, str(source), title="", tags="", summary="", category=""
+        )
+
+    assert not (opened.root / "documents" / "cancelled.txt").exists()
+
+
+@pytest.mark.asyncio
 async def test_a_relative_local_path_is_the_models_working_directory() -> None:
     """**A relative path is the data directory's, not this daemon's.**
 

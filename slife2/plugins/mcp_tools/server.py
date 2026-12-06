@@ -34,7 +34,10 @@ from slife2.libs.host.config import (
     _tool_server,
     load,
     load_cached,
+    resolve_secret,
+    unresolved_reference,
 )
+from slife2.libs.host.model_config import show_api_key
 from slife2.libs.host.tool_config import McpConfig, load_mcp, mcp_entry
 from slife2.libs.plugin.audience import FOR_THE_MODEL
 from slife2.libs.plugin.family import (
@@ -129,6 +132,119 @@ async def _prepare(
     )
 
 
+def _shown(values: dict[str, str] | None) -> dict[str, str] | None:
+    """One `env`/`headers` mapping as a model may see it.
+
+    **A reference is not a secret and a literal is.**  `show_api_key` is the
+    same rule the model and REST families answer by, so `set(get())` stays
+    true: a well-formed `${VAR}` comes back as written, while anything else —
+    a literal key, or a malformed reference the chain could never resolve —
+    comes back empty.  `set` reads that empty as "leave the file's value
+    alone", which is the only way a literal this tool cannot show survives a
+    round trip.
+    """
+    if values is None:
+        return None
+    # The file's own spelling, not `show_api_key`'s normalized one: a
+    # reference with a space around it still resolves, and `set(get())` is a
+    # no-op only if the value it is handed is the value the file holds.
+    return {key: value if show_api_key(value) else "" for key, value in values.items()}
+
+
+def _masked(config: McpConfig) -> McpConfig:
+    """The entry with every literal credential hidden."""
+    return config.model_copy(
+        update={"env": _shown(config.env), "headers": _shown(config.headers)}
+    )
+
+
+def _unresolved(
+    env: Mapping[str, Any] | None, headers: Mapping[str, Any] | None
+) -> list[str]:
+    """The references in this entry that resolve to nothing yet, sorted.
+
+    **Named where they are written and not saved for the call that fails.**  A
+    `${VAR}` nothing resolves to is not an error — the loader keeps the
+    reference and `resolved_env` omits it with a warning — but the warning is
+    in a log the model does not read, and the place the omission surfaces is a
+    child that starts without its key one turn later.  The field is the
+    difference between that and knowing now, and each name is a value the model
+    can fix.
+
+    **The reference, never the sentence that used to carry it.**  `rest_api_*`
+    reports one name for the same reason; this family can hold several, so the
+    answer is a list.  `unresolved_reference` is the single reader of "is this
+    still a reference", and `resolve_secret` is what makes an environment
+    variable that *does* resolve stop appearing here.
+    """
+    found = {
+        reference
+        for values in (env or {}, headers or {})
+        for value in values.values()
+        if (reference := unresolved_reference(resolve_secret(value)))
+    }
+    return sorted(found)
+
+
+def _unresolved_row(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """The listing row's `unresolved`, from the file rather than the link.
+
+    The row exists to answer "why is my tool missing", and a credential that
+    did not resolve is one of the answers a `ready` state hides: the server
+    starts, so the link is up, and the child's first call is the one that says
+    the key is absent.  Read off the raw entry and never through the loader,
+    because a listing must answer a hand-written entry the loader would refuse.
+    """
+    env = raw.get("env")
+    headers = raw.get("headers")
+    if not isinstance(env, Mapping):
+        env = None
+    if not isinstance(headers, Mapping):
+        headers = None
+    if references := _unresolved(env, headers):
+        return {"unresolved": references}
+    return {}
+
+
+def _keeping_hidden(config: McpConfig, raw: Mapping[str, Any]) -> McpConfig:
+    """A `set`'s object with the literals its `get` could not show left in place.
+
+    **An empty value in `env`/`headers` cannot be told from a hidden literal**,
+    so the file decides: a key the entry already has, whose value `get` hides,
+    keeps that value.  A reference is shown by `get`, so an empty one is the
+    caller clearing it; a key the file does not have is a new empty value and
+    is dropped, because an environment entry with no value is not a setting.
+    """
+
+    def merged(values: dict[str, str] | None, field: str) -> dict[str, str] | None:
+        if values is None:
+            return None
+        before = raw.get(field)
+        before = before if isinstance(before, Mapping) else {}
+        kept: dict[str, str] = {}
+        for key, value in values.items():
+            existing = before.get(key)
+            if (
+                value == ""
+                and isinstance(existing, str)
+                and existing
+                and not show_api_key(existing)
+            ):
+                # A literal `get` hid: the caller was handed "" and passed it
+                # back, so the file's value is the one it meant to keep.
+                kept[key] = existing
+            elif value:
+                kept[key] = value
+        return kept or None
+
+    return config.model_copy(
+        update={
+            "env": merged(config.env, "env"),
+            "headers": merged(config.headers, "headers"),
+        }
+    )
+
+
 def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
     """Serve the `mcp_*` tools on this family's server."""
 
@@ -161,11 +277,14 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         Returns:
             `servers` — one row per entry, each with `name`, `state` (`ready`,
             `connecting`, `failed`, `idle`, `off` or `not held`), `description`
-            when the file has one, and `tools` or `error` when the link has
-            one — and `total`, `limit` and `offset`, so
+            when the file has one, `tools` or `error` when the link has one,
+            and `unresolved` when an `env`/`headers` reference resolves to
+            nothing yet — and `total`, `limit` and `offset`, so
             `offset + len(servers) < total` says whether more remain.
         """
-        return await list_entries(homes.current(), limit, offset, words=WORDS)
+        return await list_entries(
+            homes.current(), limit, offset, words=WORDS, extra=_unresolved_row
+        )
 
     @mcp.tool(name="mcp_get", meta=FOR_THE_MODEL)
     async def mcp_get(name: str) -> dict[str, Any]:
@@ -174,8 +293,13 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         The answer is the canonical entry — `config` has every writable field:
         `transport`, `command`, `args`, `env`, `url`, `headers`, `cwd`,
         `description` and `enabled` — so `mcp_set` takes the same object back.
+        An `env` or `headers` value that is a `${VAR}` reference is shown as
+        written; a literal is a credential and is shown as empty, so passing
+        that empty value back to `mcp_set` keeps the file's literal.
+
         `state` is the link's read-only word, and `tools` or `error` says what it
-        answered when it did.
+        answered when it did. `unresolved` names each `env`/`headers` reference
+        that resolves to nothing yet, when there is one.
 
         Args:
             name: The server's name — the key it is written under.
@@ -183,7 +307,10 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         raw, config = entry_of(name)
         report = await report_entry(homes, name, raw, words=WORDS)
         report.pop("enabled", None)  # the writable field is in `config`
-        return {**report, "config": config.model_dump()}
+        answer = {**report, "config": _masked(config).model_dump()}
+        if references := _unresolved(config.env, config.headers):
+            answer["unresolved"] = references
+        return answer
 
     @mcp.tool(name="mcp_set", meta=FOR_THE_MODEL)
     async def mcp_set(name: str, config: McpConfig) -> dict[str, Any]:
@@ -192,11 +319,15 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         `transport` chooses the shape: `stdio` needs `command`, `http` needs
         `url`. Every field is required; a field left out is a schema error, not
         a silent default. Read `mcp_get`, change what you mean to change, and
-        pass the whole `config` back.
+        pass the whole `config` back. An empty `env` or `headers` value keeps
+        the literal the file already holds under that key (that literal is
+        shown as empty, so this tool cannot remove it); an empty value for a
+        key the file does not have, or for a `${VAR}` reference, clears it.
 
         The entry is connected here and now, and the answer is the entry as
         written — the same `config` shape `mcp_get` gives — plus the link's
-        read-only `state`, and `tools` or `error` when it has one.
+        read-only `state`, `tools` or `error` when it has one, and `unresolved`
+        when a reference resolves to nothing yet.
 
         Args:
             name: The server's name — the key it is written under, and the
@@ -205,11 +336,16 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
                 `_`).
             config: The whole entry — the `config` object `mcp_get` returned.
         """
+        raw = configfile.read_section(SECTION).get(name)
+        config = _keeping_hidden(config, raw if isinstance(raw, Mapping) else {})
         settings = await _prepare(load(), name, mcp_entry(config))
         report = await apply_and_report(homes.current(), settings, words=WORDS)
         report.pop("enabled", None)  # the writable field is in `config`
         _, written = entry_of(name)
-        return {**report, "config": written.model_dump()}
+        answer = {**report, "config": _masked(written).model_dump()}
+        if references := _unresolved(written.env, written.headers):
+            answer["unresolved"] = references
+        return answer
 
     @mcp.tool(name="mcp_remove", meta=FOR_THE_MODEL)
     async def mcp_remove(name: str) -> dict[str, Any]:

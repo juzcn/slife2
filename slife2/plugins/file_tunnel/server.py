@@ -97,6 +97,7 @@ _CREDENTIAL_NAMES = frozenset(
     {
         ".env",
         "credentials",
+        "credentials.json",
         "known_hosts",
         "id_rsa",
         "id_ed25519",
@@ -106,22 +107,35 @@ _CREDENTIAL_NAMES = frozenset(
         ".pypirc",
         "netrc",
         ".netrc",
+        ".git-credentials",
+        ".pgpass",
+        ".my.cnf",
+        ".htpasswd",
+        "keystore",
     }
 )
+
+#: A private key is usually named for its container rather than its purpose —
+#: `server.pem`, `client.key`, `keystore.p12` — so an exact-name list missed
+#: every one of them.  The bytes decide, not the name, and these suffixes are
+#: the containers a private key rides in; a certificate-only `.crt` is not
+#: here, because that is the public half.
+_CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk")
 
 
 def is_credential_path(path: Path) -> bool:
     """Whether *path* looks like a private credential that must not be shared.
 
     Matches the basename and each path fragment, case-insensitively, against a
-    small denylist — and `.env.anything`, which is how a project keeps one per
-    environment.
+    denylist — `.env.anything` (how a project keeps one per environment), and a
+    key-container suffix (`_CREDENTIAL_SUFFIXES`) because a private key is
+    named for what holds it rather than for what it is.
     """
     parts = {part.lower() for part in path.parts}
     if parts & _CREDENTIAL_NAMES:
         return True
     name = path.name.lower()
-    return name.startswith(".env.")
+    return name.startswith(".env.") or name.endswith(_CREDENTIAL_SUFFIXES)
 
 
 # ═══════════════════════════════════════════════════════════════════════

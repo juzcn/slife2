@@ -391,6 +391,13 @@ about, so the child's own missing-key policy decides — `tavily-mcp` runs
 keyless, `serper` refuses in its own words. `libs/host/config.py:unresolved_reference`
 is the single reader of "this value is still a reference".
 
+The connection families' editing tools never hand a model a literal credential.
+`*_get` shows a `${VAR}` reference as written and a literal as empty; `*_set`
+reads that empty value as "keep the file's literal", so `set(get())` preserves
+what `get` could not show. `unresolved` names every reference that resolves to
+nothing yet — in `mcp_list`'s row for the `env:`/`headers:` shapes whose child
+would start without its key, and in both halves of the edit.
+
 ### 3.5 Plugin registry
 
 Every fact about a plugin that is a fact about the plugin is one row in

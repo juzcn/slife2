@@ -933,9 +933,18 @@ def test_content_disposition_carries_a_non_latin_name_twice() -> None:
         ("keys/id_rsa", True),
         ("id_ed25519", True),
         ("sub/dir/.npmrc", True),
+        # A private key named for its container rather than for its purpose.
+        ("server.pem", True),
+        ("client.key", True),
+        ("keystore.p12", True),
+        ("certificate.pfx", True),
+        ("sub/.git-credentials", True),
+        ("credentials.json", True),
+        (".pgpass", True),
         ("photo.png", False),
         ("environment.py", False),  # not a `.env` just because it starts so
         ("report.pdf", False),
+        ("certificate.crt", False),  # the public half is not a credential
     ],
 )
 def test_which_paths_look_like_credentials(path: str, refused: bool) -> None:

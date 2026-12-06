@@ -101,6 +101,7 @@ from slife2.libs.store.index import (
     _rowid,
     as_similarity,
     checked_vectors,
+    chunks,
     connection_to,
     embed_chunks,
     embed_rows,
@@ -1296,8 +1297,7 @@ class TurnStore:
         wanted = normalise_ids(turn_ids)
         found: dict[int, TurnRecord] = {}
         with self._connect() as connection:
-            for start in range(0, len(wanted), MAX_SQL_VARS):
-                chunk = wanted[start : start + MAX_SQL_VARS]
+            for chunk in chunks(wanted):
                 marks = _marks(chunk)
                 rows = connection.execute(
                     f"SELECT rowid AS turn_id, * FROM turn WHERE rowid IN ({marks})",
@@ -1548,8 +1548,7 @@ class TurnStore:
         wanted = normalise_ids(turn_ids)
         found: set[int] = set()
         with self._connect() as connection:
-            for start in range(0, len(wanted), MAX_SQL_VARS):
-                chunk = wanted[start : start + MAX_SQL_VARS]
+            for chunk in chunks(wanted):
                 rows = connection.execute(
                     "SELECT f.rowid AS turn_id FROM turn_fts f"
                     f" WHERE turn_fts MATCH ? AND f.rowid IN ({_marks(chunk)})",

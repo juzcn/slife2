@@ -2881,10 +2881,6 @@ class A2AMesh:
         """Whether the broker holds this member's subscriptions while it is away."""
         return self._persistent
 
-    def durable_pending(self) -> list[InboundTask]:
-        """Approvals this member received before the process started."""
-        return [] if self._durable is None else self._durable.pending_approvals()
-
     async def settle_persisted(
         self, record: InboundTask, outcome: str, text: str = ""
     ) -> None:

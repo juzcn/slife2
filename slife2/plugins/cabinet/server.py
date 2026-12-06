@@ -566,12 +566,20 @@ async def _save_entry(
             mime=mime,
             size=size,
         )
-    except Exception:
+    except BaseException:
         # **A save that raises stores nothing** — the same contract a
         # turn's save keeps.  The bytes are already on disk by now, so
         # they are what has to be taken back; a row without its file, or
         # a file the cabinet has forgotten, are both worse than a refusal.
-        await off_loop(discard_file, target)
+        # **Cancellation is one of the endings**, and it is `BaseException`:
+        # a call cancelled while the copy was in flight used to keep the
+        # empty file `unique_path` had claimed, which no listing showed and
+        # no remove could reach.  The unlink is synchronous because a
+        # cancelled task may not get another turn at the loop.  A row that
+        # did commit — the cancellation landed as the write returned — still
+        # needs its file, so a file the cabinet names is left in place.
+        if opened.get(FILE, relative) is None:
+            discard_file(target)
         raise
     assert written is not None, "an upsert always writes"
     return written
@@ -1753,8 +1761,13 @@ def build_server(
                     handle.write(data)
                 os.replace(temporary, target)
             except OSError as exc:
-                temporary.unlink(missing_ok=True)
                 raise ToolError(f"the image could not be written: {exc}") from exc
+            finally:
+                # **Every ending removes the temp name**, and cancellation is
+                # one of them: the `except OSError` above used to be the only
+                # cleanup, so a cancelled call left a `.part` file nothing
+                # could reach.  After a successful replace this is a no-op.
+                temporary.unlink(missing_ok=True)
         try:
             row = await opened.write(
                 IMAGE,
@@ -1765,13 +1778,14 @@ def build_server(
                 mime=mime,
                 size=len(data),
             )
-        except Exception:
+        except BaseException:
             # **Only a file this call created is taken back, and only while no
             # row needs it.**  A content address can already hold the bytes of an
             # earlier save, and a concurrent save of this same picture may have
             # committed its row in the window — that row (and every marker
             # pointing at it) still needs the bytes, so a file a row references
-            # is left in place.
+            # is left in place.  Cancellation reaches here too; `discard_file`
+            # is synchronous because a cancelled task has no turn left for one.
             if created and opened.get(IMAGE, relative) is None:
                 discard_file(target)
             raise

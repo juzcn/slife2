@@ -1161,6 +1161,7 @@ async def list_entries(
     offset: int,
     *,
     words: FamilyWords,
+    extra: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The `*_list` answer: every entry as the file has it, with its state.
 
@@ -1168,6 +1169,12 @@ async def list_entries(
     answer to "why is my tool missing", and a server that started a moment ago
     reads as one still starting — two different problems this tool exists to
     tell apart.  The row is `describe_entry`'s, one builder for both families.
+
+    **`extra` is the family's own row facts**, added after the shared ones and
+    only where the family has one: `mcp_list` reports the references its
+    credentials did not resolve to, and that is a question about an `env:` map
+    the REST family does not have.  A callable rather than a flag so the shared
+    builder keeps knowing nothing about either section's fields.
 
     **An empty section is an empty page and not a sentence**: an answer naming
     another tool in prose is a cross-reference to keep in step, where `total`
@@ -1177,10 +1184,12 @@ async def list_entries(
     family.connecting()
     await family.settle()
     entries = configfile.read_section(words.section)
-    rows = [
-        describe_entry(family.held(name), name, raw, words=words)
-        for name, raw in entries.items()
-    ]
+    rows = []
+    for name, raw in entries.items():
+        row = describe_entry(family.held(name), name, raw, words=words)
+        if extra is not None:
+            row.update(extra(raw))
+        rows.append(row)
     return listed(rows, words.collection, limit, offset, cap=LIST_PAGE)
 
 

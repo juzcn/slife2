@@ -130,13 +130,13 @@ MAX_SQL_VARS = 900
 def chunks(values: Sequence[Any]) -> Iterator[Sequence[Any]]:
     """`values` in the pieces one statement may bind (`MAX_SQL_VARS`).
 
-    **The cap, where the binding happens.**  Four places bind a list whose
-    length the caller decided, and two of them had written this loop out and two
-    had not: a `DELETE … WHERE name IN (…)` over a whole source's tools is a
-    statement SQLite's default 999-variable limit refuses, and the corpus it
-    refuses on is the one nobody tests at that size (`github`'s 1239 tools, the
-    number `slife2.libs.plugin.family` cites).  A rule about a limit belongs beside
-    the limit.
+    **The cap, where the binding happens.**  Every place that binds a list whose
+    length the caller decided comes here for the pieces: a `DELETE … WHERE name
+    IN (…)` over a whole source's tools is a statement SQLite's default
+    999-variable limit refuses, and the corpus it refuses on is the one nobody
+    tests at that size (`github`'s 1239 tools, the number
+    `slife2.libs.plugin.family` cites).  A rule about a limit belongs beside the
+    limit, and a copy of the loop is a copy of the rule.
     """
     for start in range(0, len(values), MAX_SQL_VARS):
         yield values[start : start + MAX_SQL_VARS]
@@ -559,8 +559,7 @@ def rows_in_order(
     if not wanted:
         return []
     found: dict[int, sqlite3.Row] = {}
-    for start in range(0, len(wanted), MAX_SQL_VARS):
-        chunk = wanted[start : start + MAX_SQL_VARS]
+    for chunk in chunks(wanted):
         where = f"WHERE {column} IN ({_marks(chunk)})"
         if clauses:
             where += f" {where_clause(list(clauses))}"

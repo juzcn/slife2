@@ -426,8 +426,3 @@ class InboxStore:
                 "AND julianday('now') - julianday(updated_at) > ?",
                 (days,),
             )
-
-
-def open_inbox(path: Path, *, agent: str = "", subagent: str = "") -> InboxStore:
-    """Open (or create) one member's approval inbox."""
-    return InboxStore.open(path, agent=agent, subagent=subagent)
