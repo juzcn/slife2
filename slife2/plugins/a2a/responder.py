@@ -83,6 +83,11 @@ log = logging.getLogger("slife2.plugins.a2a.responder")
 INPUT_REQUIRED = "input_required"
 AUTH_REQUIRED = "auth_required"
 
+#: A round that stopped waiting without ending the task: a human approval is
+#: parked on a person, whose verdict the durable inbox publishes later.  It is
+#: a round's outcome, never a task state, so no wire or store table names it.
+PARKED = "parked"
+
 #: A JSON-RPC method this responder does not serve.  The SDK defines the
 #: transport's -32003..-32005; `-32601` is the core JSON-RPC "method not found".
 A2A_METHOD_NOT_FOUND = -32601
@@ -845,6 +850,14 @@ class Responder:
         # else's round.
         current = ours()
         if current is None or current.state in TERMINAL_STATUSES:
+            return
+
+        if outcome.state == PARKED:
+            # **The task is still open; its round is not.**  A person may take
+            # far longer than a responder slot should be held, so the round
+            # returns without a terminal and the record stays `working`.  The
+            # durable inbox is the bridge from here: the next join offers the
+            # request again and publishes whatever the person decides.
             return
 
         if outcome.state == COMPLETED:

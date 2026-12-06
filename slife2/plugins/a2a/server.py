@@ -134,7 +134,6 @@ from slife2.libs.host.config import (
 )
 from slife2.libs.host.paths import (
     a2a_inbox_db,
-    a2a_inbox_dbs,
     digest,
     home,
     home_key,
@@ -1150,11 +1149,13 @@ async def _approval(
     task_id: str,
     window_client: Client | None,
 ) -> bool:
-    """Resolve one inbound approval; True when this writer settled it.
+    """Resolve one inbound approval; True when this writer is done with it.
 
     **The approver's charter decides, not the requester.**  No charter cannot
     judge; a `human` class needs an attended post and a person's signature; a
     `machine` class falls through to the ordinary turn, where the model decides.
+    A signature the window could not take leaves the task pending and parks its
+    round, so the next join re-offers it.
     """
     record = session.mesh.inbound(task_id)
     if record is None or record.approval is None:
@@ -1198,9 +1199,12 @@ async def _approval(
         client=window_client,
     )
     if not verdict.reached:
-        # **A window that could not be asked is not a "no".**  The durable
-        # inbox keeps the request for the next attended join; settling it here
-        # would lose a signature to a transport failure.
+        # **A window that could not be asked is not a "no".**  Settling it here
+        # would lose a signature to a transport failure.  The task stays
+        # pending in the durable inbox, and the round is parked rather than
+        # left waiting: otherwise every unanswered signature holds a responder
+        # slot, and sixteen of them stop new rounds from running at all.
+        session.mesh.park(task_id)
         return True
     session.settle(
         task_id,
@@ -1216,11 +1220,13 @@ async def _reoffer(
     record: InboundTask,
     window_client: Client | None,
 ) -> bool:
-    """Offer one pre-restart approval to the window that has just joined.
+    """Offer one pending approval to the window that has just joined.
 
     True when the record was settled (signed or refused); False when it stays
     pending — an unattended post, a machine class with no live round, or a
-    window that could not be asked.
+    window that could not be asked.  The record may be one that outlived the
+    process or one whose live round was parked; the durable inbox is where both
+    waited.
     """
     info = record.approval
     if info is None:
@@ -1614,9 +1620,6 @@ def build_server(
     #: One session per **(home, agent, subagent)** — see `session_of` for why
     #: neither the name alone nor the pair is the identity this process serves.
     sessions: dict[tuple[str, str, str], Session] = {}
-    #: Approvals received before this process started, by `(home, agent)`.
-    #: The lifespan fills it; `join` offers an attended post's pending list.
-    restored: dict[tuple[str, str], list[InboundTask]] = {}
 
     def mesh_settings() -> A2ASettings:
         """This network's settings, as the config has them *now*.
@@ -2852,23 +2855,6 @@ def build_server(
             # so a test's process keeps it off.
             if connecting and net is REMOTE:
                 organization_task = asyncio.create_task(organization_sync())
-            # **Approvals that outlived the previous process are read now, not
-            # by the window.**  A damaged file is named and skipped for its
-            # agent; the plugin carries on for every other member.
-            for ledger in a2a_inbox_dbs():
-                try:
-                    store = inbox_store.InboxStore.open(ledger.path)
-                    agent = store.agent
-                    if not agent:
-                        logger.warning("a2a_inbox_no_agent path=%s", ledger.path)
-                        continue
-                    pending = store.pending_approvals()
-                except Exception as exc:  # noqa: BLE001 - damage is named, not healed
-                    logger.error("a2a_inbox_damaged path=%s: %s", ledger.path, exc)
-                    continue
-                if pending:
-                    key = (home_key(ledger.home), agent)
-                    restored.setdefault(key, []).extend(pending)
             yield {}
         finally:
             if organization_task is not None:
@@ -3010,23 +2996,24 @@ def build_server(
                                 agent,
                                 e,
                             )
-                    # **A signature that outlived the process is offered now.**  An
-                    # attended post asks its person; a headless one leaves the list
-                    # for a later join.  The list keeps only records this join did
-                    # not settle, so a refusal is not asked twice.
-                    key = (home_key(home()), agent)
-                    pending = list(restored.get(key, ()))
-                    if pending:
-                        remaining = []
+                    # **Every join answers the durable inbox, not a snapshot.**
+                    # A signature that outlived the process and one this
+                    # process parked are the same fact — a person has not
+                    # answered — and the file is the one record both leave.
+                    # Reading it here is what lets a live park be re-offered by
+                    # the next join instead of waiting for a restart; the file
+                    # keeps only records nobody decided, so a refusal is not
+                    # asked twice.
+                    if durable is not None:
+                        try:
+                            pending = await asyncio.to_thread(durable.pending_approvals)
+                        except Exception as exc:  # noqa: BLE001 - a damaged file is named; the join still runs
+                            logger.error(
+                                "a2a_inbox_damaged path=%s: %s", durable.path, exc
+                            )
+                            pending = []
                         for record in pending:
-                            if not await _reoffer(
-                                session, live_config, record, window_client
-                            ):
-                                remaining.append(record)
-                        if remaining:
-                            restored[key] = remaining
-                        else:
-                            restored.pop(key, None)
+                            await _reoffer(session, live_config, record, window_client)
             await _hold_open(ctx)
         finally:
             # **Under the lock `connected` takes**, so the departure and a call

@@ -2200,12 +2200,15 @@ Rules specific to this system:
 21. **An approval outlives the process that received it.**  The record is
     written before the `submitted` acknowledgment to
     `agents/<agent>/a2a-inbox.db`; a write that fails publishes `failed`
-    instead of an acknowledgment.  On start the plugin scans every known
-    home's inbox; `join` re-offers an attended post's pending signatures, and
-    a headless post leaves them for a later join.  A requester's own approval
-    is recorded before the send; after its restart `peer_agent_task_list`
-    names it `unknown`.  A damaged file is named and skipped for that agent,
-    never served as an empty one.
+    instead of an acknowledgment.  Every `join` reads that file and re-offers
+    an attended post's pending signatures; a headless post leaves them for a
+    later join.  A signature the window could not take parks the approval's
+    round without ending the task — the record stays `working` and releases
+    its responder slot — so the next join re-offers it in the same process,
+    not only after a restart.  A requester's own approval is recorded before
+    the send; after its restart `peer_agent_task_list` names it `unknown`.  A
+    damaged file is named and skipped for that agent, never served as an
+    empty one.
 22. **An org profile's session outlives its window.**  The responder and the
     outbound client connect with `clean_start=False` and a session expiry
     (`timeouts.retain.a2a_session`, one day), so the broker queues a QoS 1
@@ -3266,7 +3269,6 @@ costs and with how the current code behaves.
 
 | Issue | Cost | Current behavior |
 |---|---|---|
-| A live human signature is never re-offered | The approval record stays `working`, its round holds one of the 16 responder slots, and no in-process path re-offers it; 16 such approvals stop new rounds from making progress. | A timeout or vanished window returns `reached: false`; `_approval` leaves the record pending without settling, and the durable inbox is re-offered only from the startup scan, not by a later join in the same process. |
 | Approval and surface answers are keyed by provider call id | A delayed answer can decide a different call that happens to reuse the id — the person's verdict is applied to a call they never saw, and the window reports it delivered. | The loop's approval table is keyed by `call.id`; the events carry no turn token, and ids are unique only within one provider response. |
 | `model_switch` can change the model mid-turn | A turn runs on a model its record, compaction window and image gate do not name. | The turn snapshots `loop.turn_model` before an await; `loop_for` reads `loop.model` after the switch, and `model_switch` does not take the loop lock. |
 | A cancellation during a turn's finish emits loses the folded answer | A folded sender gets `injected: true, text: ""` although the absorbing turn recorded an answer. | `run_turn` appends the answer, then awaits the final reports; a cancellation there raises before returning `TurnResult`, so the folded outcome has no result. |

@@ -272,6 +272,101 @@ async def test_an_approval_task_is_marked_and_handed_with_its_info(
 
 
 @pytest.mark.asyncio
+async def test_a_signature_the_window_cannot_take_parks_the_round(
+    client: RecordingClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**A person is not a responder slot.**  A `human` approval whose window
+    cannot take the signature stays pending and is offered again by the next
+    join; its round ends without a terminal so new rounds still run."""
+    from slife2.libs.harness.signature import SignatureVerdict
+    from slife2.libs.host.config import (
+        APPROVAL_HUMAN,
+        REMOTE,
+        OrganizationSettings,
+        PostSettings,
+        ProfileSettings,
+        default_config,
+    )
+    from slife2.libs.host.runtime import STAFFING_ATTENDED, AgentClaim, write_claim
+    from slife2.plugins.a2a import server as a2a_server
+    from slife2.plugins.a2a.inbox_store import InboxStore
+    from slife2.plugins.a2a.server import Session, _approval, _reoffer
+
+    agent, post = "jack", "approver"
+    config = default_config()
+    object.__setattr__(
+        config,
+        "organization",
+        OrganizationSettings(
+            profiles={
+                "acme": ProfileSettings(
+                    posts={
+                        post: PostSettings(
+                            description="the approver",
+                            approvals={"default": APPROVAL_HUMAN},
+                        )
+                    },
+                )
+            },
+        ),
+    )
+    store = InboxStore.open(tmp_path / "a2a-inbox.db", agent=agent)
+    mesh = A2AMesh(
+        A2ASettings(configured=True),
+        agent,
+        durable=store,
+        persistent=True,
+        root=tmp_path,
+    )
+    handed: list[str] = []
+    mesh.on_inbound_task = lambda source, content, tid, kind="task", approval=None: (
+        handed.append(tid)
+    )
+    task_id = _new_task()
+    message = _send(task_id, "m1", "please approve")
+    message["params"]["metadata"]["variables"] = {
+        "message_type": "task_request",
+        "approval": "1",
+        "approval_class": "payment",
+        "approval_call_id": "c1",
+        "approval_tool": "pay",
+        "approval_arguments": "{}",
+    }
+    await mesh._responder.dispatch(client, _message(message))
+    await _until(lambda: task_id in mesh._responder._completion, "the round's bridge")
+    free = mesh._responder._semaphore._value
+    assert free == 15, "the live round holds one responder slot"
+
+    write_claim(AgentClaim.now(agent, post=post, post_profile="acme"))
+    monkeypatch.setattr(a2a_server, "staffing_of", lambda _name: STAFFING_ATTENDED)
+
+    async def unreachable(_config, _agent, _request, **_kwargs):
+        return SignatureVerdict(False, "the person did not answer", reached=False)
+
+    monkeypatch.setattr(a2a_server, "sign_at_window", unreachable)
+    session = Session(agent=agent, net=REMOTE, mesh=mesh, root=tmp_path)
+
+    assert await _approval(session, config, task_id, None) is True
+
+    await _until(
+        lambda: mesh._responder._semaphore._value == free + 1, "the slot to be released"
+    )
+    assert mesh._inbound.get(task_id).state == "working", "the task is still open"
+    assert [one.task_id for one in store.pending_approvals()] == [task_id]
+    assert "TASK_STATE_COMPLETED" not in _states(client)
+
+    async def signed(_config, _agent, _request, **_kwargs):
+        return SignatureVerdict(True, "signed after the park")
+
+    monkeypatch.setattr(a2a_server, "sign_at_window", signed)
+    pending = store.pending_approvals()
+    assert await _reoffer(session, config, pending[0], None) is True
+
+    assert store.pending_approvals() == []
+    assert mesh._inbound.get(task_id).state == "completed"
+
+
+@pytest.mark.asyncio
 async def test_an_approval_is_persisted_before_the_submitted_ack(
     mesh: A2AMesh, client: RecordingClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

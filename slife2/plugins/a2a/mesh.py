@@ -108,6 +108,7 @@ from slife2.plugins.a2a.inbound_store import InboundStore, InboundTask, iso_now
 from slife2.plugins.a2a.responder import (
     AUTH_REQUIRED,
     INPUT_REQUIRED,
+    PARKED,
     Responder,
     RoundOutcome,
 )
@@ -2899,6 +2900,12 @@ class A2AMesh:
                 )
             except Exception as exc:  # noqa: BLE001 - the decision still stands; the file is a mirror
                 logger.error("a2a_inbox_finish_failed task=%s: %s", record.task_id, exc)
+        # **A parked record's live copy ends here too.**  Its round is gone but
+        # the in-memory task is still listed as open; the person has now decided
+        # it, so the table says what the file says.
+        live = self._inbound.get(record.task_id)
+        if live is not None and live.state not in TERMINAL_STATUSES:
+            self._inbound.terminal(record.task_id, outcome, text)
         client = self._outbound
         if client is None or not self._connected or not record.response_topic:
             return
@@ -3045,6 +3052,16 @@ class A2AMesh:
             task_id,
             RoundOutcome(outcome, text, tuple(dict(one) for one in (files or ()))),
         )
+
+    def park(self, task_id: str) -> str:
+        """Release a round waiting on a person without ending its task.
+
+        **A signature is a person's, and a person is not a round.**  The request
+        stays `working` and pending in the durable inbox; this only stops the
+        round from holding a responder slot while the person takes their time.
+        The next attended join re-offers it, and that verdict is the terminal.
+        """
+        return self._responder.resolve(task_id, RoundOutcome(PARKED))
 
     # ── Inbound task bookkeeping ────────────────────────────────────────
 

@@ -1,4 +1,10 @@
-"""A pre-restart approval is offered to the window that joins."""
+"""A pending approval is offered to the window that joins.
+
+**The file is the source, not a start-up snapshot.**  A signature that outlived
+the previous process and one a live round parked are the same pending fact, and
+a join reads the member's durable inbox rather than a list captured when the
+plugin started.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +19,7 @@ from fastmcp import Client, FastMCP
 
 from slife2.libs.host.config import (
     A2ASettings,
+    Config,
     OrganizationSettings,
     PostSettings,
     ProfileSettings,
@@ -28,6 +35,9 @@ from slife2.plugins.a2a.server import build_server
 
 pytestmark = pytest.mark.unit
 
+AGENT = "finance"
+POST = "finance-post"
+
 
 async def until(predicate: Any, what: str, *, timeout: float = 5.0) -> None:
     deadline = asyncio.get_running_loop().time() + timeout
@@ -37,12 +47,7 @@ async def until(predicate: Any, what: str, *, timeout: float = 5.0) -> None:
         await asyncio.sleep(0.01)
 
 
-@pytest.mark.asyncio
-async def test_a_restored_approval_is_reoffered_on_join(
-    isolated_runtime: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    agent = "finance"
-    post = "finance-post"
+def _config() -> Config:
     config = default_config()
     object.__setattr__(config, "peer_agent", A2ASettings(configured=True))
     object.__setattr__(
@@ -52,7 +57,7 @@ async def test_a_restored_approval_is_reoffered_on_join(
             profiles={
                 "acme": ProfileSettings(
                     posts={
-                        post: PostSettings(
+                        POST: PostSettings(
                             description="the finance post",
                             approvals={"default": "human"},
                         )
@@ -61,6 +66,11 @@ async def test_a_restored_approval_is_reoffered_on_join(
             },
         ),
     )
+    return config
+
+
+def _seed_pending() -> InboxStore:
+    """Write one pending approval into the member's durable inbox."""
     info = ApprovalInfo(
         requester="jill",
         action_class="payment",
@@ -87,7 +97,7 @@ async def test_a_restored_approval_is_reoffered_on_join(
             }
         ],
     )
-    store = InboxStore.open(a2a_inbox_db(agent), agent=agent)
+    store = InboxStore.open(a2a_inbox_db(AGENT), agent=AGENT)
     store.record_inbound(
         record,
         response_topic=record.response_topic,
@@ -96,7 +106,80 @@ async def test_a_restored_approval_is_reoffered_on_join(
         text="please approve",
         variables=info.to_variables(),
     )
-    write_claim(AgentClaim.now(agent, post=post, post_profile="acme"))
+    return store
+
+
+async def _join_and_sign(
+    config: Config,
+    monkeypatch: pytest.MonkeyPatch,
+    signed: list[dict[str, Any]],
+    store: InboxStore,
+) -> None:
+    """Join the server, and answer the signature the join should offer."""
+
+    async def connect(self: A2AMesh) -> None:
+        self._connected = True
+
+    monkeypatch.setattr(A2AMesh, "connect", connect)
+
+    tui: FastMCP = FastMCP("tui")
+
+    @tui.tool
+    async def sign(agent: str, request: str) -> dict[str, Any]:
+        signed.append(json.loads(request))
+        return {"approved": True, "reason": "signed after the restart"}
+
+    async with Client(tui) as window_client:
+        server = build_server(
+            source=lambda: config,
+            connecting=False,
+            window_client=window_client,
+        )
+        async with Client(server) as client:
+            joining = asyncio.create_task(
+                client.call_tool("join", {"agent": AGENT}, timeout=None)
+            )
+            try:
+                await until(lambda: bool(signed), "the signature was not asked")
+                await until(
+                    lambda: not store.pending_approvals(),
+                    "the persisted terminal was not written",
+                )
+            finally:
+                joining.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await joining
+
+
+@pytest.mark.asyncio
+async def test_a_restored_approval_is_reoffered_on_join(
+    isolated_runtime: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config()
+    store = _seed_pending()
+    write_claim(AgentClaim.now(AGENT, post=POST, post_profile="acme"))
+
+    signed: list[dict[str, Any]] = []
+    try:
+        await _join_and_sign(config, monkeypatch, signed, store)
+    finally:
+        clear_claim(AGENT)
+
+    assert signed[0]["tool"] == "pay"
+    assert signed[0]["post"] == POST
+    assert [one["name"] for one in signed[0]["files"]] == ["receipt.pdf"]
+    assert not store.pending_approvals(), "the persisted terminal was written"
+
+
+@pytest.mark.asyncio
+async def test_an_approval_written_after_start_is_reoffered_on_join(
+    isolated_runtime: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**The inbox is read at the join, not scanned at the start.**  A record a
+    live round wrote after start-up has to be offered by the next join; a
+    snapshot taken when the plugin started never held it."""
+    config = _config()
+    write_claim(AgentClaim.now(AGENT, post=POST, post_profile="acme"))
 
     async def connect(self: A2AMesh) -> None:
         self._connected = True
@@ -109,7 +192,7 @@ async def test_a_restored_approval_is_reoffered_on_join(
     @tui.tool
     async def sign(agent: str, request: str) -> dict[str, Any]:
         signed.append(json.loads(request))
-        return {"approved": True, "reason": "signed after the restart"}
+        return {"approved": True, "reason": "signed after the park"}
 
     try:
         async with Client(tui) as window_client:
@@ -119,8 +202,11 @@ async def test_a_restored_approval_is_reoffered_on_join(
                 window_client=window_client,
             )
             async with Client(server) as client:
+                # The plugin has started; the approval arrives (and is written)
+                # only now, as a live one would be.
+                store = _seed_pending()
                 joining = asyncio.create_task(
-                    client.call_tool("join", {"agent": agent}, timeout=None)
+                    client.call_tool("join", {"agent": AGENT}, timeout=None)
                 )
                 try:
                     await until(lambda: bool(signed), "the signature was not asked")
@@ -133,8 +219,7 @@ async def test_a_restored_approval_is_reoffered_on_join(
                     with contextlib.suppress(asyncio.CancelledError):
                         await joining
     finally:
-        clear_claim(agent)
+        clear_claim(AGENT)
 
     assert signed[0]["tool"] == "pay"
-    assert signed[0]["post"] == post
-    assert [one["name"] for one in signed[0]["files"]] == ["receipt.pdf"]
+    assert not store.pending_approvals()
