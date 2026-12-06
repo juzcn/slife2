@@ -3293,12 +3293,9 @@ both lanes pass before a change is done (Appendix A, invariant 13).
 
 ### 14.1 Open issues
 
-The 2026-11-17 audit is closed. The 2026-12-06 review of the current tree left
-the issues below; each is a design or protocol change, recorded with what it
-costs and with how the current code behaves.
-
-| Issue | Cost | Current behavior |
-|---|---|---|
+The 2026-11-17 audit and the 2026-12-06 review are closed: every finding from
+both was fixed, with a test that fails without the fix. No open issues are
+recorded.
 
 ### 14.2 Deferred capabilities
 
