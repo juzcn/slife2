@@ -199,7 +199,7 @@ class Recorder:
 
     async def keep_images(
         self, agent: str, subagent: str, messages: list[dict[str, Any]]
-    ) -> None:
+    ) -> dict[str, str]:
         """Replace every image part in *messages* with its cabinet reference.
 
         **The record copies only, and new lists.**  `to_record` shares a
@@ -207,6 +207,12 @@ class Recorder:
         place would put the marker into the conversation the model is still
         running on.  Each changed message gets a fresh list; the live objects
         are untouched.
+
+        **The answer is the live address.**  It maps each part's source URL to
+        the `[Image:…]` reference the row now holds, and the caller keeps it on
+        the loop: a later failed turn's repair replaces that live part with the
+        same reference rather than claiming the picture was never stored
+        (`slife2.libs.turn.attachments.drop`).
 
         **A cabinet refusal is a failure of the turn.**  It raises, and the
         caller rolls the unrecorded turn back — there is no fallback to the note
@@ -217,6 +223,7 @@ class Recorder:
         The pair travels on every call so a subagent's images land in the
         subagent's own cabinet, exactly as its turns land in its own store.
         """
+        kept: dict[str, str] = {}
         client: Client | None = None
         for message in messages:
             content = message.get("content")
@@ -225,7 +232,7 @@ class Recorder:
             parts: list[dict[str, Any]] = []
             changed = False
             for part in content:
-                source = _image_url(part)
+                source = attachments.image_url(part)
                 if source is None:
                     parts.append(part)
                     continue
@@ -239,27 +246,25 @@ class Recorder:
                     meta=conversation_meta(agent, subagent),
                     timeout=_T.timeouts.work.hub,
                 )
-                kept = tool_payload(answer)
-                key = kept.get("key")
-                remote = kept.get("source")
+                saved = tool_payload(answer)
+                key = saved.get("key")
+                remote = saved.get("source")
                 if not (isinstance(key, str) and key) and not (
                     isinstance(remote, str) and remote
                 ):
-                    raise unreadable("the cabinet", "return an image reference", kept)
-                parts.append(
-                    {
-                        "type": "text",
-                        "text": attachments.image_reference(
-                            key=str(key or ""),
-                            source=str(remote or ""),
-                            mime=str(kept.get("mime") or ""),
-                            size=int(kept.get("size") or 0),
-                        ),
-                    }
+                    raise unreadable("the cabinet", "return an image reference", saved)
+                reference = attachments.image_reference(
+                    key=str(key or ""),
+                    source=str(remote or ""),
+                    mime=str(saved.get("mime") or ""),
+                    size=int(saved.get("size") or 0),
                 )
+                parts.append({"type": "text", "text": reference})
+                kept[source] = reference
                 changed = True
             if changed:
                 message["content"] = parts
+        return kept
 
     async def record(self, loop: Loop, item: Pending, outcome: Outcome) -> int | None:
         """Write this turn to the log if this loop has any, and answer with its id.
@@ -281,7 +286,9 @@ class Recorder:
             # started and there is nothing to record.
             return None
         messages = [message.to_record() for message in outcome.messages]
-        await self.keep_images(loop.agent, loop.subagent, messages)
+        kept = await self.keep_images(loop.agent, loop.subagent, messages)
+        if kept or loop.kept_images:
+            _remember_kept(loop, kept)
         return await self.remember_turn(
             loop.agent,
             loop.subagent,
@@ -475,17 +482,23 @@ def annotate_turn(outcome: Outcome, item: Pending, turn_id: int) -> None:
     )
 
 
-def _image_url(part: Any) -> str | None:
-    """The URL of one `image_url` content part, or `None` for any other part.
+def _remember_kept(loop: Loop, kept: dict[str, str]) -> None:
+    """Keep the loop's URL-to-reference map in step with its live list.
 
-    The one reader of the wire shape, for `keep_images` when it records a turn.
-    (`attach_image` resolves a marker through `attach_sources`, which asks the
-    cabinet for the part's key rather than reading the wire shape.)  A part that
-    is not the shape is left alone rather than guessed at — an unreadable part is
-    the store's note's business, not this function's.
+    **Pruned to the live list on every record**, so the map is as bounded as
+    the conversation it describes: a message the context no longer carries is a
+    URL no later repair can meet, and its entry goes with it.  The newly kept
+    entries are added after the prune, because their parts are in the live list
+    by now — the record runs after the turn appended them.
     """
-    if not isinstance(part, dict) or part.get("type") != "image_url":
-        return None
-    image = part.get("image_url")
-    url = image.get("url") if isinstance(image, dict) else None
-    return url if isinstance(url, str) and url else None
+    live = {
+        url
+        for message in loop.messages
+        for part in (message.content if isinstance(message.content, list) else ())
+        if (url := attachments.image_url(part)) is not None
+    }
+    for url in [one for one in loop.kept_images if one not in live]:
+        loop.kept_images.pop(url, None)
+    for url, reference in kept.items():
+        if url in live:
+            loop.kept_images[url] = reference

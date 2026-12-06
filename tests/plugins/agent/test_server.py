@@ -3098,6 +3098,58 @@ async def test_a_refused_image_does_not_end_the_conversation(context, hub) -> No
 
 
 @pytest.mark.asyncio
+async def test_a_later_failure_keeps_a_stored_images_address(
+    context, hub, cabinet
+) -> None:
+    """**A picture already in the cabinet comes back as its reference.**
+
+    The first turn's image is kept and the row holds `[Image:key]`.  A later
+    turn fails and the repair drops every live picture — including that kept
+    one, whose part is still in the live list.  Replacing it with "not stored"
+    contradicted the row (and a restore) and took away the address the model
+    attaches it from; the reference is what both already hold.
+    """
+
+    class FailsOnTheSecondCall(FakeBackend):
+        """A provider that answers once and then dies, the way a 500 does."""
+
+        def stream(self, messages, tools) -> Stream:
+            if len(self.calls) == 1:
+                self.calls.append((list(messages), list(tools)))
+                raise RuntimeError("the provider answered 500")
+            return super().stream(messages, tools)
+
+    backend = FailsOnTheSecondCall(text_turn("kept"), text_turn("after"))
+    server = build_server(
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        cabinet_client=cabinet,
+        backend=backend,
+    )
+
+    await send(server, "look", images=["data:image/png;base64,AAAA"])
+    with pytest.raises(Exception, match="500"):
+        await send(server, "two")
+    answer = await send(server, "three")
+
+    assert answer.data["text"] == "after"
+    sent = next(
+        message
+        for message in backend.calls[-1][0]
+        if message.role == "user" and isinstance(message.content, list)
+    )
+    texts = [
+        str(part.get("text") or "") for part in sent.content if isinstance(part, dict)
+    ]
+    reference = next(
+        text for text in texts if text.startswith(attachments.IMAGE_PREFIX)
+    )
+    assert "not stored" not in " ".join(texts)
+    assert '"key"' in reference, "the address is the cabinet key"
+
+
+@pytest.mark.asyncio
 async def test_the_attachment_report_names_what_went_in_and_what_did_not(
     context, hub, tmp_path: Path
 ) -> None:

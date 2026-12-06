@@ -1841,13 +1841,15 @@ class AgentCore:
         at all — not a retry, not a new terminal, because the loop lives in this
         process — and that is the state this repairs.
 
-        **The pixels go and the text stays**, which is what a restore would
+        **The pixels go and the address stays**, which is what a restore would
         already have left: storage never keeps an image (`db.strip_images`), so
-        the live list is brought to the shape the conversation comes back in, and
-        the note left where the picture was still names its size.  What makes
-        that affordable is that no pixel is the whole of anything: the sentence
-        that named the file is still there, and a caller that held bytes still
-        holds them — so sending it again costs one sentence or one call.
+        the live list is brought to the shape the conversation comes back in.
+        A picture the record already kept leaves its `[Image:…]` reference — the
+        row and a restore hold the same one — so the model can attach it again;
+        one nobody kept leaves the note, which names its size and says it was
+        not stored.  What makes that affordable is that no pixel is the whole of
+        anything: the sentence that named the file is still there, and a caller
+        that held bytes still holds them.
 
         **Returned rather than raised** so `send_message` keeps one `raise` and
         the original exception stays the chain's cause: the provider's own words
@@ -1872,7 +1874,7 @@ class AgentCore:
         """
         if not isinstance(exc, Exception):
             return exc
-        dropped = attachments.drop(loop.messages)
+        dropped = attachments.drop(loop.messages, kept=loop.kept_images)
         if not dropped:
             return exc
         logger.warning(

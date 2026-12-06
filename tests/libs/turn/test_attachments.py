@@ -324,6 +324,28 @@ def test_the_drop_understands_the_wire_shape_too() -> None:
     assert wire[0]["content"][0]["text"].startswith("[image not stored: image/jpeg")
 
 
+def test_the_drop_keeps_the_address_of_an_image_already_stored() -> None:
+    """**A kept picture comes back as its reference, not as "not stored".**
+
+    The row already says `[Image:key]`, and so does a restore; the live list
+    saying the picture was never stored disagrees with both and takes away the
+    address the model attaches it from.
+    """
+    url = "data:image/png;base64,AAAA"
+    reference = attachments.image_reference(key="kept-1", mime="image/png", size=4)
+    messages = [Message(role="user", content=attachments.parts("look", [url]))]
+
+    assert attachments.drop(messages, kept={url: reference}) == 1
+
+    text = messages[0].content[1]["text"]
+    assert text == reference
+    assert "[Image:" in text and "not stored" not in text
+
+    unkept = [Message(role="user", content=attachments.parts("look", [url]))]
+    assert attachments.drop(unkept, kept={}) == 1
+    assert "not stored" in unkept[0].content[1]["text"]
+
+
 def test_the_note_names_the_source_it_knows() -> None:
     """The note is what the *record* keeps, so it must not invent a media type.
 

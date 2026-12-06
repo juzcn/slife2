@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import base64
 import logging
-from collections.abc import Awaitable, Callable, MutableSequence, Sequence
+from collections.abc import Awaitable, Callable, Mapping, MutableSequence, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -375,6 +375,21 @@ def image_reference(
     return wrap(IMAGE_PREFIX, payload)
 
 
+def image_url(part: Any) -> str | None:
+    """The URL of one `image_url` content part, or None for any other part.
+
+    **One reader of the wire shape.**  The record's keeper and the failed
+    turn's repair both have to recognise the same part, and a second spelling
+    of `{"type": "image_url", "image_url": {"url": …}}` is a second place for
+    the shape to drift.
+    """
+    if not isinstance(part, dict) or part.get("type") != "image_url":
+        return None
+    image = part.get("image_url")
+    url = image.get("url") if isinstance(image, dict) else None
+    return url if isinstance(url, str) and url else None
+
+
 def image_note(part: dict[str, Any]) -> str:
     """What one image part leaves behind when the pixels are not kept.
 
@@ -394,9 +409,7 @@ def image_note(part: dict[str, Any]) -> str:
     function never had, in the one place a restored turn reads back (SDD Appendix C).  It
     says the source is unnamed instead.
     """
-    url = part.get("image_url")
-    url = url.get("url") if isinstance(url, dict) else None
-    media_type, _, payload = str(url or "").partition(";base64,")
+    media_type, _, payload = str(image_url(part) or "").partition(";base64,")
     media_type = media_type.removeprefix("data:") or "an unnamed source"
     size = f", ~{len(payload) * 3 // 4 // 1024} KB" if payload else ""
     return (
@@ -460,8 +473,19 @@ DROPPED_IMAGES = (
 )
 
 
-def drop(messages: MutableSequence[Any]) -> int:
-    """Replace every attached image in *messages* with a note.  `how many went`.
+def drop(
+    messages: MutableSequence[Any],
+    *,
+    kept: Mapping[str, str] | None = None,
+) -> int:
+    """Replace every attached image in *messages* with its address.  `how many went`.
+
+    **A picture the record already kept leaves its `[Image:…]` reference, not
+    the note.**  `kept` maps a part's URL to the reference the row holds; the
+    row and a restore say `[Image:key]`, and a live list saying "not stored"
+    would disagree with both and lose the model's reattach address.  A picture
+    nobody kept — the turn failed before its record, or before this one — has
+    no reference and keeps the note.
 
     **In place, which is the caller's need rather than a convenience.**  This runs
     when a turn has failed, and what it repairs is the live list the *next* turn
@@ -496,7 +520,13 @@ def drop(messages: MutableSequence[Any]) -> int:
         if not isinstance(content, list):
             continue
         for index, part in enumerate(content):
-            if isinstance(part, dict) and part.get("type") == "image_url":
-                content[index] = {"type": "text", "text": image_note(part)}
-                dropped += 1
+            url = image_url(part)
+            if url is None:
+                continue
+            reference = kept.get(url) if kept is not None else None
+            content[index] = {
+                "type": "text",
+                "text": reference or image_note(part),
+            }
+            dropped += 1
     return dropped

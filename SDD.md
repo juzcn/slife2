@@ -1350,9 +1350,11 @@ URL.
 
 A cabinet refusal fails the turn like a store refusal: a row that names an image
 the cabinet does not hold is a marker that can never be attached again. A failed
-image attachment is dropped from the live conversation with the same note the
-record keeps, and the error says so. A provider that refuses an image refuses
-every request that carries it, so such a turn is note-only.
+turn drops every live picture — a provider that refuses one refuses every
+request that carries it. **A picture the record already kept leaves its
+`[Image:{…}]` reference**, the same address the row and a restore hold, so the
+model can attach it again; one that was never kept leaves the record's note,
+and the error says so. A turn with no kept picture is therefore text-only.
 
 ## 6. Model backends
 
@@ -3290,7 +3292,6 @@ costs and with how the current code behaves.
 
 | Issue | Cost | Current behavior |
 |---|---|---|
-| A kept image disagrees between the live list and the row | A later failed turn rewrites the live image to “not stored” while the row (and a restore) holds `[Image:key]`; the model loses the reattach address. | `keep_images` rewrites only the record copy; `attachments.drop` replaces every live `image_url` part on any failure. |
 | A2A group files are received on the reader task | Decoding and fsyncing up to 8 files / 16 MB can delay that member's reply and artifact routing. | `on_group_message` calls `wire.receive_files` synchronously on the outbound reader; direct inbound files go through `to_thread`. |
 | A cabinet mirror is not fsynced before its rename | A crash between the rename and writeback can publish a zero-length or partial mirror, which is the document's only copy. Not reproduced. | `_write_mirror` uses `write_text` + `os.replace`; the shared `paths.stage`/`replace_file` pair is what flushes and fsyncs the durable cases. |
 

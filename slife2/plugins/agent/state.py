@@ -401,6 +401,14 @@ class Loop:
         """Whether the model this turn started on reads images."""
         return self.turn.accepts_images
 
+    #: The live images whose pixels the record already keeps, by their part URL,
+    #: each mapped to the `[Image:…]` reference the row holds.  **The failed-turn
+    #: repair reads this**: a picture that is stored must come back as its
+    #: reference, not as "not stored", or the live list disagrees with the row
+    #: and a restore, and the model loses the address it attaches it from.
+    #: Written by the recorder and pruned to the live list on every record.
+    kept_images: dict[str, str] = field(default_factory=dict)
+
     #: The index in `messages` where this turn's opening sits.  **The record's
     #: slice, and the prefix rule's boundary**, and the reason it is a field
     #: rather than the local it used to be: `_context_rebuild` can replace the
