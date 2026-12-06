@@ -445,3 +445,18 @@ def test_the_changed_report_names_what_it_kept_of_and_recalled_from() -> None:
     )
 
     assert report == "kept 0/5, recalled 0/90, estimated message tokens ~1,653 (0.2%)."
+
+
+def test_one_result_does_not_answer_two_calls_with_one_id() -> None:
+    """**A result closes the nearest call, not every call that shares its id.**
+
+    Two stored rows from another build can repeat an id; a single result after
+    both used to be read as answering both, leaving the first assistant
+    message's call unanswered — the repair skipping the state it exists for.
+    """
+    messages = [call("x"), call("x"), answer("x")]
+
+    repaired = consistent(messages)
+
+    assert repaired == [call("x"), repair("x"), call("x"), answer("x")]
+    assert consistent(repaired) == repaired, "and the repair is idempotent"

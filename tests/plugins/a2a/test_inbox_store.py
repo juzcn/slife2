@@ -158,3 +158,34 @@ def test_the_scanner_finds_an_agents_inbox_in_its_home(
     assert [(ledger.home.resolve(), ledger.path.name) for ledger in found] == [
         (isolated_runtime.resolve(), "a2a-inbox.db")
     ]
+
+
+def test_a_decided_outbound_approval_is_not_an_open_task(tmp_path: Path) -> None:
+    """**The restore list is open work, not a graveyard.**
+
+    `peer_agent_task_list` read every row in the file, so an approval answered
+    or refused long ago came back as an `unknown` task for the life of the
+    member (and after every restart).  Only `sent` and `timed_out` still await
+    the peer's verdict.
+    """
+    from slife2.libs.host.config import A2ASettings
+    from slife2.plugins.a2a.mesh import A2AMesh
+
+    store = InboxStore.open(tmp_path / "a2a-inbox.db", agent="jack")
+    for task_id, state in (
+        ("s", "sent"),
+        ("t", "timed_out"),
+        ("a", "answered"),
+        ("r", "refused"),
+        ("f", "failed"),
+    ):
+        store.record_outbound(
+            task_id, "jill", call_id=f"c-{task_id}", action_class="payment", tool="pay"
+        )
+        if state != "sent":
+            store.update_outbound(task_id, state)
+    mesh = A2AMesh(A2ASettings(configured=True), "jack", durable=store)
+
+    open_ids = {row["task_id"] for row in mesh.open_tasks()}
+
+    assert open_ids == {"s", "t"}

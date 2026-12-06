@@ -455,6 +455,12 @@ class SlifeApp(App[None]):
         self._signature_question: (
             tuple[int, SignatureRequest, asyncio.Future[bool]] | None
         ) = None
+        #: Signatures that arrived while another row was up.  **One question at
+        #: a time**: a second row used to overwrite the first, whose future was
+        #: then left pending with no widget — the person could answer only the
+        #: newer ticket and the first requester timed out.  The queue shows the
+        #: next when the current row is answered.
+        self._signature_queue: list[Handover] = []
         #: The blocking surface on screen, if one is.  Like `_approval`, the
         #: turn is parked on its answer; unlike it, the surface is a panel above
         #: the plan strip rather than a row in the transcript, and its submit
@@ -1315,17 +1321,14 @@ class SlifeApp(App[None]):
     def _on_event(self, ticket: int, event: TurnEvent) -> None:
         """Called by the client for every progress event.  Does not touch widgets.
 
-        **The one piece of state that is set here rather than in the pump**, and
-        it is set here because the two races meet at it: a cut-in delivered
-        while another turn runs has to be known to the display *before* the
-        absorbing turn's response lets the renderer move past that turn.  The
-        flag says only which submission's line the event accounts for; the
-        widget work stays in the pump.
+        **The pump is the only place the display learns anything.**  This used
+        to mark a folded submission "drawn" here, in the progress callback — so
+        a callback that landed after the absorbing turn's ticket was retired
+        marked a line drawn whose event the pump then dropped by the
+        `_last_finished` rule: the person's message vanished with neither its
+        own line nor the cut-in note.  The mark belongs where the event is
+        actually applied (`_apply`), where the dropped event cannot set it.
         """
-        if isinstance(event, MessageCutIn) and event.receipt.isdigit():
-            submission = self._submissions.get(int(event.receipt))
-            if submission is not None:
-                submission.drawn = True
         self.post_message(TurnEventMessage(ticket, event))
 
     # --- message handlers (the only places widgets are mutated) --------------
@@ -1456,6 +1459,19 @@ class SlifeApp(App[None]):
             self._transcript.set_usage(event.usage.total_tokens)
             self._refresh_status()
             return
+        if isinstance(event, MessageCutIn) and event.receipt.isdigit():
+            # **The cut-in note is the folded submission's line**, so the line
+            # is not drawn twice when its own turn opens (`_drain`).  The mark
+            # is set here — where the event is actually applied — rather than
+            # in the progress callback: a callback that lands after the
+            # absorbing turn's ticket is retired posts an event the pump drops,
+            # and marking it in the callback would suppress the submission's
+            # own line with nothing drawn in its place.  A submission whose
+            # line is already on screen (or is gone) gets no second note.
+            submission = self._submissions.get(int(event.receipt))
+            if submission is None or submission.drawn:
+                return
+            submission.drawn = True
         draw(self._transcript, event)
 
     # --- keyboard ------------------------------------------------------------
@@ -2019,6 +2035,14 @@ class SlifeApp(App[None]):
                 group="signature",
             )
             return
+        if self._signature_question is not None:
+            # **One row at a time, and none is lost.**  A second request is
+            # queued until the person answers the first; showing it now would
+            # replace the row whose future is still the one the first requester
+            # is parked on.
+            self._signature_queue.append(handover)
+            self._transcript.add_note(t("signature_queued"))
+            return
         future: asyncio.Future[bool] = asyncio.Future()
         self._signature_question = (handover.ticket, request, future)
         self._mount_signature()
@@ -2076,17 +2100,27 @@ class SlifeApp(App[None]):
         draft = self._active_transcript().screen.query_one_optional(HistoryInput)
         if draft is not None:
             draft.focus()
-        if self._window is None:
-            return
         try:
-            answer = await self._window.answer_sign(ticket, approved)
-        except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-            self._transcript.add_error(
-                t("approval_undelivered", err=exc), ends_turn=False
-            )
-            return
-        if answer:
-            self._transcript.add_note(answer)
+            if self._window is None:
+                return
+            try:
+                answer = await self._window.answer_sign(ticket, approved)
+            except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
+                self._transcript.add_error(
+                    t("approval_undelivered", err=exc), ends_turn=False
+                )
+                return
+            if answer:
+                self._transcript.add_note(answer)
+        finally:
+            # The row is gone whether the answer was delivered or not; a
+            # queued request must not wait for a transport failure.
+            self._show_next_signature()
+
+    def _show_next_signature(self) -> None:
+        """Put the next queued signature up, if the person has answered."""
+        if self._signature_question is None and self._signature_queue:
+            self._ask_signature(self._signature_queue.pop(0))
 
     async def _answer_sign(self, ticket: int, approved: bool, reason: str) -> None:
         if self._window is None:
@@ -2139,6 +2173,16 @@ class SlifeApp(App[None]):
                 envelope.kind, {"error": str(exc), **envelope.payload}
             )
         panel = self.screen.query_one(SurfacePanel)
+        if self._surface is not None:
+            # **One question at a time.**  A second blocking surface while the
+            # first is still up used to overwrite the panel's renderer and body
+            # without removing the old one: the first form stayed mounted, its
+            # buttons answered the *second* call id, and the first call waited
+            # out its whole deadline with a question on screen that could no
+            # longer answer it.  A new question means the model moved on, so the
+            # old call is answered as cancelled and its form is closed and
+            # disposed.
+            self._finish_surface(None)
         self._surface_call_id = event.call_id
         self._surface = panel
         panel.show(

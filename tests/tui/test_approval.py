@@ -562,3 +562,68 @@ async def test_a_cancelled_turn_denies_the_prompt_it_was_holding() -> None:
         assert app._approval is None
 
     assert client.answers == [("call-1", False)]
+
+
+async def test_a_second_signature_waits_for_the_first() -> None:
+    """**One row at a time, and neither requester is dropped.**
+
+    A second signature row used to overwrite the first, whose future was then
+    pending with no widget: the person could answer only the newer ticket and
+    the first `sign` call timed out with no row left to answer.  The second now
+    waits until the first is decided.
+    """
+    window = FakeWindowClient()
+    app, _client = make_app(asking, window=window)
+    first = SignatureRequest(
+        requester="jill",
+        post="jack",
+        tool="pay",
+        arguments={"amount": 10},
+        action_class="payment",
+        task_id="t1",
+    )
+    second = SignatureRequest(
+        requester="jill",
+        post="jack",
+        tool="pay",
+        arguments={"amount": 20},
+        action_class="payment",
+        task_id="t2",
+    )
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await wait_for(pilot, lambda: window.on_handover is not None, "no attach")
+        window.on_handover(Handover(7, json.dumps(first.to_wire()), "", SIGN))
+        await wait_for(
+            pilot,
+            lambda: len(app.query(ApprovalPrompt)) == 1,
+            "the first signature never mounted",
+        )
+        window.on_handover(Handover(8, json.dumps(second.to_wire()), "", SIGN))
+        await pilot.pause()
+        assert len(app.query(ApprovalPrompt)) == 1, "one question at a time"
+
+        prompt = app.query_one(ApprovalPrompt)
+        prompt.focus()
+        await pilot.press("y")
+        await wait_for(
+            pilot,
+            lambda: window.sign_answers == [(7, True, "")],
+            "the first was not answered",
+        )
+        await wait_for(
+            pilot,
+            lambda: (
+                app._signature_question is not None and app._signature_question[0] == 8
+            ),
+            "the queued signature never mounted",
+        )
+
+        prompt = list(app.query(ApprovalPrompt))[-1]
+        prompt.focus()
+        await pilot.press("n")
+        await wait_for(
+            pilot, lambda: len(window.sign_answers) == 2, "the second was not answered"
+        )
+
+    assert window.sign_answers == [(7, True, ""), (8, False, "")]

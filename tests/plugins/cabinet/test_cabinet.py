@@ -798,7 +798,7 @@ async def test_a_cancelled_save_leaves_no_claimed_file(
     real = cabinet_server.off_loop
 
     async def cancel_copy(func, *args, **kwargs):
-        if func is cabinet_server.shutil.copy2:
+        if func is cabinet_server._write_with_abort:
             raise asyncio.CancelledError
         return await real(func, *args, **kwargs)
 
@@ -3193,3 +3193,61 @@ async def test_a_diary_summary_takes_the_day_in_any_accepted_spelling() -> None:
     assert written["summary"] == "about the migration"
     assert read["summary"] == "about the migration", "the summary found the row"
     assert read["tags"] == "work"
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_copy_finishes_the_take_back_after_the_worker_stops(
+    isolated_runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**The worker is still writing when the coroutine's take-back runs.**
+
+    `asyncio.to_thread` cannot stop a thread, and Windows refuses an unlink
+    while the copy holds the destination open — so the immediate take-back
+    failed and the orphan survived.  The test makes that window explicit: the
+    first discard happens while the copy is "held" and is swallowed exactly as
+    Windows would swallow it, and the worker's own take-back is what must
+    finish the job.
+    """
+    source = data_dir() / "slow.txt"
+    source.write_bytes(b"the bytes\n")
+    opened = store_of(index_path("jack"))
+    target = opened.root / "documents" / "slow.txt"
+    held = threading.Event()
+    release = threading.Event()
+
+    def slow_copy(src, dst):
+        with open(dst, "wb") as handle:
+            handle.write(b"the ")
+            held.set()
+            release.wait(5)
+            handle.write(b"bytes\n")
+        held.clear()
+
+    real_discard = cabinet_server.discard_file
+
+    def windows_like(path):
+        if held.is_set():
+            # An open handle: the real one would log the refusal and move on.
+            return
+        real_discard(path)
+
+    monkeypatch.setattr(cabinet_server.shutil, "copy2", slow_copy)
+    monkeypatch.setattr(cabinet_server, "discard_file", windows_like)
+    task = asyncio.create_task(
+        cabinet_server._save_entry(
+            opened, str(source), title="", tags="", summary="", category=""
+        )
+    )
+    try:
+        await asyncio.to_thread(held.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+
+    for _ in range(200):
+        if not target.exists():
+            break
+        await asyncio.sleep(0.01)
+    assert not target.exists(), "the worker finished the take-back"

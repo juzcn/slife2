@@ -515,6 +515,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "waiting for {post} to approve {name}",
         "zh": "等待 {post} 审批 {name}",
     },
+    "signature_queued": {
+        "en": "another signature is waiting; answer this one first",
+        "zh": "还有一项签名在等待；请先回答当前这一项",
+    },
     # ── what a model *is* (the picker's note, and the status bar) ─────────
     "model_context": {
         "en": "ctx {n:,}",

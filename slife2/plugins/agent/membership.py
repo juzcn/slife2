@@ -19,6 +19,7 @@ in one place (`Conversations`).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import time
@@ -529,7 +530,20 @@ def register_tools(
             # The retry loop sleeps up to `storage.sqlite_busy` between attempts;
             # on the event loop that stalls every turn, stream and approval in this
             # shared server, so the whole removal runs on a thread.
-            await asyncio.to_thread(_remove_tree, directory)
+            removal = asyncio.create_task(asyncio.to_thread(_remove_tree, directory))
+            try:
+                await asyncio.shield(removal)
+            except asyncio.CancelledError:
+                # **The claim outlives the delete, not the caller.**  A
+                # cancellation does not stop a `to_thread` worker, and the
+                # claim's context manager would otherwise release while the
+                # tree was still being deleted — a create or a message that
+                # then passed the check would be deleted behind it, or would
+                # recreate a record-less directory.  Wait for the worker, then
+                # let the cancellation through.
+                with contextlib.suppress(Exception):
+                    await removal
+                raise
             # **A watcher is told, not left on a stream that will never write
             # again**, and it is told after the directory is gone: a delete that
             # failed raises out of `_remove_tree` with the record still there (it is

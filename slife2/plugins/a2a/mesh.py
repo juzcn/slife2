@@ -3009,7 +3009,7 @@ class A2AMesh:
         # believing the request never existed.
         if self._durable is not None:
             live = {row["task_id"] for row in rows if row["direction"] == "sent"}
-            for record in self._durable.outbound_approvals():
+            for record in self._durable.open_outbound_approvals():
                 if record.task_id in live:
                     continue
                 rows.append(

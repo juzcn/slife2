@@ -93,7 +93,12 @@ class SurfacePanel(VerticalScroll):
     def close(self) -> None:
         """Take the question down, dispose its state, and give the keys back."""
         body, self._body = self._body, None
-        if body is not None and body.is_mounted:
+        # **`is_mounted` is not the question.**  `show` registers the body as a
+        # child immediately, but Textual sets `is_mounted` only when its mount
+        # message is processed — so a surface replaced in the same turn as it
+        # was shown skipped this removal and both forms stayed in the panel
+        # (`remove()` queues the prune, which the body processes on mounting).
+        if body is not None:
             body.remove()
         renderer, self._renderer = self._renderer, None
         if renderer is not None:

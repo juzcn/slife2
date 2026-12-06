@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from fastmcp import Client
 
-from slife2.libs.a2ui import TERMINAL_CATALOG_ID
+from slife2.libs.a2ui import TERMINAL_CATALOG_ID, load_catalog, validate_surface
 from slife2.libs.host.config import default_config
 from slife2.plugins.a2ui.server import build_server
 
@@ -93,3 +93,34 @@ async def test_a_refused_surface_is_a_tool_error() -> None:
 
     assert result.is_error is True
     assert "Image" in result.content[0].text
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_number_is_refused_before_the_renderer_sees_it(
+    bad: float,
+) -> None:
+    """**JSON's NaN and infinity are not drawable numbers.**
+
+    `a2ui-core`'s number schema admits them, and the Slider renderer turns
+    `min: NaN` into `ValueError: cannot convert float NaN to integer` while the
+    surface is being mounted — after the tool call has already parked.  The
+    refusal belongs where the renderer's other limits are stated.
+    """
+    messages = _form()
+    surface = messages[0]["createSurface"]
+    surface["components"][0]["children"].append("level")
+    surface["components"].append(
+        {
+            "id": "level",
+            "component": "Slider",
+            "label": "Level",
+            "min": bad,
+            "max": 10,
+            "value": {"@path": "/level"},
+        }
+    )
+
+    envelope, reasons = validate_surface(messages, load_catalog("terminal"))
+
+    assert envelope is None
+    assert any("finite" in reason for reason in reasons), reasons

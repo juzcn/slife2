@@ -22,7 +22,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from slife2.libs.plugin import protocol as protocol_module
-from slife2.libs.plugin.vocabulary import ATTACH, Handover, encode
+from slife2.libs.plugin.vocabulary import ANSWER_SIGN, ATTACH, Handover, encode
 from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
 from slife2.libs.turn.watch import encode as encode_watch
 from slife2.tui.client import (
@@ -961,3 +961,71 @@ async def test_a_task_list_this_build_cannot_read_raises(monkeypatch) -> None:
     await client.connect()
     with pytest.raises(ConnectionError, match="agent-task server did not return"):
         await client.tasks()
+
+
+class FakeAnswerTransport:
+    """The window's answer connection, as a client a test can fail on demand."""
+
+    def __init__(self, *, data: Any = None, error: Exception | None = None) -> None:
+        self.tools = (ANSWER_SIGN,)
+        self.server_info = None
+        self.data = data
+        self.error = error
+        self.sent: list[tuple[str, dict[str, Any]]] = []
+
+    async def __aenter__(self) -> FakeAnswerTransport:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def list_tools(self) -> list[SimpleNamespace]:
+        return [SimpleNamespace(name=name) for name in self.tools]
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], **kwargs: Any
+    ) -> SimpleNamespace:
+        self.sent.append((name, copy.deepcopy(arguments)))
+        if self.error is not None:
+            raise self.error
+        return SimpleNamespace(data=self.data)
+
+
+@pytest.mark.asyncio
+async def test_a_signature_answer_without_its_sentence_is_refused(monkeypatch) -> None:
+    """**A damaged answer is not the empty one.**  `""` is the app's "a row took
+    it"; a payload without `text` is another build, and reading it as that empty
+    loses the person's yes/no with nothing anywhere saying so.
+    """
+    install(monkeypatch, FakeAnswerTransport(data={"answered": True}))
+    client = MCPWindowClient("http://test/mcp", agent="jack")
+
+    with pytest.raises(ConnectionError, match="answer the signature"):
+        await client.answer_sign(7, True)
+
+
+@pytest.mark.asyncio
+async def test_a_signature_answer_keeps_its_sentence(monkeypatch) -> None:
+    install(
+        monkeypatch,
+        FakeAnswerTransport(data={"answered": False, "text": "nothing is waiting"}),
+    )
+    client = MCPWindowClient("http://test/mcp", agent="jack")
+
+    assert await client.answer_sign(7, True) == "nothing is waiting"
+
+
+@pytest.mark.asyncio
+async def test_a_dead_answer_connection_is_dropped(monkeypatch) -> None:
+    """The transport rule the other calls keep: a failed link is not reused.
+
+    Without it every later signature in the session failed the same way, and
+    the peer's `sign` call waited out its deadline each time.
+    """
+    install(monkeypatch, FakeAnswerTransport(error=ConnectionError("dropped")))
+    client = MCPWindowClient("http://test/mcp", agent="jack")
+
+    with pytest.raises(ConnectionError, match="dropped"):
+        await client.answer_sign(7, True)
+
+    assert client._answer_client is None

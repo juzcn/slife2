@@ -893,10 +893,10 @@ def window() -> tuple[SlifeApp, FakeAgentClient]:
 
 
 def surface_event(
-    wire: dict[str, Any] | None = None,
+    wire: dict[str, Any] | None = None, call_id: str = "call-1"
 ) -> SurfaceRequested:
     envelope = SurfaceEnvelope.from_wire(wire or form_wire())
-    return SurfaceRequested("call-1", "ui_surface", envelope.to_wire())
+    return SurfaceRequested(call_id, "ui_surface", envelope.to_wire())
 
 
 async def test_the_window_sends_the_submitted_action_back() -> None:
@@ -1201,3 +1201,118 @@ async def test_a_surface_opening_over_a_picker_takes_the_keys() -> None:
             lambda: app.focused is app.query_one(HistoryInput),
             "the prompt did not take the keys back",
         )
+
+
+def linked_choice_wire() -> dict[str, Any]:
+    """A picker and a text field bound to one path, for the follow test."""
+    messages = [
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "linked",
+                "catalogId": CATALOG,
+                "dataModel": {"one": "a"},
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Column",
+                        "children": ["one", "field", "save"],
+                    },
+                    {
+                        "id": "one",
+                        "component": "ChoicePicker",
+                        "label": "One",
+                        "variant": "mutuallyExclusive",
+                        "value": {"@path": "/one"},
+                        "options": [
+                            {"label": "A", "value": "a"},
+                            {"label": "B", "value": "b"},
+                        ],
+                    },
+                    {
+                        "id": "field",
+                        "component": "TextField",
+                        "label": "Type",
+                        "value": {"@path": "/one"},
+                    },
+                    {
+                        "id": "save",
+                        "component": "Button",
+                        "child": "save_label",
+                        "action": {
+                            "event": {
+                                "name": "save",
+                                "context": {"one": {"@path": "/one"}},
+                            }
+                        },
+                    },
+                    {"id": "save_label", "component": "Text", "text": "Save"},
+                ],
+            },
+        }
+    ]
+    return {
+        "kind": "a2ui",
+        "version": "1.0",
+        "lifecycle": "blocking",
+        "title": "Linked",
+        "payload": {
+            "catalogId": CATALOG,
+            "surfaceId": "linked",
+            "messages": messages,
+        },
+    }
+
+
+async def test_a_single_choice_follows_another_write_to_its_path() -> None:
+    """**The picker is bound to its path, like the multi-select variant.**
+
+    Without the binding, another control writing the same path left the
+    `Select` showing the old value while the action context resolved the new
+    one — the form submitted a value it did not display.
+    """
+    app = Host(linked_choice_wire())
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        from textual.widgets import Input, Select
+
+        select = app.query_one(Select)
+        assert select.value == "a"
+        app.query_one(Input).value = "b"
+        for _ in range(20):
+            await pilot.pause(0.01)
+            if select.value == "b":
+                break
+
+        assert select.value == "b", "the picker follows the data model"
+
+
+async def test_a_second_surface_replaces_and_cancels_the_first() -> None:
+    """**One question at a time.**  The panel's `show` overwrote its renderer
+    without removing the old body; the first form stayed mounted and its
+    buttons answered the second call id, while the first call waited out its
+    deadline for a question that could no longer be answered.
+    """
+    app, client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app._ask_surface(surface_event())
+        await wait_for(
+            pilot, lambda: app._surface is not None, "the panel never opened"
+        )
+
+        app._ask_surface(surface_event(call_id="call-2"))
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "the first was not cancelled"
+        )
+        panel = app.query_one(SurfacePanel)
+        for _ in range(50):
+            await pilot.pause(0.01)
+            bodies = [
+                child for child in panel.children if child.has_class("a2ui-column")
+            ]
+            if len(bodies) == 1:
+                break
+        assert bodies and len(bodies) == 1, "the old form is gone, not stacked"
+        assert client.surface_answers[0] == ("call-1", None, True)
+        assert app._surface_call_id == "call-2"

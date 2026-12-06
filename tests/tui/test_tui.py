@@ -4983,3 +4983,60 @@ async def test_choosing_a_task_watches_its_brief_and_its_turn() -> None:
         assert shown(app) == ""
 
     assert watch.closed is True, "leaving the screen is the detach"
+
+
+async def test_a_late_cut_in_callback_does_not_swallow_the_folded_message() -> None:
+    """**The displayed flag is set where the event is applied, not where it is
+    announced.**  The MCP dispatcher runs progress callbacks in spawned tasks,
+    so a cut-in can be announced after the absorbing turn's ticket is retired —
+    the pump then drops the event by the `_last_finished` rule.  Marking the
+    submission drawn in the callback instead suppressed its own line too, and
+    the person's message vanished from the transcript with no note and no error.
+    """
+    alpha_started = asyncio.Event()
+    beta_started = asyncio.Event()
+    alpha_release = asyncio.Event()
+    beta_release = asyncio.Event()
+
+    async def late_cut_in(prompt, on_event, *, channel="tui", images=None, receipt=""):
+        if prompt == "alpha":
+            alpha_started.set()
+            await alpha_release.wait()
+            on_event(TextDelta("answer to both"))
+            return TurnReply("answer to both")
+        beta_started.set()
+        await beta_release.wait()
+        return TurnReply("answer to both", injected=True)
+
+    client = FakeAgentClient(answering("unused"))
+    client.run_turn = late_cut_in  # type: ignore[method-assign]
+    app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
+
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "alpha")
+        await asyncio.wait_for(
+            alpha_started.wait(),
+            timeout=2,  # timeouts: the value this test is built around, not a budget
+        )
+        await submit(pilot, "beta")
+        await asyncio.wait_for(
+            beta_started.wait(),
+            timeout=2,  # timeouts: the value this test is built around, not a budget
+        )
+        # Finish alpha, so its ticket is retired while beta's send is still in
+        # flight and beta's own block has not opened.
+        alpha_release.set()
+        assert await settled(pilot, lambda: app._last_finished >= 1), (
+            "alpha's ticket was never retired"
+        )
+        # The callback lands now: after alpha's ticket is over, before beta's
+        # line is drawn.
+        app._on_event(1, MessageCutIn(text="beta", channel="tui", receipt="2"))
+        await pilot.pause()
+        beta_release.set()
+        await settle(pilot, app)
+
+        text = shown(app)
+
+    assert "You> beta" in text or "[beta]" in text, "the folded message is on screen"
+    assert "answer to both" in text

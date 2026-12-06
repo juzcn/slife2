@@ -95,6 +95,7 @@ import mimetypes
 import os
 import re
 import shutil
+import threading
 import urllib.parse
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -108,6 +109,7 @@ from fastmcp.exceptions import ToolError
 
 from slife2.clients.embedder import EmbedderConnection
 from slife2.helpers import timeouts as _T
+from slife2.helpers.fs import WINDOWS_RESERVED_NAMES
 from slife2.helpers.threads import off_loop
 from slife2.libs.host.config import (
     CABINET_SERVER_NAME,
@@ -435,15 +437,6 @@ async def _fetch_url(
 #: a dash, the compromise `slug` makes for the mirrors.
 _UNSAFE_NAME = re.compile(r"[^\w.\- ]+", re.UNICODE)
 
-#: Names Windows gives a device rather than a file.  A fetched URL is the one
-#: source of a filename nobody on this machine chose, so it is the one place
-#: these have to become ordinary names.
-_RESERVED_FILE_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
-    | {f"COM{index}" for index in range(1, 10)}
-    | {f"LPT{index}" for index in range(1, 10)}
-)
-
 
 def _download_name(url: str, mime: str) -> str:
     """The filename a fetched URL is stored under.
@@ -461,13 +454,35 @@ def _download_name(url: str, mime: str) -> str:
     # **A device name is reserved with any extension at all.**  Windows reads
     # `NUL`, `NUL.txt` and `NUL.tar.gz` as the same device, so the check is on
     # the part before the *first* dot — `Path.stem` strips only the last suffix
-    # and let the multi-part names through.
-    if name.split(".", 1)[0].upper() in _RESERVED_FILE_NAMES:
+    # and let the multi-part names through.  The table is shared with
+    # `safe_agent_name`, which had the same hole for an agent's directory.
+    if name.split(".", 1)[0].casefold() in WINDOWS_RESERVED_NAMES:
         name = f"_{name}"
     stem, suffix = Path(name).stem, Path(name).suffix[:16]
     if not suffix and mime:
         suffix = (mimetypes.guess_extension(mime) or "")[:16]
     return f"{stem[:80] or 'download'}{suffix}"
+
+
+def _write_with_abort(
+    work: Callable[[], object], target: Path, aborted: threading.Event
+) -> None:
+    """Run one blocking write, and take the file back if the call was cancelled.
+
+    **`asyncio.to_thread` cannot stop a running thread.**  A cancellation
+    delivered while the copy is in flight reaches the coroutine at its `await`
+    and not the worker, so the coroutine's own take-back races a copy that
+    still holds the destination open — and on Windows the unlink is refused
+    while it does, leaving the orphan file the take-back exists to remove.
+    The worker is the one that knows when the handle is closed, so it finishes
+    the take-back itself.  The coroutine's immediate attempt stays: it covers
+    the case where the worker already finished, when the unlink succeeds.
+    """
+    try:
+        work()
+    finally:
+        if aborted.is_set():
+            discard_file(target)
 
 
 async def _save_entry(
@@ -538,17 +553,25 @@ async def _save_entry(
         )
     target = unique_path(opened.root / chosen, name)
     relative = target.relative_to(opened.root).as_posix()
+    aborted = threading.Event()
     try:
         # The write is inside the `try` because `unique_path` has
         # already created the destination: a copy that fails leaves an
         # empty file where a failed copy used to leave nothing at all.
         if from_url:
             assert data is not None
-            await off_loop(target.write_bytes, data)
+            await off_loop(
+                _write_with_abort, lambda: target.write_bytes(data), target, aborted
+            )
             size = len(data)
         else:
             assert source is not None
-            await off_loop(shutil.copy2, source, target)
+            await off_loop(
+                _write_with_abort,
+                lambda: shutil.copy2(source, target),
+                target,
+                aborted,
+            )
             size = target.stat().st_size
         written = await opened.write(
             FILE,
@@ -574,10 +597,13 @@ async def _save_entry(
         # **Cancellation is one of the endings**, and it is `BaseException`:
         # a call cancelled while the copy was in flight used to keep the
         # empty file `unique_path` had claimed, which no listing showed and
-        # no remove could reach.  The unlink is synchronous because a
-        # cancelled task may not get another turn at the loop.  A row that
-        # did commit — the cancellation landed as the write returned — still
-        # needs its file, so a file the cabinet names is left in place.
+        # no remove could reach.  The flag lets a worker still holding the
+        # file finish the take-back when this attempt cannot (`_write_with_abort`);
+        # the unlink here is synchronous because a cancelled task may not get
+        # another turn at the loop.  A row that did commit — the cancellation
+        # landed as the write returned — still needs its file, so a file the
+        # cabinet names is left in place.
+        aborted.set()
         if opened.get(FILE, relative) is None:
             discard_file(target)
         raise

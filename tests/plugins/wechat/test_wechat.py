@@ -695,6 +695,29 @@ async def test_a_message_becomes_a_turn_with_the_marker(
     ]
 
 
+@pytest.mark.parametrize("limit", [2, 3])
+def test_the_dedup_window_evicts_by_last_sighting(limit: int) -> None:
+    """**The cap is the TTL's question asked another way: how recently?**
+
+    The window's insertion order is its eviction order.  A key the bridge
+    re-serves is seen again, so its window starts again — leaving it at its
+    original position let a burst evict a key that was still inside its TTL,
+    and the next re-delivery of it became a second turn.
+    """
+    window = wechat.Window(window=60.0, limit=limit)
+    seen = ["a", "b", "c"][:limit]
+    for at, key in enumerate(seen):
+        window.add(key, now=float(at))
+    # Re-serve the first key, then add one that makes the cap bite.
+    window.add(seen[0], now=10.0)
+    window.add("fresh", now=11.0)
+
+    assert window.has(seen[0], now=12.0), "the re-served key is still inside its TTL"
+    assert not window.has(seen[1], now=12.0), (
+        "the least recently seen key is the one the cap forgets"
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_redelivery_is_dropped_and_a_real_repeat_is_not(
     monkeypatch: pytest.MonkeyPatch,

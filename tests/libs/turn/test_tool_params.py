@@ -1072,3 +1072,20 @@ async def test_a_finished_call_whose_delivery_is_in_flight_is_not_settled() -> N
         async_tasks._pop_task("inflight")
         parked.set()
         task.handle.cancel()
+
+
+def test_a_valid_timeout_is_not_lost_to_a_malformed_bare_one() -> None:
+    """**A stray key is stripped, not an excuse to refuse the call.**
+
+    `_timeout` is the harness's own spelling and wins when both are given; a
+    bare `timeout: "30s"` the model appended anyway used to be read strictly
+    even when `_timeout: 30` was right there, so a valid bound turned into
+    "the tool was not run".
+    """
+    spec = ToolSpec(name="render", description="", parameters={"properties": {}})
+    arguments: dict[str, Any] = {"timeout": "30s"}
+
+    bound, error = bind_timeout(arguments, spec, 30.0)
+
+    assert (bound, error) == (30.0, None)
+    assert "timeout" not in arguments, "the stray key still never reaches the tool"

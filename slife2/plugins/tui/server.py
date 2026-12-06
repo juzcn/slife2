@@ -495,16 +495,31 @@ def build_server(_config: Config | None = None) -> FastMCP:
             )
         except TimeoutError:
             session.signatures.pop(handover.ticket, None)
+            # **A person who did not answer is not a person who said no.**
+            # `reached` is what tells the writer to keep the request for the
+            # next attended join; without it a slow reader's silence settled
+            # the task `rejected` and the signature was gone.
             return {
                 "approved": False,
                 "reason": "the person did not answer the signature in time",
+                "reached": False,
             }
         verdict = results[1]
         if isinstance(verdict, SignatureVerdict):
             return {"approved": verdict.approved, "reason": verdict.reason}
         if isinstance(verdict, Exception):
-            return {"approved": False, "reason": str(verdict)}
-        return {"approved": False, "reason": "the signature was not answered"}
+            # The window went away while the row was up, which is the same
+            # "not a no" as the timeout above.
+            return {
+                "approved": False,
+                "reason": str(verdict),
+                "reached": False,
+            }
+        return {
+            "approved": False,
+            "reason": "the signature was not answered",
+            "reached": False,
+        }
 
     @mcp.tool(name=ANSWER_SIGN)
     async def answer_sign(

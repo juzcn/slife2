@@ -729,6 +729,26 @@ class A2uiRenderer:
             compact=True,
             classes="a2ui-select",
         )
+        option_values = [option_value for _, option_value in pairs]
+
+        def apply(resolved: Any) -> None:
+            # **The picker follows its path like every other control.**  Without
+            # this, another write to the same path (a second control, a data
+            # model update) left the visible selection behind: the form
+            # submitted a value it did not show.  Setting the value posts a
+            # `Changed` that writes the same value back; the second `apply`
+            # finds it already shown and stops, so the echo settles.
+            if isinstance(resolved, list):
+                wanted = str(resolved[0]) if resolved else ""
+            elif isinstance(resolved, str):
+                wanted = resolved
+            else:
+                wanted = ""
+            target = wanted if wanted in option_values else Select.NULL
+            if picker.value != target:
+                picker.value = target
+
+        self.state.bind(value, apply)
         return self._field_row(label, picker)
 
     def _slider(self, props: dict[str, Any]) -> Widget:

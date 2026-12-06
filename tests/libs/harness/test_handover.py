@@ -17,6 +17,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from slife2.libs.harness import handover
+from slife2.libs.harness.signature import SignatureRequest
 from slife2.libs.host.config import default_config
 from slife2.libs.plugin.vocabulary import NO_WINDOW
 
@@ -114,3 +115,73 @@ async def test_window_attached_reads_an_unreadable_shape_as_unknown() -> None:
     assert (
         await handover.window_attached(config, "jack", client=Window(answer={})) is None
     )
+
+
+async def test_sign_at_window_forwards_whether_the_person_was_asked() -> None:
+    """**A signature nobody answered is not a refusal.**
+
+    The writer settles the task on a verdict the person gave and keeps it open
+    when they were never reached; a timeout or a vanished window has to say
+    `reached: false`, or a slow reader's silence becomes a `rejected` task the
+    peer cannot tell from a no.
+    """
+    config = default_config()
+    request = SignatureRequest(
+        requester="jill", post="jack", tool="pay", arguments={"amount": 10}
+    )
+
+    answered = await handover.sign_at_window(
+        config,
+        "jack",
+        request,
+        client=Window(answer={"approved": True, "reason": "looks fine"}),
+    )
+    assert answered.reached is True
+    assert answered.approved is True
+
+    unanswered = await handover.sign_at_window(
+        config,
+        "jack",
+        request,
+        client=Window(
+            answer={"approved": False, "reason": "nobody answered", "reached": False}
+        ),
+    )
+    assert unanswered.reached is False, "the request stays open for a later join"
+    assert unanswered.approved is False
+
+
+async def test_the_signature_connect_is_bounded_like_the_other_handovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**A listener that accepts and never answers must not wedge the session.**
+
+    `sign_at_window` passed `timeout=None` to its connect, so the handshake had
+    no deadline at all while every other hand-over bounded it.  The a2a writer
+    awaits this call inside its one drain loop, so an unresponsive window froze
+    that session's peer traffic indefinitely — the approval wait bounds only the
+    `sign` call itself.
+    """
+    import contextlib
+
+    from slife2.helpers import timeouts
+
+    seen: dict[str, Any] = {}
+
+    @contextlib.asynccontextmanager
+    async def peer(url, *, name, fallback_tool, timeout, client):
+        seen["timeout"] = timeout
+        yield SimpleNamespace(call_tool=call_tool)
+
+    async def call_tool(name, arguments, **kwargs):
+        return SimpleNamespace(data={"approved": True, "reason": "looks fine"})
+
+    monkeypatch.setattr(handover, "_peer", peer)
+    request = SignatureRequest(
+        requester="jill", post="jack", tool="pay", arguments={"amount": 10}
+    )
+
+    verdict = await handover.sign_at_window(default_config(), "jack", request)
+
+    assert seen["timeout"] == timeouts.timeouts.transport.window
+    assert verdict.reached is True and verdict.approved is True

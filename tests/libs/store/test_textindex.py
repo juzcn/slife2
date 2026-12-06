@@ -160,3 +160,18 @@ def test_the_refusal_names_what_was_asked() -> None:
 def test_the_rules_are_versioned() -> None:
     """An index records this, so a rule change is what makes it rebuild."""
     assert isinstance(RULES_VERSION, str) and RULES_VERSION
+
+
+def test_a_lone_surrogate_is_repaired_before_it_reaches_sqlite() -> None:
+    """**A query is UTF-8 at the bind, like the text it is matched against.**
+
+    A provider's JSON can hand a lone surrogate in a tool argument, and stored
+    text already repairs one (`storable`); the query did not, so `turn_search`
+    and `cabinet_search` raised `UnicodeEncodeError` out of the store instead
+    of answering.  The repair is the same one, applied where the expression is
+    built.
+    """
+    expression = match_expression(["bad\ud800term"])
+
+    expression.encode("utf-8")  # the SQLite bind that used to raise
+    assert "�" in expression

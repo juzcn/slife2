@@ -1255,12 +1255,13 @@ def consistent(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     to a loop that appends the user's message to it before anything is sent, so a
     closing line would be an assistant turn the user's message interrupts.
 
-    **A result answers the call before it, and no other.**  The set of ids is
-    therefore collected with the positions they occur at, and a call is answered
-    only by a result that appears *after* it.  The old walk collected every
-    `tool_call_id` in the list first, so a result in an earlier turn answered a
-    call with the same id in a later one — and the later turn's missing answer
-    was left unrepaired, the exact state this function exists to fix.  Duplicate
+    **A result answers the call before it, and no other.**  The scan keeps the
+    latest unanswered call per id, and a tool result closes that one: one result
+    cannot answer two calls that share an id, and a duplicate id repeated across
+    turns is repaired rather than silently covered.  Walking the list once also
+    keeps a result from answering a call that appears *after* it — the old
+    collect-all-ids-first walk did both badly, leaving the later turn's missing
+    answer unrepaired, the exact state this function exists to fix.  Duplicate
     ids are not this build's writing (an id is one response's, and nothing
     checks uniqueness across turns), but a rebuild is handed stored rows it did
     not write.
@@ -1272,31 +1273,45 @@ def consistent(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     provider then rejected the history further from the cause.
     `UnreadableMessage` names it instead.
     """
-    # Collected with positions in one pass first: a result always follows the
-    # call it answers, so the call has to be compared against results that come
-    # after it, not against the presence of its id somewhere in the list.
-    answered: dict[str, list[int]] = {}
+    # **A result answers the call nearest before it, and no other.**  The id
+    # alone is not enough: a rebuilt row from another build can repeat one id
+    # across turns, and a single result after two such calls used to answer
+    # both — leaving the first call unanswered, the state this function exists
+    # to repair.  The latest open call per id is what a result closes.
+    answered: set[tuple[int, int]] = set()
+    open_calls: dict[str, tuple[int, int]] = {}
     for index, message in enumerate(messages):
-        if message.get("role") != "tool":
+        role = message.get("role")
+        if role == "tool":
+            call_id = str(message.get("tool_call_id") or "")
+            closed = open_calls.pop(call_id, None) if call_id else None
+            if closed is not None:
+                answered.add(closed)
             continue
-        call_id = str(message.get("tool_call_id") or "")
-        if call_id:
-            answered.setdefault(call_id, []).append(index)
-    repaired: list[dict[str, Any]] = []
-    for index, message in enumerate(messages):
-        repaired.append(dict(message))
-        if message.get("role") != "assistant":
+        if role != "assistant":
             continue
-        for call in message.get("tool_calls") or []:
+        for position, call in enumerate(message.get("tool_calls") or []):
             if not isinstance(call, Mapping):
                 raise UnreadableMessage(
                     "an assistant message carries a tool_calls entry that is "
                     "not an object; the history is damaged"
                 )
             call_id = str(call.get("id") or "")
-            if not call_id:
-                continue
-            if any(position > index for position in answered.get(call_id, ())):
+            if call_id:
+                open_calls[call_id] = (index, position)
+    repaired: list[dict[str, Any]] = []
+    for index, message in enumerate(messages):
+        repaired.append(dict(message))
+        if message.get("role") != "assistant":
+            continue
+        for position, call in enumerate(message.get("tool_calls") or []):
+            if not isinstance(call, Mapping):
+                raise UnreadableMessage(
+                    "an assistant message carries a tool_calls entry that is "
+                    "not an object; the history is damaged"
+                )
+            call_id = str(call.get("id") or "")
+            if not call_id or (index, position) in answered:
                 continue
             repaired.append(
                 {

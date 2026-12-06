@@ -773,9 +773,15 @@ def bind_timeout(
     # sitting right there.  `_timeout` is the harness's own spelling and wins
     # when both are given.
     bare, error = read_timeout(arguments.pop("timeout", None), "timeout")
+    if asked is not None:
+        # **`_timeout` wins, and a malformed bare key cannot override it.**  The
+        # bare key is the same request in the other spelling; once the harness's
+        # own spelling is valid, the stray key is stripped and the call runs
+        # under the bound the model did ask for.
+        return asked, None
     if error is not None:
         return None, error
-    return (asked if asked is not None else bare), None
+    return bare, None
 
 
 class ToolFailed(Exception):

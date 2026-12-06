@@ -88,6 +88,7 @@ from typing import Any
 import sqlite_vec
 
 from slife2.helpers.clock import now
+from slife2.helpers.fs import WINDOWS_RESERVED_NAMES
 from slife2.helpers.threads import off_loop
 from slife2.libs.host.paths import TURNS_DB, work_path
 from slife2.libs.paging import MAX_SQLITE_INT, page_window
@@ -230,7 +231,14 @@ def safe_agent_name(name: str) -> str:
     cleaned = _SAFE_NAME.sub("_", name).strip("._-")
     if not cleaned:
         raise ValueError(f"agent name {name!r} cannot name a database file")
-    if cleaned != name:
+    # **A Windows device name is not a file, however it is spelled.**  `NUL`
+    # and `NUL.txt` are the null device, so `agents/NUL` is not a directory and
+    # its `turns.db` cannot open — an agent created with that name had no store
+    # at all.  It is treated like every other name the sanitiser must change:
+    # prefixed so the device base is gone, and given the digest that keeps
+    # `NUL` distinct from an agent somebody really called `_NUL`.
+    reserved = cleaned.split(".", 1)[0].casefold() in WINDOWS_RESERVED_NAMES
+    if cleaned != name or reserved:
         # **`storable` first, because the digest is of text a provider can
         # emit.**  A lone surrogate cannot be UTF-8 encoded, and a name reaches
         # here from a model (`subagent_create`); the same normalisation every
@@ -238,6 +246,18 @@ def safe_agent_name(name: str) -> str:
         digest = hashlib.sha256(storable(name).encode("utf-8")).hexdigest()[
             :_DIGEST_CHARS
         ]
+        if reserved:
+            # **The digest goes into the first component, not after the last
+            # one.**  Windows reserves the part before the *first* dot, so
+            # `NUL.txt` would still be the device; `NUL-<digest>.txt` is an
+            # ordinary file and is the function's fixed point on the next call.
+            head, dot, tail = cleaned.partition(".")
+            room = MAX_AGENT_NAME - _DIGEST_CHARS - 1 - len(dot) - len(tail)
+            if room >= 1:
+                return f"{head[:room]}-{digest}{dot}{tail}"
+            # An extension longer than the whole budget: drop it rather than
+            # leave a reserved base; the digest still names the agent.
+            return f"{head[: MAX_AGENT_NAME - _DIGEST_CHARS - 1]}-{digest}"
         keep = MAX_AGENT_NAME - _DIGEST_CHARS - 1
         return f"{cleaned[:keep]}-{digest}"
     if len(cleaned) <= MAX_AGENT_NAME:

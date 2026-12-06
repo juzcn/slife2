@@ -17,6 +17,7 @@ from datetime import datetime
 import pytest
 
 from slife2.helpers.clock import at, now
+from slife2.helpers.fs import WINDOWS_RESERVED_NAMES
 from slife2.helpers.timeutil import InvalidTimeBound
 from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
 from slife2.libs.store import index
@@ -1219,3 +1220,30 @@ def test_a_store_closes_its_connection_when_the_call_ends(tmp_path, monkeypatch)
     TurnStore(tmp_path / "turns.db")
 
     assert closed == ["closed"], "the connection outlived the call"
+
+
+@pytest.mark.parametrize(
+    "name", ["NUL", "nul", "CON", "aux", "COM1", "LPT9", "NUL.txt", "nul.tar.gz"]
+)
+def test_a_windows_device_name_is_not_an_agent_directory(name: str) -> None:
+    """**`agents/NUL` is not a directory, however Windows spells the device.**
+
+    `NUL`, `NUL.txt` and `nul.tar.gz` all resolve to the null device, so an
+    agent created with one of those names had a `turns.db` that could not open —
+    `--agent nul` or `subagent_create(name="nul")` reached it.  The name is
+    treated like every other one the sanitiser must change: prefixed and
+    digested, so it is a filename and still names one agent.
+    """
+    made = safe_agent_name(name)
+
+    assert made != name
+    assert made.split(".", 1)[0].casefold() not in WINDOWS_RESERVED_NAMES, made
+    assert len(made) <= MAX_AGENT_NAME
+    assert safe_agent_name(made) == made
+    if "." in name:
+        assert made.endswith(name[name.index(".") :]), "the extension is kept"
+
+
+def test_a_device_name_does_not_collide_with_its_underscored_spelling() -> None:
+    """`NUL` and a real agent called `_NUL` are two names; the digest keeps them apart."""
+    assert safe_agent_name("NUL") != safe_agent_name("_NUL")

@@ -82,3 +82,27 @@ def test_a_damaged_call_round_trips_with_what_the_model_wrote() -> None:
     wire = message.to_wire()
     assert wire["tool_calls"][0]["function"]["arguments"] == "[]"
     assert Message.from_wire(wire) == message
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"id": "c1"},
+        {"id": "c1", "function": None},
+        {"id": "c1", "function": {}},
+        {"id": "c1", "function": {"arguments": "{}"}},
+        {"id": "c1", "function": {"name": "", "arguments": "{}"}},
+        {"id": "c1", "function": {"name": 7, "arguments": "{}"}},
+    ],
+)
+def test_a_call_without_a_readable_name_is_refused(raw: dict) -> None:
+    """**A nameless call is not a call this build invents.**
+
+    `function: null` was read as `{}` and the call was dispatched to `""`:
+    the loop recorded an assistant message with an empty-name call and an
+    "unknown tool ''" result, and the next request replayed
+    `function: {"name": ""}`, which strict providers reject — one damaged
+    stream left the whole recorded conversation unusable.
+    """
+    with pytest.raises(KeyError):
+        ToolCall.from_wire(raw)

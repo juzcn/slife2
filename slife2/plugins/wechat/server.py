@@ -238,7 +238,17 @@ class Window:
         return stamp is not None and now - stamp <= self._window
 
     def add(self, key: str, *, now: float) -> None:
-        """Record *key*, dropping what has aged out and what will not fit."""
+        """Record *key*, dropping what has aged out and what will not fit.
+
+        **A re-sighting moves the key to the end**, because insertion order is
+        the eviction order and this window's question is "how recently", not
+        "how long ago did it first appear".  Updating a key in place left it at
+        its first position, so a message the bridge re-served inside its window
+        could be evicted by a burst while older sightings stayed — and the next
+        re-delivery of it was then handed over as a new message.  The TTL and
+        the cap are the same question asked two ways, so they share one order.
+        """
+        self._seen.pop(key, None)
         self._seen[key] = now
         for stale in [k for k, at in self._seen.items() if now - at > self._window]:
             del self._seen[stale]

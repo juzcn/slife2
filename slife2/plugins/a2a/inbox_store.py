@@ -27,6 +27,11 @@ from slife2.plugins.a2a.approval import ApprovalInfo
 from slife2.plugins.a2a.inbound_store import InboundTask, iso_now
 from slife2.plugins.a2a.states import TERMINAL_STATUSES
 
+#: The outbound-approval states that still await the peer's verdict.  `sent`
+#: is the request in flight; `timed_out` is the requester's wait over while the
+#: peer may still answer and update the row.
+_OPEN_OUTBOUND_STATES = frozenset({"sent", "timed_out"})
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT ''
@@ -408,6 +413,23 @@ class InboxStore:
                 since=str(row["created_at"]),
             )
             for row in rows
+        ]
+
+    def open_outbound_approvals(self) -> list[OutboundApproval]:
+        """The outbound approvals still waiting for the peer's verdict.
+
+        **A decided row is not a task.**  `peer_agent_task_list` read every row
+        the file held, so an approval answered or refused an hour ago came back
+        as an open `unknown` task for ever — the restore path is meant to let a
+        model re-send or cancel something this process lost, not to resurrect a
+        decision the peer already delivered.  `timed_out` stays open: the
+        requester's wait ended, but the peer may still answer and the row is
+        updated when it does.
+        """
+        return [
+            one
+            for one in self.outbound_approvals()
+            if one.state in _OPEN_OUTBOUND_STATES
         ]
 
     def prune(self, ttl: float) -> None:

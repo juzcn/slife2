@@ -396,7 +396,9 @@ The connection families' editing tools never hand a model a literal credential.
 reads that empty value as "keep the file's literal", so `set(get())` preserves
 what `get` could not show. `unresolved` names every reference that resolves to
 nothing yet — in `mcp_list`'s row for the `env:`/`headers:` shapes whose child
-would start without its key, and in both halves of the edit.
+would start without its key, and in both halves of the edit; `rest_api_*`
+answers `unresolved` for the key and `unresolved_env` for the proxy's
+environment.
 
 ### 3.5 Plugin registry
 
@@ -3258,10 +3260,21 @@ both lanes pass before a change is done (Appendix A, invariant 13).
 
 ### 14.1 Open issues
 
-None. The whole-codebase audit (2026-11-17) is closed: its design changes were
-made on 2026-11-18, and each resulting rule now lives where its subject does. A
-new issue whose fix is a design change is recorded here with what it costs and
-how the current code behaves, rather than carried as silent debt.
+The 2026-11-17 audit is closed. The 2026-12-06 review of the current tree left
+the issues below; each is a design or protocol change, recorded with what it
+costs and with how the current code behaves.
+
+| Issue | Cost | Current behavior |
+|---|---|---|
+| A live human signature is never re-offered | The approval record stays `working`, its round holds one of the 16 responder slots, and no in-process path re-offers it; 16 such approvals stop new rounds from making progress. | A timeout or vanished window returns `reached: false`; `_approval` leaves the record pending without settling, and the durable inbox is re-offered only from the startup scan, not by a later join in the same process. |
+| Approval and surface answers are keyed by provider call id | A delayed answer can decide a different call that happens to reuse the id — the person's verdict is applied to a call they never saw, and the window reports it delivered. | The loop's approval table is keyed by `call.id`; the events carry no turn token, and ids are unique only within one provider response. |
+| `model_switch` can change the model mid-turn | A turn runs on a model its record, compaction window and image gate do not name. | The turn snapshots `loop.turn_model` before an await; `loop_for` reads `loop.model` after the switch, and `model_switch` does not take the loop lock. |
+| A cancellation during a turn's finish emits loses the folded answer | A folded sender gets `injected: true, text: ""` although the absorbing turn recorded an answer. | `run_turn` appends the answer, then awaits the final reports; a cancellation there raises before returning `TurnResult`, so the folded outcome has no result. |
+| An agent task's `_async` result is stranded | The task's model cannot read or cancel a background call it started. | The async registry is process-wide; the call is registered in the agent-task process while `check_async`/`cancel_async` are served by the agent server. The task prompt forbids the mode but does not refuse it. |
+| A teardown after an acknowledgement says "never reached" | A peer that already has the task may be told it never arrived and invited to resend, duplicating work. | Every send with a live ladder loop ends as `UNREACHABLE`, including one whose reply has arrived (`delivered`); the server's marker reads “was never reached”. |
+| A kept image disagrees between the live list and the row | A later failed turn rewrites the live image to “not stored” while the row (and a restore) holds `[Image:key]`; the model loses the reattach address. | `keep_images` rewrites only the record copy; `attachments.drop` replaces every live `image_url` part on any failure. |
+| A2A group files are received on the reader task | Decoding and fsyncing up to 8 files / 16 MB can delay that member's reply and artifact routing. | `on_group_message` calls `wire.receive_files` synchronously on the outbound reader; direct inbound files go through `to_thread`. |
+| A cabinet mirror is not fsynced before its rename | A crash between the rename and writeback can publish a zero-length or partial mirror, which is the document's only copy. Not reproduced. | `_write_mirror` uses `write_text` + `os.replace`; the shared `paths.stage`/`replace_file` pair is what flushes and fsyncs the durable cases. |
 
 ### 14.2 Deferred capabilities
 

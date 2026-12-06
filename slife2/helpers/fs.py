@@ -12,6 +12,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+#: Names Windows gives a device rather than a file, case-insensitively and
+#: **with any extension**: `open("NUL.txt", "wb")` is the null device, and a
+#: directory called `NUL` is not a directory at all.  One table because two
+#: places need it — `safe_agent_name` (an agent's directory) and the cabinet's
+#: downloaded-file names — and a second copy is a second list to keep in step.
+WINDOWS_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{number}" for number in range(1, 10)}
+    | {f"lpt{number}" for number in range(1, 10)}
+)
+
 
 def confined(root: Path, relative: str) -> Path | None:
     """`root / relative` resolved, or `None` when it leaves *root*.

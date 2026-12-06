@@ -6182,3 +6182,63 @@ def test_an_answer_target_falls_back_to_the_route_and_its_kind(tmp_path: Path) -
     plain = _OutboundSend("t", PEER, "session", "{}", record=False)
     assert mesh._answer_target(plain, record, route) == (PEER, "message")
     assert mesh._answer_target(None, None, None) is None
+
+
+@pytest.mark.asyncio
+async def test_a_refused_join_gives_its_window_reason_back(monkeypatch) -> None:
+    """**A join that refuses before holding must not keep the WINDOW reason.**
+
+    `connected` takes the WINDOW hold, and the post-conflict refusal raised
+    before the only release — the `finally` around `_hold_open`.  One leaked
+    hold per retry meant a later successful join's window could leave without
+    ever starting the departure: the agent stayed advertised online with nobody
+    at it, which is the presence lie SDD §9.2 forbids.
+    """
+    from slife2.libs.host.config import (
+        OrganizationSettings,
+        PostSettings,
+        ProfileSettings,
+    )
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(AgentClaim.now(AGENT, post="coder", post_profile="acme"))
+    config = default_config()
+    object.__setattr__(config, "peer_agent", settings())
+    object.__setattr__(
+        config,
+        "organization",
+        OrganizationSettings(
+            profiles={
+                "acme": ProfileSettings(
+                    posts={"coder": PostSettings(description="the coder post")}
+                )
+            }
+        ),
+    )
+    real = A2AMesh.list_agents
+
+    def list_agents(self):
+        cards = real(self)
+        cards.append(
+            AgentCard(agent_name="jill", status="online", post="coder", profile="acme")
+        )
+        return cards
+
+    async def connect(self) -> None:
+        self._connected = True
+
+    async def disconnect(self) -> None:
+        pass
+
+    monkeypatch.setattr(A2AMesh, "list_agents", list_agents)
+    monkeypatch.setattr(A2AMesh, "connect", connect)
+    monkeypatch.setattr(A2AMesh, "disconnect", disconnect)
+    sessions = _sessions_that_hold_a_window(monkeypatch)
+    server = build_server(source=lambda: config, connecting=False)
+
+    async with Client(server) as client:
+        with pytest.raises(ToolError, match="already taken by 'jill'"):
+            await client.call_tool(JOIN, {"agent": AGENT})
+
+    assert sessions, "the join never took its window hold"
+    assert not sessions[0].reasons.get(WINDOW), "the refused join kept its hold"

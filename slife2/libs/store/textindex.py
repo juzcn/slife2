@@ -47,6 +47,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from slife2.helpers.text import encodable
+
 #: The rule set's own version, and the lever that rebuilds what it governs.
 #:
 #: Recorded beside every keyword index and folded into every vector identity —
@@ -208,4 +210,9 @@ def match_expression(phrases: str | Sequence[str]) -> str:
         found.extend(term for term in terms(phrase) if term not in found)
     if not found:
         raise EmptyQuery(f"no search term in {phrases!r}")
-    return " AND ".join(f'"{term}"' for term in found)
+    # **The expression is bound as UTF-8**, and a provider's JSON can hand a
+    # lone surrogate in an argument (`slife2.libs.turn.tools` says so; stored
+    # text goes through the same repair).  Unrepaired, the term reached SQLite
+    # and raised `UnicodeEncodeError` out of the store instead of answering —
+    # so the repair that makes a write storable is what makes a query bindable.
+    return " AND ".join(f'"{encodable(term)}"' for term in found)

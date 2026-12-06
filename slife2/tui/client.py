@@ -997,19 +997,41 @@ class MCPWindowClient(_MCPClient):
             self._answer_client = await open_server(
                 self._url, name=TUI_SERVER_NAME, fallback_tool=ANSWER_SIGN
             )
-        answer = await self._answer_client.call_tool(
-            ANSWER_SIGN,
-            {
-                "agent": self._agent,
-                "ticket": ticket,
-                "approved": approved,
-                "reason": reason,
-            },
-            timeout=_T.timeouts.transport.window,
-        )
+        client = self._answer_client
+        try:
+            answer = await client.call_tool(
+                ANSWER_SIGN,
+                {
+                    "agent": self._agent,
+                    "ticket": ticket,
+                    "approved": approved,
+                    "reason": reason,
+                },
+                timeout=_T.timeouts.transport.window,
+            )
+        except ToolError:
+            raise
+        except Exception:
+            # **The same transport rule every other call keeps.**  A link that
+            # failed at the transport is dead; keeping it would make every
+            # later signature fail the same way for the life of the window,
+            # with only `approval_undelivered` to say so and the peer's `sign`
+            # call timing out behind it.
+            if self._answer_client is client:
+                self._answer_client = None
+            with contextlib.suppress(Exception):
+                await close_server(client)
+            raise
         payload = tool_payload(answer)
+        # **The empty sentence is a real answer — a waiting row took it — so a
+        # shape this build cannot read is refused, not read as that empty.**
+        # The server writes `text` on both outcomes; a payload without one is a
+        # different build, and reporting it as "the row was answered" would
+        # lose the person's verdict with nothing saying so.
         text = payload.get("text")
-        return text if isinstance(text, str) else ""
+        if not isinstance(text, str):
+            raise _unreadable("answer the signature", payload)
+        return text
 
     async def close(self) -> None:
         if self._answer_client is not None:

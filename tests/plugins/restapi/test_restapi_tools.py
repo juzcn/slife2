@@ -590,3 +590,77 @@ async def test_both_entry_tools_describe_a_live_api_the_same_way(
         assert answer["operations"] == 2, answer
         assert "tools" not in answer, answer
         assert "connected" not in answer, answer
+
+
+@pytest.mark.asyncio
+async def test_get_hides_a_literal_env_value_and_set_keeps_it(
+    isolated_runtime,
+) -> None:
+    """**`env` is the same credential in another field.**
+
+    The proxy child is handed it, and `rest_api_get` used to return the literal
+    verbatim while the MCP family hid the identical field — the secret reached
+    the model's context, the turn record and every provider request.  Hiding it
+    needs the set-side half too: the empty value `get` hands back must keep the
+    file's literal, or `set(get())` deletes it.
+    """
+    literal = CONFIG.replace(
+        "    description: A registry.\n",
+        "    env:\n      PROXY_TOKEN: sk-env-literal\n    description: A registry.\n",
+    )
+    write_config(isolated_runtime, literal)
+    before = section(isolated_runtime)
+
+    async with Client(family(isolated_runtime, literal)) as client:
+        shown = await ask(client, "rest_api_get", name="registry")
+        assert shown["config"]["env"] == {"PROXY_TOKEN": ""}
+        assert "sk-env-literal" not in str(shown)
+        written = await ask(
+            client, "rest_api_set", name="registry", config=shown["config"]
+        )
+        assert written["config"]["env"] == {"PROXY_TOKEN": ""}
+
+    assert section(isolated_runtime) == before, "the literal survived the round trip"
+
+
+@pytest.mark.asyncio
+async def test_a_literal_env_value_written_afresh_is_kept(isolated_runtime) -> None:
+    """A value the caller names is written as given, not swallowed by the keep rule."""
+    async with Client(family(isolated_runtime)) as client:
+        await ask(
+            client,
+            "rest_api_set",
+            name="github",
+            config=rest_config(env={"PROXY_TOKEN": "sk-new", "LIMIT": "4000"}),
+        )
+
+    assert section(isolated_runtime)["github"]["env"] == {
+        "PROXY_TOKEN": "sk-new",
+        "LIMIT": "4000",
+    }
+
+
+@pytest.mark.asyncio
+async def test_unresolved_env_is_named_and_an_empty_one_clears_it(
+    isolated_runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reference is shown, so an empty one is the caller clearing it; one that
+    resolves to nothing is named instead of leaving the proxy to start without it.
+    """
+    monkeypatch.delenv("MISSING_REST_KEY", raising=False)
+    reference = CONFIG.replace(
+        "    description: A registry.\n",
+        "    env:\n      PROXY_TOKEN: ${MISSING_REST_KEY}\n    description: A registry.\n",
+    )
+    write_config(isolated_runtime, reference)
+
+    async with Client(family(isolated_runtime, reference)) as client:
+        shown = await ask(client, "rest_api_get", name="registry")
+        assert shown["config"]["env"] == {"PROXY_TOKEN": "${MISSING_REST_KEY}"}
+        assert shown["unresolved_env"] == ["${MISSING_REST_KEY}"]
+        config = shown["config"]
+        config["env"]["PROXY_TOKEN"] = ""
+        written = await ask(client, "rest_api_set", name="registry", config=config)
+
+    assert "unresolved_env" not in written
+    assert "env" not in section(isolated_runtime)["registry"]

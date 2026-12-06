@@ -148,24 +148,27 @@ class ToolCall:
         LLM server uses when it assembles a damaged provider stream: one rule,
         whichever hop the call came through.
 
-        **The nesting is checked too.**  A `function` that is not a mapping is
-        not a call this build can read: reaching into it raised
-        `AttributeError`, which is not the `KeyError` the model client turns
-        into its named "a model server from another build" refusal.  It is a
-        shape refusal, so it raises `KeyError` rather than inventing a call.
+        **The nesting is checked too.**  A `function` that is not a mapping —
+        absent, `null`, or a scalar — is not a call this build can read:
+        reaching into it raised `AttributeError`, which is not the `KeyError`
+        the model client turns into its named "a model server from another
+        build" refusal.  It is a shape refusal, so it raises `KeyError` rather
+        than inventing a call.  **A name is part of the shape**: a call with no
+        readable `name` has nothing to dispatch and nothing a provider accepts
+        back, so it is refused here rather than recorded as a call to `""`.
         """
         if not isinstance(raw, Mapping):
             raise KeyError(f"a tool call is not an object but {type(raw).__name__}")
         function = raw.get("function")
-        if function is None:
-            function = {}
-        elif not isinstance(function, Mapping):
+        if not isinstance(function, Mapping):
             raise KeyError(
                 "a tool call's `function` is not an object but "
                 f"{type(function).__name__}"
             )
         call_id = str(raw.get("id") or "")
-        name = str(function.get("name") or "")
+        name = function.get("name")
+        if not isinstance(name, str) or not name:
+            raise KeyError("a tool call's `function` has no readable `name`")
         raw_args = function.get("arguments")
 
         if isinstance(raw_args, dict):

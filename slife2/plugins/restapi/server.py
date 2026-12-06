@@ -37,6 +37,13 @@ from slife2.libs.host.config import (
     resolve_secret,
     unresolved_reference,
 )
+from slife2.libs.host.credentials import (
+    kept_hidden,
+    shown,
+)
+from slife2.libs.host.credentials import (
+    unresolved as unresolved_values,
+)
 from slife2.libs.host.model_config import (
     API_KEY_REFUSAL,
     show_api_key,
@@ -232,7 +239,20 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
                 _validate_http_url(config.base_url, "base_url")
         except ConfigError as exc:
             raise ToolError(str(exc)) from exc
-        return raw, config.model_copy(update={"api_key": show_api_key(config.api_key)})
+        return raw, config
+
+    def _masked(config: RestApiConfig) -> RestApiConfig:
+        """The entry with its literal credentials hidden.
+
+        **`api_key` and every literal in `env`.**  The key has been hidden since
+        the tool existed; `env` is the same credential in another field — the
+        proxy is given it — and returning it in the clear put an operator's
+        secret in the model's context and the turn record.  A reference is
+        shown as written, so `set(get())` still round-trips.
+        """
+        return config.model_copy(
+            update={"api_key": show_api_key(config.api_key), "env": shown(config.env)}
+        )
 
     @mcp.tool(name="rest_api_list", meta=FOR_THE_MODEL)
     async def rest_api_list(limit: int = 0, offset: int = 0) -> dict[str, Any]:
@@ -263,11 +283,14 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         `api_key`, `args`, `env`, `cwd`, `description` and `enabled` — so
         `rest_api_set` takes the same object back. `api_key` is the `${VAR}`
         reference, never the resolved key; empty means the file has a literal key
-        that is not shown.
+        that is not shown. An `env` value that is a `${VAR}` reference is shown
+        as written; a literal there is hidden as empty too, and passing it back
+        keeps the file's value.
 
         `state` is the link's read-only word, and `operations` or `error` says
-        what it answered when it did. `unresolved` names a reference that
-        resolves to nothing yet, when there is one.
+        what it answered when it did. `unresolved` names the key's reference
+        when it resolves to nothing yet, and `unresolved_env` names any `env`
+        reference that does.
 
         Args:
             name: The API's name — the key it is written under.
@@ -275,9 +298,11 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         raw, config = entry_of(name)
         report = await report_entry(homes, name, raw, words=WORDS)
         report.pop("enabled", None)  # the writable field is in `config`
-        answer = {**report, "config": config.model_dump()}
+        answer = {**report, "config": _masked(config).model_dump()}
         if unresolved := _unresolved(config.api_key):
             answer["unresolved"] = unresolved
+        if references := unresolved_values(config.env):
+            answer["unresolved_env"] = references
         return answer
 
     @mcp.tool(name="rest_api_set", meta=FOR_THE_MODEL)
@@ -289,13 +314,15 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         pass the whole `config` back. `api_key` is a `${VAR}` reference; empty
         means no key on a new API, clears a reference on an existing one, and
         leaves a literal key the file holds in place (that key is shown as
-        empty, so this tool cannot remove it).
+        empty, so this tool cannot remove it). The same rule applies per `env`
+        key: an empty value keeps the literal the file hides, while a key the
+        file does not have, or a reference, is cleared.
 
         Every endpoint in the OpenAPI document becomes an operation named
         `{name}__{operation}`, so one spec can be hundreds of them. The answer is
         the entry as written — the same `config` shape `rest_api_get` gives —
         plus the link's read-only `state`, `operations`/`error`, and
-        `unresolved` when the key's reference resolves to nothing yet.
+        `unresolved`/`unresolved_env` when a reference resolves to nothing yet.
 
         Args:
             name: The API's name — the key it is written under, and the prefix
@@ -306,21 +333,29 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
                 returned.
         """
         existing = configfile.read_section(SECTION).get(name)
+        previous = existing if isinstance(existing, dict) else {}
         keep_key = ""
-        if isinstance(existing, dict) and not config.api_key:
-            current = str(existing.get("api_key") or "")
+        if not config.api_key:
+            current = str(previous.get("api_key") or "")
             # A reference is shown by get, so an empty `api_key` is the caller
             # clearing it.  A literal is hidden, so an empty one means "the
             # object I was handed did not contain it" — keep it.
             if current and not show_api_key(current):
                 keep_key = current
+        # The `env` half of the same rule, per key: a literal `get` hid comes
+        # back as `""` and is kept; a reference is shown, so `""` clears it.
+        config = config.model_copy(
+            update={"env": kept_hidden(config.env, previous.get("env"))}
+        )
         settings = await _prepare(load(), name, config, keep_key=keep_key)
         report = await apply_and_report(homes.current(), settings, words=WORDS)
         report.pop("enabled", None)  # the writable field is in `config`
         _, written = entry_of(name)
-        answer = {**report, "config": written.model_dump()}
-        if unresolved := _unresolved(config.api_key):
+        answer = {**report, "config": _masked(written).model_dump()}
+        if unresolved := _unresolved(written.api_key):
             answer["unresolved"] = unresolved
+        if references := unresolved_values(written.env):
+            answer["unresolved_env"] = references
         return answer
 
     @mcp.tool(name="rest_api_remove", meta=FOR_THE_MODEL)

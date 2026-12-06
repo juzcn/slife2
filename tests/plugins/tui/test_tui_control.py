@@ -198,6 +198,38 @@ async def test_a_signature_is_a_handover_and_the_person_s_answer_is_its_terminal
     assert verdict.data == {"approved": True, "reason": "looks fine"}
 
 
+async def test_a_signature_nobody_answers_in_time_is_not_a_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**Silence is not a no.**  The row was shown and the person did not answer
+    inside the approval wait; the writer must keep the request for the next
+    attended join rather than settling the task `rejected`.
+    """
+    server = control.build_server()
+    request = SignatureRequest(
+        requester="jill",
+        post="jack",
+        tool="pay",
+        arguments={"amount": 10},
+        action_class="payment",
+        task_id="t1",
+    )
+    monkeypatch.setattr(control._T.timeouts.deliver, "approval", 0.2)
+
+    async with attached(server) as seen, Client(server) as signer:
+        answer = await signer.call_tool(
+            control.SIGN,
+            {"agent": "jack", "request": json.dumps(request.to_wire())},
+            timeout=None,
+        )
+        await until(lambda: seen)
+
+    assert answer.data["approved"] is False
+    assert answer.data["reached"] is False, (
+        "the request is not refused, just unanswered"
+    )
+
+
 async def test_submit_answers_once_the_words_are_written() -> None:
     """The acknowledgement, measured: the window has them by the time it returns.
 

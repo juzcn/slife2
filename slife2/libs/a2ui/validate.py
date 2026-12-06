@@ -9,6 +9,7 @@ surface per call, the terminal's catalog, `action.event` only, and a size bound.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from a2ui.core.exceptions import A2uiError
@@ -89,6 +90,33 @@ def _has_submit_button(surface: Any) -> bool:
     return False
 
 
+def _non_finite(value: Any, where: str) -> str | None:
+    """The path of the first `NaN` or infinity in *value*, or `None`.
+
+    **JSON's non-finite numbers are not surfaces.**  Python's decoder accepts
+    `NaN` and `Infinity` even though the JSON grammar does not, and the
+    catalog's number fields take them: a `Slider` with `"min": NaN` passed this
+    validation and then raised `ValueError: cannot convert float NaN to
+    integer` inside the window's renderer — the surface never appeared, and the
+    tool call waited for a question nobody could answer.  Refusing here is the
+    same contract the component check keeps: a surface the terminal cannot draw
+    is refused with a sentence the model can correct from, not at draw time.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return where
+    if isinstance(value, dict):
+        for key, item in value.items():
+            found = _non_finite(item, f"{where}.{key}")
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            found = _non_finite(item, f"{where}[{index}]")
+            if found is not None:
+                return found
+    return None
+
+
 def validate_surface(
     messages: Any,
     catalog: Any,
@@ -128,6 +156,12 @@ def validate_surface(
                 f'messages[{index}].version: expected "1.0" '
                 f"(got {message.get('version')!r})"
             ]
+
+    if path := _non_finite(messages, "messages"):
+        return None, [
+            f"{path}: expected a finite number; NaN and infinity cannot be "
+            f"drawn or submitted"
+        ]
 
     surface = creates[0]["createSurface"]
     surface_id = surface.get("surfaceId")

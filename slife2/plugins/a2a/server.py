@@ -2934,77 +2934,99 @@ def build_server(
                 per attempt: the reason does not change between them.
         """
         session = await connected(agent, WINDOW)
-        # **A post already taken cannot be taken again.**  `--post` was
-        # written into the claim before this process joined, so the check is
-        # made here, once the roster has been subscribed: another online card
-        # holding the same role refuses the join, and our own card is retracted
-        # rather than left advertising a role two agents claim.
-        if net is REMOTE:
-            own_post, own_profile = post_of(agent)
-            if own_post:
-                holder = await post_taken_by(
-                    session,
-                    own_post,
-                    timeout=_T.timeouts.deliver.name_probe,
-                    profile=own_profile,
-                )
-                if holder:
-                    with contextlib.suppress(Exception):
-                        await session.mesh.disconnect()
-                    raise ToolError(
-                        f"the post {own_post!r} is already taken by {holder!r}; "
-                        f"leave it there, or start this run without that post."
-                    )
-        # **The card is refreshed on the one call that says a window is here.**
-        # A rejoin after the claim changed (attended <-> headless) or after the
-        # charter was edited finds the session it built before, whose card is
-        # stale; the mesh is not rebuilt for a payload, so the card is updated
-        # and — when this mesh is live — republished.  A subagent and a classic
-        # profile never reach this: their card is the one they always had.
-        if net is REMOTE:
-            live_config = live()
-            post_name, post_profile = post_of(agent)
-            if post_name:
-                post = post_for(live_config, post_name, post_profile)
-                description = (
-                    post.description
-                    if post is not None
-                    else mesh.DEFAULT_CARD_DESCRIPTION
-                )
-                async with session.lock:
-                    changed = session.mesh.refresh_card(
-                        description=description,
-                        staffing=staffing_of(agent),
-                        post=post_name,
-                        post_profile=post_profile,
-                    )
-                if changed:
-                    try:
-                        await session.mesh.republish_card()
-                    except Exception as e:  # noqa: BLE001 - the card is a hint; the roster read republishes the next time, and a peer seeing yesterday's staffing is reported rather than swallowed
-                        logger.warning(
-                            "a2a card refresh for %s could not be republished: %s",
-                            agent,
-                            e,
-                        )
-                # **A signature that outlived the process is offered now.**  An
-                # attended post asks its person; a headless one leaves the list
-                # for a later join.  The list keeps only records this join did
-                # not settle, so a refusal is not asked twice.
-                key = (home_key(home()), agent)
-                pending = list(restored.get(key, ()))
-                if pending:
-                    remaining = []
-                    for record in pending:
-                        if not await _reoffer(
-                            session, live_config, record, window_client
-                        ):
-                            remaining.append(record)
-                    if remaining:
-                        restored[key] = remaining
-                    else:
-                        restored.pop(key, None)
         try:
+            # **The durable inbox ages out its decided rows here**, once per
+            # window join.  The file is the only record of approvals across a
+            # restart, and nothing else deletes a decided row — so it grew for
+            # as long as the member lived.  A join is the natural life-cycle
+            # point: it is the call that already reads the file for a re-offer.
+            durable = session.mesh.durable
+            if durable is not None:
+                try:
+                    await asyncio.to_thread(
+                        durable.prune, _T.timeouts.pacing.a2a_task_ttl
+                    )
+                except Exception as exc:  # noqa: BLE001 - housekeeping must not refuse the join
+                    logger.warning(
+                        "a2a %s: its approval inbox could not be pruned: %s",
+                        session.mesh.agent_name,
+                        exc,
+                    )
+            # **A post already taken cannot be taken again.**  `--post` was
+            # written into the claim before this process joined, so the check is
+            # made here, once the roster has been subscribed: another online card
+            # holding the same role refuses the join, and our own card is retracted
+            # rather than left advertising a role two agents claim.
+            if net is REMOTE:
+                own_post, own_profile = post_of(agent)
+                if own_post:
+                    holder = await post_taken_by(
+                        session,
+                        own_post,
+                        timeout=_T.timeouts.deliver.name_probe,
+                        profile=own_profile,
+                    )
+                    if holder:
+                        # **The refusal retracts the card now**, whatever other
+                        # reasons are held: the mesh was built from this run's
+                        # post, and leaving it online would advertise a role
+                        # another agent already holds.  The hold itself is
+                        # released by the `finally` either way.
+                        with contextlib.suppress(Exception):
+                            await session.mesh.disconnect()
+                        raise ToolError(
+                            f"the post {own_post!r} is already taken by {holder!r}; "
+                            f"leave it there, or start this run without that post."
+                        )
+            # **The card is refreshed on the one call that says a window is here.**
+            # A rejoin after the claim changed (attended <-> headless) or after the
+            # charter was edited finds the session it built before, whose card is
+            # stale; the mesh is not rebuilt for a payload, so the card is updated
+            # and — when this mesh is live — republished.  A subagent and a classic
+            # profile never reach this: their card is the one they always had.
+            if net is REMOTE:
+                live_config = live()
+                post_name, post_profile = post_of(agent)
+                if post_name:
+                    post = post_for(live_config, post_name, post_profile)
+                    description = (
+                        post.description
+                        if post is not None
+                        else mesh.DEFAULT_CARD_DESCRIPTION
+                    )
+                    async with session.lock:
+                        changed = session.mesh.refresh_card(
+                            description=description,
+                            staffing=staffing_of(agent),
+                            post=post_name,
+                            post_profile=post_profile,
+                        )
+                    if changed:
+                        try:
+                            await session.mesh.republish_card()
+                        except Exception as e:  # noqa: BLE001 - the card is a hint; the roster read republishes the next time, and a peer seeing yesterday's staffing is reported rather than swallowed
+                            logger.warning(
+                                "a2a card refresh for %s could not be republished: %s",
+                                agent,
+                                e,
+                            )
+                    # **A signature that outlived the process is offered now.**  An
+                    # attended post asks its person; a headless one leaves the list
+                    # for a later join.  The list keeps only records this join did
+                    # not settle, so a refusal is not asked twice.
+                    key = (home_key(home()), agent)
+                    pending = list(restored.get(key, ()))
+                    if pending:
+                        remaining = []
+                        for record in pending:
+                            if not await _reoffer(
+                                session, live_config, record, window_client
+                            ):
+                                remaining.append(record)
+                        if remaining:
+                            restored[key] = remaining
+                        else:
+                            restored.pop(key, None)
             await _hold_open(ctx)
         finally:
             # **Under the lock `connected` takes**, so the departure and a call

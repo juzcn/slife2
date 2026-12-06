@@ -317,15 +317,17 @@ async def sign_at_window(
 
     **The window is the signer.**  A post with no window cannot sign; the caller
     gets a refusal, never a grant, and the request stays open for the caller to
-    route to an attended post.  The connection has no request deadline of its
-    own — a person may think — and the call is bounded by the approval wait.
+    route to an attended post.  **Only the signature request is person-bounded**:
+    the connect and handshake carry the window's own transport bound like every
+    other hand-over, because a listener that accepts and never answers left this
+    call — and the a2a session's drain behind it — wedged with no deadline.
     """
     try:
         async with _peer(
             config.server("tui").url,
             name=TUI_SERVER_NAME,
             fallback_tool=SIGN,
-            timeout=None,
+            timeout=_T.timeouts.transport.window,
             client=client,
         ) as window:
             try:
@@ -344,13 +346,20 @@ async def sign_at_window(
             payload = tool_payload(answer)
             approved = payload.get("approved")
             reason = payload.get("reason", "")
-            if not isinstance(approved, bool):
+            # **The window's own answer to "was the person asked".**  A
+            # signature the person did not answer, or one whose row went away
+            # with the window, is not a refusal: the request stays open for the
+            # next attended join (`SignatureVerdict.reached`).  An absent field
+            # is a window that answered the question, which is what every real
+            # verdict is.
+            reached = payload.get("reached", True)
+            if not isinstance(approved, bool) or not isinstance(reached, bool):
                 return SignatureVerdict(
                     False,
                     "the window's signature answer was unreadable",
                     reached=False,
                 )
-            return SignatureVerdict(approved, str(reason or ""))
+            return SignatureVerdict(approved, str(reason or ""), reached=reached)
     except Exception as exc:  # noqa: BLE001 - the window could not be reached
         logger.debug("no window for %s could be reached: %s", agent, exc)
         return SignatureVerdict(
