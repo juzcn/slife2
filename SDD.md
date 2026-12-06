@@ -874,7 +874,9 @@ delivery answer as **written**, **refused**, or **unknown**:
 `_async: true` on a tool call runs it in the background and returns a task id to
 the model. The result is delivered back into the conversation as a message. The
 call is over when its status is final; delivery is a separate fact
-(`Task.delivered`).
+(`Task.delivered`). **A one-turn loop refuses the mode**: a task has no later
+turn to receive the result, and its `check_async` is another process's, so the
+call is answered with the correction instead of being stranded.
 
 **A task id is not a capability.** Each task records the conversation it was
 scheduled in, and `check_async`/`cancel_async` answer only inside it: an id from
@@ -1721,7 +1723,7 @@ advertised schema and stripped before dispatch, so no tool server sees them.
 | Parameter | Semantics |
 |---|---|
 | `_timeout` | Seconds for this call: a positive, finite number, overriding the tool's default. Any other value — `0`, negative, text, `inf` — fails the call with an error the model reads; the value is never read as "no limit" or as the default. A tool that declares its own `timeout` argument enforces it itself. With neither, the call runs until it finishes. There is no default budget. |
-| `_async` | Run the call in the background. The model receives a task id; the result is handed back into the conversation. The result is still bound by `tool_result.bytes`. An agent task is one turn: its prompt tells the model not to use `_async` or start another task. |
+| `_async` | Run the call in the background. The model receives a task id; the result is handed back into the conversation. The result is still bound by `tool_result.bytes`. An agent task is one turn: its loop refuses `_async`, and its prompt says not to start another task. |
 | `_approve` | Ask before running: `true` asks the local window; a post name delegates; `{"post": ..., "class": ...}` delegates and declares the action's class. A classic profile advertises `true` only, and a post target there is refused rather than read as a local approval. Any other shape is answered by the loop with its sentence and the call is not dispatched. The terminal draws an inline row and answers through `answer_approval`; a channel with no person behind it does not ask and the call runs. A caller that can answer declares `watched=true`. |
 
 The loop reads these parameters off the call and strips them before dispatch. The
@@ -2312,9 +2314,11 @@ Properties:
    gains is the answer, which the agent server records as a message.
 3. **Every failure is a message.** A turn that raises still has an answer to
    deliver.
-4. **Background work and a nested task are the prompt's rule.** A task runs one
-   turn and has no second turn to receive a result from `_async` or from another
-   task; the opening template says so, and the tool list is not filtered.
+4. **Background work is refused; a nested task is the prompt's rule.** A task
+   runs one turn and has no second turn to receive a result from `_async`, and
+   its `check_async` is the agent server's — so the loop answers a backgrounded
+   call with the correction rather than stranding its result. `agent_task_start`
+   stays in the list and the opening template says not to use it.
 5. **`finished` means delivered.** A task's answer is its product and no copy is
    kept, so a task whose answer reached no window is `failed`.
 
@@ -3283,7 +3287,6 @@ costs and with how the current code behaves.
 
 | Issue | Cost | Current behavior |
 |---|---|---|
-| An agent task's `_async` result is stranded | The task's model cannot read or cancel a background call it started. | The async registry is process-wide; the call is registered in the agent-task process while `check_async`/`cancel_async` are served by the agent server. The task prompt forbids the mode but does not refuse it. |
 | A teardown after an acknowledgement says "never reached" | A peer that already has the task may be told it never arrived and invited to resend, duplicating work. | Every send with a live ladder loop ends as `UNREACHABLE`, including one whose reply has arrived (`delivered`); the server's marker reads “was never reached”. |
 | A kept image disagrees between the live list and the row | A later failed turn rewrites the live image to “not stored” while the row (and a restore) holds `[Image:key]`; the model loses the reattach address. | `keep_images` rewrites only the record copy; `attachments.drop` replaces every live `image_url` part on any failure. |
 | A2A group files are received on the reader task | Decoding and fsyncing up to 8 files / 16 MB can delay that member's reply and artifact routing. | `on_group_message` calls `wire.receive_files` synchronously on the outbound reader; direct inbound files go through `to_thread`. |

@@ -1011,19 +1011,20 @@ def build_server(
             compress=runtime.compress_for(
                 task.identity, home=task.home, budget=current.tool_result.bytes
             ),
-            # **No `deliver`, so a background result has nowhere to be handed
-            # back.**  The prompt carries the rule instead of the loop: it tells
-            # the model not to use `_async` (SDD §14.2, "Background work inside
-            # an agent task") because a result arriving after this turn would
-            # have nowhere to go.  The mode is not refused; a call the model
-            # backgrounds anyway keeps its result in the async registry, and
-            # `check_async` is in the list like every other model tool.
-            # `agent_task_start` is in the list too — the prompt is what tells
-            # the model not to start another task.
+            # **No `deliver` and no background calls.**  A task is one turn, so
+            # a result arriving after it would have nowhere to land — and the
+            # `check_async` the prompt used to rely on is served by the *agent
+            # server*, whose registry is another process's.  The prompt still
+            # says the rule; `background=False` is what refuses the mode, so a
+            # call the model backgrounds anyway is answered with the correction
+            # instead of stranding work in this process.  `agent_task_start` is
+            # in the list too — the prompt is what tells the model not to start
+            # another task.
             # **The task's own view.**  A `_turn_compact` call hides messages
             # from `turn.hidden`; the list `run_turn` advances is the task's
             # whole exchange, and the answer the task hands back is its own.
             present=lambda messages: compact.view(messages, turn.hidden),
+            background=False,
         )
         # **The loop, for the one tool that reads its bill.**  The registry was
         # built above and closes over `turn`, so the body sees this the moment a

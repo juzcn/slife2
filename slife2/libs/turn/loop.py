@@ -216,6 +216,7 @@ class AgentLoop:
         compress: Compress | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
         background_scope: ConversationKey | None = None,
+        background: bool = True,
     ) -> None:
         self._backend = backend
         self._tools = tools
@@ -261,6 +262,12 @@ class AgentLoop:
         #: the server bound it with, like `deliver`, and the loop never reads
         #: it except to stamp a task.
         self._background_scope = background_scope
+        #: Whether a call may run in the background.  **A one-turn loop cannot
+        #: carry one**: its result is handed back after the turn that asked, and
+        #: a task records no later turn to receive it.  False refuses the mode
+        #: as the call's answer rather than letting it strand work in a registry
+        #: no reader reaches (SDD §7.7).
+        self._background = background
         #: How a tool result that does not fit is fitted, or None for one that
         #: goes in as it came.  **Handed in for the third time and the same
         #: reason**: the loop does not know which cabinet holds a
@@ -863,6 +870,20 @@ class AgentLoop:
             return await self._tools.execute(_not_run(call, meta.timeout_error))
         if meta.approval_error is not None:
             return await self._tools.execute(_not_run(call, meta.approval_error))
+        if meta.background and not self._background:
+            # **The model asked for a result no turn can receive.**  A task is
+            # one turn; its `check_async`/`cancel_async` are served by another
+            # process, so a backgrounded call would run here and its result
+            # would be stranded in this process's registry.  Refusing is the
+            # schema's rule rather than the prompt's; the next call without
+            # `_async` runs normally.
+            return await self._tools.execute(
+                _not_run(
+                    call,
+                    "this turn is one turn, so a background call's result would "
+                    "have nowhere to land; call the tool without `_async`.",
+                )
+            )
         # **A name outside the list is resolved before the timeout is bound**,
         # because whether the tool declares its own `timeout` is a fact about
         # its schema, and a tool this request did not carry has no schema here

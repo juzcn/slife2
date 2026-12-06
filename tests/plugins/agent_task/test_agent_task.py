@@ -1992,6 +1992,39 @@ async def test_a_task_has_no_cut_in_and_takes_nothing_from_the_maker(
     assert NOTHING_WAITING in str(tool.content), "the view carries the id footnote"
 
 
+async def test_async_is_refused_because_a_task_is_one_turn(
+    store: Store, window: Window, hub: Client
+) -> None:
+    """**A background result with no later turn to land in is refused.**
+
+    `check_async` is the agent server's tool, and the task's registry is another
+    process's — a backgrounded call would run here and no reader would ever
+    reach its result.  The prompt states the rule; this is the call's answer
+    when the model backgrounds one anyway, and the next iteration can run it
+    synchronously.
+    """
+    built = build(
+        tool_turn(
+            ToolCall(
+                id="c1",
+                name="tool_search",
+                arguments={"sentences": ["anything"], "_async": True},
+            )
+        ),
+        text_turn("done"),
+        hub=hub,
+        context=store,
+        window=window,
+    )
+    await start(built)
+    await settle(built)
+
+    text = str(tool_result(built.messages(), "tool_search").content)
+    assert text.startswith("Error:")
+    assert "one turn" in text and "_async" in text
+    assert window.handed and "done" in window.handed[-1]["text"]
+
+
 async def test_a_task_compacts_itself_at_the_threshold(
     store: Store, window: Window
 ) -> None:

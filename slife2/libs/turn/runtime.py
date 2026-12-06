@@ -1514,6 +1514,7 @@ class TurnRuntime:
         deliver: Deliver | None = None,
         compress: Compress | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
+        background: bool = True,
     ) -> AgentLoop:
         """Build the loop a turn runs in.
 
@@ -1547,6 +1548,9 @@ class TurnRuntime:
             # not be able to poll or cancel that call (`Task.scope`).  Taken
             # here, where the identity and the caller's home are both in hand.
             background_scope=conversation_key(*identity),
+            # A task passes False: it is one turn, and its background results
+            # would land in a registry no later turn of it can read.
+            background=background,
         )
 
     async def close(self) -> None:
