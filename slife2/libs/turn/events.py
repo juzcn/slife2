@@ -157,6 +157,12 @@ class ToolApprovalRequested:
     #: nothing), so the prompt is the only place a reader can see what it is
     #: they are being asked to allow.
     arguments: dict[str, Any] = field(default_factory=dict)
+    #: **The answer's key, and not the provider's call id.**  A provider's ids
+    #: are unique only within one response, so a delayed answer naming an id a
+    #: later call reused would decide a question its person never saw.  This
+    #: token is minted per request, the answer presents it, and the waiting
+    #: table is keyed by it.
+    request_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -190,6 +196,8 @@ class SurfaceRequested:
     call_id: str
     name: str
     surface: dict[str, Any] = field(default_factory=dict)
+    #: The answer's key, for `ToolApprovalRequested.request_id`'s reason.
+    request_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -375,10 +383,13 @@ def encode(event: TurnEvent) -> str:
                     else {}
                 ),
             }
-        case ToolApprovalRequested(call_id=call_id, name=name, arguments=arguments):
+        case ToolApprovalRequested(
+            call_id=call_id, name=name, arguments=arguments, request_id=request_id
+        ):
             payload = {
                 "t": "tool_approval",
                 "id": call_id,
+                "r": request_id,
                 "name": name,
                 **({"args": arguments} if arguments else {}),
             }
@@ -393,10 +404,13 @@ def encode(event: TurnEvent) -> str:
                 **({"class": action_class} if action_class else {}),
                 **({"args": event.arguments} if event.arguments else {}),
             }
-        case SurfaceRequested(call_id=call_id, name=name, surface=surface):
+        case SurfaceRequested(
+            call_id=call_id, name=name, surface=surface, request_id=request_id
+        ):
             payload = {
                 "t": "surface",
                 "id": call_id,
+                "r": request_id,
                 "name": name,
                 "s": surface,
             }
@@ -529,7 +543,7 @@ def decode(message: str) -> TurnEvent | None:
                 iteration=int(payload.get("iteration") or 0),
                 max_iterations=int(payload.get("max_iterations") or 0),
             )
-        case "tool_approval" if _strings_ok(payload, "id", "name"):
+        case "tool_approval" if _strings_ok(payload, "id", "r", "name"):
             arguments = payload.get("args", {})
             if not isinstance(arguments, dict):
                 return None
@@ -537,6 +551,7 @@ def decode(message: str) -> TurnEvent | None:
                 call_id=payload["id"],
                 name=payload["name"],
                 arguments=arguments,
+                request_id=payload["r"],
             )
         case "approval_delegated" if _strings_ok(payload, "id", "name", "post"):
             arguments = payload.get("args", {})
@@ -552,7 +567,7 @@ def decode(message: str) -> TurnEvent | None:
                 action_class=action_class,
                 arguments=arguments,
             )
-        case "surface" if _strings_ok(payload, "id", "name"):
+        case "surface" if _strings_ok(payload, "id", "r", "name"):
             surface = payload.get("s")
             if not isinstance(surface, dict):
                 return None
@@ -560,6 +575,7 @@ def decode(message: str) -> TurnEvent | None:
                 call_id=payload["id"],
                 name=payload["name"],
                 surface=surface,
+                request_id=payload["r"],
             )
         case "tool_end" if (
             _strings_ok(payload, "id", "name", "d")

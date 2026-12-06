@@ -386,18 +386,21 @@ class Loop:
     #: `_context_rebuild`'s report**, computed from the rebuilt list after the
     #: selection — this one is the previous call's and is not.
     context_tokens: int = 0
-    #: The `_approve` calls this conversation is holding for an answer, by call
-    #: id.  On the loop because a turn is what fills and empties it, and the
-    #: answer arrives on a *different* call (`answer_approval`) that must not
-    #: wait for the lock the waiting turn is holding — so this is the one piece
-    #: of a loop's state that is read and written while its lock is held, and
-    #: that is why it is a dict of futures rather than a queue.
+    #: The `_approve` calls this conversation is holding for an answer, by the
+    #: **request token** minted when the question was asked.  Not by call id: a
+    #: provider's ids are unique only within one response, so a delayed answer
+    #: could otherwise decide a later call that reused the id.  On the loop
+    #: because a turn is what fills and empties it, and the answer arrives on a
+    #: *different* call (`answer_approval`) that must not wait for the lock the
+    #: waiting turn is holding — so this is the one piece of a loop's state that
+    #: is read and written while its lock is held, and that is why it is a dict
+    #: of futures rather than a queue.
     approvals: dict[str, asyncio.Future[bool]] = field(default_factory=dict)
-    #: The blocking surfaces this conversation is holding for an answer, by
-    #: call id — the same shape and the same lock rule as `approvals`: the
-    #: answer arrives on `answer_surface`, a different call from the one the
-    #: waiting turn is holding.  The value is the submitted action, or `None`
-    #: for a cancellation.
+    #: The blocking surfaces this conversation is holding for an answer, by the
+    #: same request token — the same shape and the same lock rule as
+    #: `approvals`: the answer arrives on `answer_surface`, a different call
+    #: from the one the waiting turn is holding.  The value is the submitted
+    #: action, or `None` for a cancellation.
     surfaces: dict[str, asyncio.Future[dict[str, Any] | None]] = field(
         default_factory=dict
     )

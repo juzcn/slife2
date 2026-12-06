@@ -235,7 +235,7 @@ class FakeAgentClient:
             raise self.switch_error
         return dict(self.switch_answer)
 
-    async def answer_approval(self, call_id: str, approved: bool) -> str:
+    async def answer_approval(self, request_id: str, approved: bool) -> str:
         """Answer the way the server does: the sentence is empty when taken.
 
         Empty means a waiting turn took it; a sentence means nothing was
@@ -243,19 +243,19 @@ class FakeAgentClient:
         """
         if not self.connected:
             raise ConnectionError("not connected")
-        self.answers.append((call_id, approved))
+        self.answers.append((request_id, approved))
         return ""
 
     async def answer_surface(
         self,
-        call_id: str,
+        request_id: str,
         action: dict[str, Any] | None,
         cancelled: bool = False,
     ) -> str:
         """Answer the way the server does: empty when a waiting turn took it."""
         if not self.connected:
             raise ConnectionError("not connected")
-        self.surface_answers.append((call_id, action, cancelled))
+        self.surface_answers.append((request_id, action, cancelled))
         return ""
 
     async def models(self) -> list[dict[str, Any]]:

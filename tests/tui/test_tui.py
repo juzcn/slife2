@@ -3612,7 +3612,7 @@ async def test_escape_cancels_and_stops_there() -> None:
 # --- the approval row ---------------------------------------------------------
 
 
-def asking(call_id: str = "call-1", name: str = "sensitive"):
+def asking(call_id: str = "call-1", name: str = "sensitive", request_id: str = "req-1"):
     """A scripted turn that puts one tool call to the person, then answers.
 
     The request arrives as a progress event and the answer cannot travel back on
@@ -3622,7 +3622,9 @@ def asking(call_id: str = "call-1", name: str = "sensitive"):
     """
 
     def respond(prompt: str, on_event):
-        on_event(ToolApprovalRequested(call_id, name, {"path": "/tmp/notes.md"}))
+        on_event(
+            ToolApprovalRequested(call_id, name, {"path": "/tmp/notes.md"}, request_id)
+        )
         return "done"
 
     return respond
@@ -3677,7 +3679,9 @@ async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> Non
     async def dies_parked(
         prompt: str, on_event, *, channel: str = "tui", images=None, receipt: str = ""
     ):
-        on_event(ToolApprovalRequested("call-1", "sensitive", {"path": "/tmp/x"}))
+        on_event(
+            ToolApprovalRequested("call-1", "sensitive", {"path": "/tmp/x"}, "req-1")
+        )
         # The row has to be mounted before the failure, or `_turn_over` drops
         # the request and there is no pending question to settle.  The pump
         # runs while this task yields, so this is a matter of turns rather than
@@ -3694,7 +3698,7 @@ async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> Non
         await submit(pilot, "do it")
         assert await settled(pilot, lambda: app._approval is None)
         assert await settled(pilot, lambda: bool(client.answers))
-        assert client.answers == [("call-1", False)]
+        assert client.answers == [("req-1", False)]
         assert "requests approval" not in shown(app)
 
 

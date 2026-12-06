@@ -27,6 +27,7 @@ import contextvars
 import json
 import logging
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Coroutine, ItemsView, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -1297,7 +1298,12 @@ class AgentCore:
             turn running — the call is what failed.
             """
             future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
-            loop.approvals[call.id] = future
+            # **Minted per request, because a call id is not unique over time.**
+            # A provider's ids restart with every response, so a delayed answer
+            # keyed by `call.id` could decide a later call that happens to reuse
+            # it.  The token travels on the event and comes back on the answer.
+            request_id = uuid.uuid4().hex
+            loop.approvals[request_id] = future
             try:
                 # **Emitted through the shared fault tolerance, not straight
                 # to the observer.**  `emit` exists so that a UI which
@@ -1315,7 +1321,9 @@ class AgentCore:
                 # refuses the call instead of parking the turn on it.
                 if not await emit(
                     observer,
-                    ToolApprovalRequested(call.id, call.name, call.arguments),
+                    ToolApprovalRequested(
+                        call.id, call.name, call.arguments, request_id
+                    ),
                 ):
                     logger.error(
                         "the approval request for %s (%s) could not be written "
@@ -1338,7 +1346,7 @@ class AgentCore:
                 )
                 return ApprovalVerdict(False)
             finally:
-                loop.approvals.pop(call.id, None)
+                loop.approvals.pop(request_id, None)
 
         async def ask(call: ToolCall, request: ApprovalRequest) -> ApprovalVerdict:
             """Answer one `_approve` request: the local window, or a post.
@@ -1424,11 +1432,14 @@ class AgentCore:
             future: asyncio.Future[dict[str, Any] | None] = (
                 asyncio.get_running_loop().create_future()
             )
-            loop.surfaces[call.id] = future
+            # The approval's rule, one layer up: the answer names the request,
+            # not the provider's reusable call id.
+            request_id = uuid.uuid4().hex
+            loop.surfaces[request_id] = future
             try:
                 if not await emit(
                     observer,
-                    SurfaceRequested(call.id, call.name, surface),
+                    SurfaceRequested(call.id, call.name, surface, request_id),
                 ):
                     logger.error(
                         "the surface for %s (%s) could not be written to the "
@@ -1457,7 +1468,7 @@ class AgentCore:
                     False,
                 )
             finally:
-                loop.surfaces.pop(call.id, None)
+                loop.surfaces.pop(request_id, None)
             if action is None:
                 return "The user cancelled the surface.", True
             return (
@@ -2932,7 +2943,7 @@ class AgentCore:
             raise ToolError(str(exc)) from exc
 
     async def answer_approval(
-        self, agent: str, call_id: str, approved: bool, subagent: str = ""
+        self, agent: str, request_id: str, approved: bool, subagent: str = ""
     ) -> dict[str, Any]:
         """Answer one `_approve` request, and say whether anything was waiting.
 
@@ -2959,7 +2970,8 @@ class AgentCore:
 
         Args:
             agent: The conversation the waiting turn belongs to.
-            call_id: The id from the `ToolApprovalRequested` that was drawn.
+            request_id: The `request_id` from the `ToolApprovalRequested` that
+                was drawn — not the tool call's id, which a provider may reuse.
             approved: True to let the call run, False to refuse it.
             subagent: The other half of the conversation's key.
 
@@ -2968,20 +2980,20 @@ class AgentCore:
             which is what to tell the reader when it did not.
         """
         loop = self.conversations.get(conversation_key(agent, subagent))
-        waiting = loop.approvals.get(call_id) if loop is not None else None
+        waiting = loop.approvals.get(request_id) if loop is not None else None
         if waiting is None or waiting.done():
             return {
                 "answered": False,
                 "text": (
-                    f"Nothing is waiting for an answer about {call_id!r}: the "
-                    f"call already ran, or that turn has ended."
+                    f"Nothing is waiting for an answer about {request_id!r}: "
+                    f"the request already ran, or that turn has ended."
                 ),
             }
         waiting.set_result(bool(approved))
         logger.info(
-            "tool_approval answered=%s call=%s %s",
+            "tool_approval answered=%s request=%s %s",
             bool(approved),
-            call_id,
+            request_id,
             describe((agent, subagent)),
         )
         return {"answered": True, "text": ""}
@@ -2989,7 +3001,7 @@ class AgentCore:
     async def answer_surface(
         self,
         agent: str,
-        call_id: str,
+        request_id: str,
         action: dict[str, Any] | None = None,
         cancelled: bool = False,
         subagent: str = "",
@@ -3009,7 +3021,8 @@ class AgentCore:
 
         Args:
             agent: The conversation the waiting turn belongs to.
-            call_id: The id from the `SurfaceRequested` that was drawn.
+            request_id: The `request_id` from the `SurfaceRequested` that was
+                drawn — not the tool call's id, which a provider may reuse.
             action: The submitted action, as the renderer resolved it.
             cancelled: True when the user dismissed the surface.
             subagent: The other half of the conversation's key.
@@ -3019,20 +3032,21 @@ class AgentCore:
             which is what to tell the reader when it did not.
         """
         loop = self.conversations.get(conversation_key(agent, subagent))
-        waiting = loop.surfaces.get(call_id) if loop is not None else None
+        waiting = loop.surfaces.get(request_id) if loop is not None else None
         if waiting is None or waiting.done():
             return {
                 "answered": False,
                 "text": (
-                    f"Nothing is waiting for a surface answer about {call_id!r}: "
-                    f"the call already ran, or that turn has ended."
+                    f"Nothing is waiting for a surface answer about "
+                    f"{request_id!r}: the request already ran, or that turn "
+                    f"has ended."
                 ),
             }
         waiting.set_result(None if cancelled else (action or {}))
         logger.info(
-            "surface answered=%s call=%s %s",
+            "surface answered=%s request=%s %s",
             not cancelled,
-            call_id,
+            request_id,
             describe((agent, subagent)),
         )
         return {"answered": True, "text": ""}

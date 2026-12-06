@@ -893,10 +893,12 @@ def window() -> tuple[SlifeApp, FakeAgentClient]:
 
 
 def surface_event(
-    wire: dict[str, Any] | None = None, call_id: str = "call-1"
+    wire: dict[str, Any] | None = None,
+    call_id: str = "call-1",
+    request_id: str = "req-1",
 ) -> SurfaceRequested:
     envelope = SurfaceEnvelope.from_wire(wire or form_wire())
-    return SurfaceRequested(call_id, "ui_surface", envelope.to_wire())
+    return SurfaceRequested(call_id, "ui_surface", envelope.to_wire(), request_id)
 
 
 async def test_the_window_sends_the_submitted_action_back() -> None:
@@ -919,8 +921,8 @@ async def test_the_window_sends_the_submitted_action_back() -> None:
             pilot, lambda: bool(client.surface_answers), "the answer never arrived"
         )
 
-    call_id, action, cancelled = client.surface_answers[0]
-    assert call_id == "call-1"
+    request_id, action, cancelled = client.surface_answers[0]
+    assert request_id == "req-1", "the answer names the request token"
     assert cancelled is False
     assert action["name"] == "saveProfile"
     assert action["context"] == {"name": "Ada Lovelace"}
@@ -939,8 +941,8 @@ async def test_the_window_sends_a_cancellation_back() -> None:
             pilot, lambda: bool(client.surface_answers), "the answer never arrived"
         )
 
-    call_id, action, cancelled = client.surface_answers[0]
-    assert (call_id, action, cancelled) == ("call-1", None, True)
+    request_id, action, cancelled = client.surface_answers[0]
+    assert (request_id, action, cancelled) == ("req-1", None, True)
 
 
 async def test_the_surface_is_docked_above_the_prompt() -> None:
@@ -1301,7 +1303,7 @@ async def test_a_second_surface_replaces_and_cancels_the_first() -> None:
             pilot, lambda: app._surface is not None, "the panel never opened"
         )
 
-        app._ask_surface(surface_event(call_id="call-2"))
+        app._ask_surface(surface_event(call_id="call-2", request_id="req-2"))
         await wait_for(
             pilot, lambda: bool(client.surface_answers), "the first was not cancelled"
         )
@@ -1314,5 +1316,5 @@ async def test_a_second_surface_replaces_and_cancels_the_first() -> None:
             if len(bodies) == 1:
                 break
         assert bodies and len(bodies) == 1, "the old form is gone, not stacked"
-        assert client.surface_answers[0] == ("call-1", None, True)
-        assert app._surface_call_id == "call-2"
+        assert client.surface_answers[0] == ("req-1", None, True)
+        assert app._surface_request_id == "req-2"

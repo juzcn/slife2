@@ -466,9 +466,9 @@ class SlifeApp(App[None]):
         #: the plan strip rather than a row in the transcript, and its submit
         #: ends the question with an action.
         self._surface: SurfacePanel | None = None
-        #: The tool call id the surface panel is answering, kept beside it so
+        #: The request token the surface panel is answering, kept beside it so
         #: the submit or cancellation knows which future to resolve.
-        self._surface_call_id: str | None = None
+        self._surface_request_id: str | None = None
         #: Set while a cancelled or failed turn's queued events are being
         #: flushed.  The turn is gone, so an approval among them has nobody left
         #: to answer it — `_apply` drops it rather than mounting the row.
@@ -1413,7 +1413,7 @@ class SlifeApp(App[None]):
                 return
             # **The turn is parked on this**, so it is answered off the message
             # pump rather than in it — see `_ask_approval`.
-            self._ask_approval(event.call_id, event.name, event.arguments)
+            self._ask_approval(event.request_id, event.name, event.arguments)
             return
         if isinstance(event, ApprovalDelegated):
             # **A wait with no answer here.**  The post decides; the call's
@@ -1907,7 +1907,9 @@ class SlifeApp(App[None]):
         finally:
             self._choosing = False
 
-    def _ask_approval(self, call_id: str, name: str, arguments: dict[str, Any]) -> None:
+    def _ask_approval(
+        self, request_id: str, name: str, arguments: dict[str, Any]
+    ) -> None:
         """Put one tool call to the person, and answer it off the message pump.
 
         **Sync, for the picker's reason** (`action_switch_model`): this runs
@@ -1931,7 +1933,7 @@ class SlifeApp(App[None]):
         self._approval_question = (name, dict(arguments), future)
         self._mount_approval()
         self.run_worker(
-            self._finish_approval(call_id, future),
+            self._finish_approval(request_id, future),
             group="approval",
             exit_on_error=False,
         )
@@ -1981,7 +1983,7 @@ class SlifeApp(App[None]):
         self._mount_approval()
 
     async def _finish_approval(
-        self, call_id: str, future: asyncio.Future[bool]
+        self, request_id: str, future: asyncio.Future[bool]
     ) -> None:
         """Send the answer back to the turn that is waiting.
 
@@ -2003,7 +2005,7 @@ class SlifeApp(App[None]):
         assert self._client is not None
         try:
             await self._require_connected()
-            answer = await self._client.answer_approval(call_id, approved)
+            answer = await self._client.answer_approval(request_id, approved)
         except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
             self._transcript.add_error(
                 t("approval_undelivered", err=exc), ends_turn=False
@@ -2158,7 +2160,7 @@ class SlifeApp(App[None]):
             envelope = SurfaceEnvelope.from_wire(event.surface)
         except ValueError as exc:
             self._transcript.add_note(f"A surface from the model was unreadable: {exc}")
-            self._surface_call_id = event.call_id
+            self._surface_request_id = event.request_id
             self._finish_surface(None)
             return
         factory = factory_for(envelope.kind)
@@ -2183,7 +2185,7 @@ class SlifeApp(App[None]):
             # old call is answered as cancelled and its form is closed and
             # disposed.
             self._finish_surface(None)
-        self._surface_call_id = event.call_id
+        self._surface_request_id = event.request_id
         self._surface = panel
         panel.show(
             envelope.title or t("surface_untitled", kind=envelope.kind), renderer
@@ -2204,27 +2206,27 @@ class SlifeApp(App[None]):
     def _finish_surface(self, action: dict[str, Any] | None) -> None:
         """Close the panel and send its action (or cancellation) to the turn."""
         panel, self._surface = self._surface, None
-        call_id = self._surface_call_id
-        self._surface_call_id = None
+        request_id = self._surface_request_id
+        self._surface_request_id = None
         if panel is not None:
             panel.close()
-        if call_id is None:
+        if request_id is None:
             return
         self.run_worker(
-            self._answer_surface(call_id, action),
+            self._answer_surface(request_id, action),
             group="surface",
             exit_on_error=False,
         )
 
     async def _answer_surface(
-        self, call_id: str, action: dict[str, Any] | None
+        self, request_id: str, action: dict[str, Any] | None
     ) -> None:
         """Deliver the surface's answer to the waiting turn."""
         assert self._client is not None
         try:
             await self._require_connected()
             answer = await self._client.answer_surface(
-                call_id, action, cancelled=action is None
+                request_id, action, cancelled=action is None
             )
         except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
             self._transcript.add_error(
@@ -2249,7 +2251,7 @@ class SlifeApp(App[None]):
         if panel is None:
             return
         if not answer:
-            self._surface_call_id = None
+            self._surface_request_id = None
         panel.close()
 
     def _apply_model(self, choice: ModelChoice) -> None:

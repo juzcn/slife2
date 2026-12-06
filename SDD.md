@@ -2540,6 +2540,12 @@ error: the turn may have ended a moment earlier. A refusal mounts no tool panel,
 because a panel that appeared and then said "denied" would tell a reader the tool
 ran.
 
+**The answer names the request, not the tool call.** The event carries a token
+minted when the question is asked; the answer presents it, and the waiting table
+is keyed by it. A provider's call ids are unique only within one response, so a
+delayed answer keyed by one could decide a later call that reused it. A blocking
+surface follows the same rule (`SurfaceRequested` token, `answer_surface`).
+
 **A request nobody was told about is a refusal, not a wait.** A progress event
 that cannot be written means no client saw the question, and a client that hears
 it and never answers is bounded by the approval deadline; both refuse the call
@@ -3269,7 +3275,6 @@ costs and with how the current code behaves.
 
 | Issue | Cost | Current behavior |
 |---|---|---|
-| Approval and surface answers are keyed by provider call id | A delayed answer can decide a different call that happens to reuse the id — the person's verdict is applied to a call they never saw, and the window reports it delivered. | The loop's approval table is keyed by `call.id`; the events carry no turn token, and ids are unique only within one provider response. |
 | `model_switch` can change the model mid-turn | A turn runs on a model its record, compaction window and image gate do not name. | The turn snapshots `loop.turn_model` before an await; `loop_for` reads `loop.model` after the switch, and `model_switch` does not take the loop lock. |
 | A cancellation during a turn's finish emits loses the folded answer | A folded sender gets `injected: true, text: ""` although the absorbing turn recorded an answer. | `run_turn` appends the answer, then awaits the final reports; a cancellation there raises before returning `TurnResult`, so the folded outcome has no result. |
 | An agent task's `_async` result is stranded | The task's model cannot read or cancel a background call it started. | The async registry is process-wide; the call is registered in the agent-task process while `check_async`/`cancel_async` are served by the agent server. The task prompt forbids the mode but does not refuse it. |

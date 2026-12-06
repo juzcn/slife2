@@ -226,8 +226,12 @@ class AgentClient(Protocol):
         """
         ...
 
-    async def answer_approval(self, call_id: str, approved: bool) -> str:
+    async def answer_approval(self, request_id: str, approved: bool) -> str:
         """Answer the `_approve` request a turn is waiting on, and say what happened.
+
+        **`request_id` is the token the event carried**, not the tool call's id:
+        a provider may reuse a call id in a later response, and a delayed answer
+        naming it must not decide a question its person never saw.
 
         **It is a call of its own because the turn's channel runs one way**: the
         request arrives as a progress notification (`ToolApprovalRequested`), and
@@ -246,11 +250,14 @@ class AgentClient(Protocol):
 
     async def answer_surface(
         self,
-        call_id: str,
+        request_id: str,
         action: dict[str, Any] | None,
         cancelled: bool = False,
     ) -> str:
         """Answer the blocking surface a turn is waiting on.
+
+        `request_id` is the token the `SurfaceRequested` carried, for
+        `answer_approval`'s reason.
 
         The same handshake and the same race semantics as `answer_approval`: the
         request arrives as a progress event (`SurfaceRequested`), the answer is
@@ -650,14 +657,14 @@ class MCPAgentClient(_MCPClient):
             raise _unreadable("return a subagent list", payload)
         return list(found)
 
-    async def answer_approval(self, call_id: str, approved: bool) -> str:
+    async def answer_approval(self, request_id: str, approved: bool) -> str:
         """Answer one `_approve` request.  See `AgentClient.answer_approval`."""
         result = await self._call_tool(
             "answer_approval",
             {
                 "agent": self._agent,
                 "subagent": self._subagent,
-                "call_id": call_id,
+                "request_id": request_id,
                 "approved": approved,
             },
         )
@@ -674,7 +681,7 @@ class MCPAgentClient(_MCPClient):
 
     async def answer_surface(
         self,
-        call_id: str,
+        request_id: str,
         action: dict[str, Any] | None,
         cancelled: bool = False,
     ) -> str:
@@ -684,7 +691,7 @@ class MCPAgentClient(_MCPClient):
             {
                 "agent": self._agent,
                 "subagent": self._subagent,
-                "call_id": call_id,
+                "request_id": request_id,
                 "action": action,
                 "cancelled": cancelled,
             },

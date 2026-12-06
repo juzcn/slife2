@@ -83,6 +83,7 @@ from slife2.libs.turn.context import (
 from slife2.libs.turn.events import (
     MessageCutIn,
     TextDelta,
+    ToolApprovalRequested,
     ToolCallFinished,
     ToolsCounted,
     TurnEvent,
@@ -3759,12 +3760,12 @@ async def test_max_iterations_comes_from_the_config(context, hub) -> None:
 
 
 async def send_with_progress(
-    server: FastMCP, prompt: str, handler, *, agent: str = DEFAULT_AGENT
+    server: FastMCP, prompt: str, handler, *, agent: str = DEFAULT_AGENT, **arguments
 ):
     async with Client(server) as client:
         return await client.call_tool(
             "send_message",
-            {"agent": agent, "prompt": prompt},
+            {"agent": agent, "prompt": prompt, **arguments},
             progress_handler=handler,
         )
 
@@ -4111,9 +4112,74 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
     async with Client(server) as client:
         answer = await client.call_tool(
             "answer_approval",
-            {"agent": DEFAULT_AGENT, "call_id": "c1", "approved": True},
+            {"agent": DEFAULT_AGENT, "request_id": "c1", "approved": True},
         )
     assert answer.data["answered"] is False, "a future was left waiting"
+
+
+@pytest.mark.asyncio
+async def test_an_approval_answer_names_the_request_not_the_reused_call_id(
+    context, hub
+) -> None:
+    """**A call id is not unique over time, so it is not the answer's key.**
+
+    The provider's ids restart with every response; an answer that names `c1`
+    may belong to a call from a turn that has ended, and it must not decide a
+    later question.  The request carries its own token, the window sends it
+    back, and the id alone answers nothing (SDD §10.3).
+    """
+    backend = FakeBackend(
+        ScriptedTurn(
+            result=StreamChatResult(
+                text="checking",
+                tool_calls=(
+                    ToolCall(id="c1", name="skill_list", arguments={"_approve": True}),
+                ),
+                stop_reason="tool_calls",
+            ),
+            chunks=[Chunk(text="checking")],
+        ),
+        text_turn("done"),
+    )
+    server = build_server(
+        config(), context_client=context, hub_client=hub, backend=backend
+    )
+    asked = asyncio.Event()
+    request_id = ""
+
+    async def on_progress(progress, total, message) -> None:
+        nonlocal request_id
+        event = decode(message or "")
+        if isinstance(event, ToolApprovalRequested):
+            request_id = event.request_id
+            asked.set()
+
+    sending = asyncio.create_task(
+        send_with_progress(server, "one", on_progress, watched=True)
+    )
+    try:
+        await asyncio.wait_for(asked.wait(), timeout=5)
+        assert request_id and request_id != "c1", (
+            "the request must carry a token of its own"
+        )
+        async with Client(server) as client:
+            late = await client.call_tool(
+                "answer_approval",
+                {"agent": DEFAULT_AGENT, "request_id": "c1", "approved": True},
+            )
+            assert late.data["answered"] is False, "the call id answered a request"
+            taken = await client.call_tool(
+                "answer_approval",
+                {"agent": DEFAULT_AGENT, "request_id": request_id, "approved": True},
+            )
+            assert taken.data["answered"] is True
+        turn = await asyncio.wait_for(sending, timeout=5)
+    finally:
+        sending.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sending
+
+    assert turn.data["text"] == "done"
 
 
 def _org_config():

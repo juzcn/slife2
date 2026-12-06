@@ -20,6 +20,7 @@ from slife2.libs.turn.events import (
     MessageCutIn,
     SurfaceRequested,
     TextDelta,
+    ToolApprovalRequested,
     ToolCallFinished,
     ToolCallStarted,
     ToolsCounted,
@@ -71,6 +72,15 @@ EVENTS = [
         call_id="c1",
         name="ui_surface",
         surface={"kind": "a2ui", "payload": {"title": "你好", "messages": []}},
+        request_id="r1",
+    ),
+    # The approval question carries the token its answer must present; the
+    # provider's call id is display only and may be reused later.
+    ToolApprovalRequested(
+        call_id="c1",
+        name="sensitive",
+        arguments={"path": "/tmp/notes.md"},
+        request_id="r2",
     ),
     ToolCallFinished(
         call_id="c1",

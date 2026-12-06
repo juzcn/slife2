@@ -124,11 +124,13 @@ async def open_a_watch(pilot, app, client: FakeAgentClient) -> None:
     )
 
 
-def asking(call_id: str = "call-1", name: str = "sensitive"):
+def asking(call_id: str = "call-1", name: str = "sensitive", request_id: str = "req-1"):
     """A turn that drops one approval request and then answers."""
 
     def respond(_prompt: str, on_event) -> str:
-        on_event(ToolApprovalRequested(call_id, name, {"path": "/tmp/notes.md"}))
+        on_event(
+            ToolApprovalRequested(call_id, name, {"path": "/tmp/notes.md"}, request_id)
+        )
         return "done"
 
     return respond
@@ -309,7 +311,7 @@ async def test_a_keypress_reaches_the_server_as_an_answer() -> None:
 
         assert app._approval is None
 
-    assert client.answers == [("call-1", True)]
+    assert client.answers == [("req-1", True)]
 
 
 async def test_the_answers_survive_the_focus_moving_to_the_prompt() -> None:
@@ -336,7 +338,7 @@ async def test_the_answers_survive_the_focus_moving_to_the_prompt() -> None:
 
         assert app._approval is None
 
-    assert client.answers == [("call-1", True)]
+    assert client.answers == [("req-1", True)]
     assert client.prompts == ["do it"], "and the answer went to the waiting call"
 
     # With nothing being asked, `y` and `n` are ordinary letters again.
@@ -376,7 +378,7 @@ async def test_escape_over_the_prompt_refuses_the_call_and_not_the_turn() -> Non
         assert app._approval is None
         assert app._interrupting is False, "the turn was not the thing Esc stopped"
 
-    assert client.answers == [("call-1", False)]
+    assert client.answers == [("req-1", False)]
 
 
 async def test_an_approval_flushed_after_its_turn_failed_does_not_mount_a_prompt() -> (
@@ -391,7 +393,9 @@ async def test_an_approval_flushed_after_its_turn_failed_does_not_mount_a_prompt
     """
 
     def asks_then_fails(_prompt: str, on_event) -> str:
-        on_event(ToolApprovalRequested("late", "sensitive", {"path": "/tmp/x"}))
+        on_event(
+            ToolApprovalRequested("late", "sensitive", {"path": "/tmp/x"}, "req-late")
+        )
         raise RuntimeError("the model call failed")
 
     app, _ = make_app(asks_then_fails)
@@ -437,7 +441,7 @@ async def test_an_approval_over_a_watch_screen_is_drawn_where_it_can_be_seen() -
         await pilot.press("y")
         await wait_for(pilot, lambda: app._approval is None, "the answer never left")
 
-    assert client.answers == [("call-1", True)]
+    assert client.answers == [("req-1", True)]
 
 
 async def test_escape_on_a_watch_denies_the_approval_it_shows() -> None:
@@ -478,7 +482,7 @@ async def test_escape_on_a_watch_denies_the_approval_it_shows() -> None:
             "the watch stayed after the answer",
         )
 
-    assert client.answers == [("call-1", False)]
+    assert client.answers == [("req-1", False)]
 
 
 async def test_a_pending_approval_comes_back_when_the_watch_closes() -> None:
@@ -521,7 +525,7 @@ async def test_a_pending_approval_comes_back_when_the_watch_closes() -> None:
         await pilot.press("y")
         await wait_for(pilot, lambda: app._approval is None, "the answer never left")
 
-    assert client.answers == [("call-1", True)]
+    assert client.answers == [("req-1", True)]
 
 
 async def test_ctrl_o_does_not_open_a_watch_over_a_pending_approval() -> None:
@@ -561,7 +565,7 @@ async def test_a_cancelled_turn_denies_the_prompt_it_was_holding() -> None:
 
         assert app._approval is None
 
-    assert client.answers == [("call-1", False)]
+    assert client.answers == [("req-1", False)]
 
 
 async def test_a_second_signature_waits_for_the_first() -> None:
