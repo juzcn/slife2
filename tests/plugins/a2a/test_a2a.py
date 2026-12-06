@@ -2123,7 +2123,7 @@ async def test_a_handler_bug_in_the_outbound_loop_is_logged_not_read_as_a_drop(
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
 
-    def bug(_msg: Any) -> None:
+    async def bug(_msg: Any) -> None:
         raise AttributeError("a body with no 'result' at all")
 
     monkeypatch.setattr(mesh, "_handle_message", bug)
@@ -5544,28 +5544,35 @@ def test_a_disband_is_owner_only_and_a_late_one_does_not_drop_a_new_group() -> N
     assert store.get(GROUP).gid == "g2"
 
 
-def test_group_events_are_read_only_on_the_members_own_topic() -> None:
+@pytest.mark.asyncio
+async def test_group_events_are_read_only_on_the_members_own_topic() -> None:
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     messages: list[dict[str, Any]] = []
     controls: list[dict[str, Any]] = []
-    mesh.on_group_message = messages.append
+
+    async def take(data: dict[str, Any]) -> None:
+        messages.append(data)
+
+    mesh.on_group_message = take
     mesh.on_group_control = controls.append
     payload = group_event()
 
-    mesh._handle_event(directed(payload, AGENT))
+    await mesh._handle_event(directed(payload, AGENT))
     assert len(messages) == 1
 
-    mesh._handle_event(directed(payload, PEER))
+    await mesh._handle_event(directed(payload, PEER))
     assert len(messages) == 1, "another member's directed topic is not ours"
 
-    mesh._handle_event(
+    await mesh._handle_event(
         FakeMessage(
             "a2a/v1/event/default/default/broadcast", json.dumps(payload).encode()
         )
     )
     assert len(messages) == 1, "a directed event is not a broadcast"
 
-    mesh._handle_event(directed(group_event(group_store.KIND_SET, text=""), AGENT))
+    await mesh._handle_event(
+        directed(group_event(group_store.KIND_SET, text=""), AGENT)
+    )
     assert len(controls) == 1
     assert len(messages) == 1, "a control is not a message"
 
@@ -5666,7 +5673,7 @@ async def test_a_group_message_carries_its_files_to_every_recipient() -> None:
 @pytest.mark.asyncio
 async def test_a_group_message_arrives_on_the_group_channel(window: Window) -> None:
     session = wired(window=window)
-    session.mesh._handle_event(directed(group_event(), AGENT))
+    await session.mesh._handle_event(directed(group_event(), AGENT))
     await drain_until_idle(session, window=window)
 
     handed = window.handed[-1]
@@ -5680,11 +5687,50 @@ async def test_a_group_message_arrives_on_the_group_channel(window: Window) -> N
 
 
 @pytest.mark.asyncio
+async def test_a_group_messages_files_are_stored_off_the_reader_thread(
+    window: Window, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**A group receive is disk work, and the reader also routes replies.**
+
+    The direct inbound path stores files through `to_thread`; a group message
+    carries the same parts with no task id, and decoding and fsyncing up to
+    8 files / 16 MB on the loop's own thread delays every reply and artifact
+    the reader is there for.
+    """
+    from slife2.plugins.a2a import parts as wire
+
+    session = wired(window=window)
+    threads: list[int] = []
+    real = wire.receive_files
+
+    def receiving(*args: Any, **kwargs: Any):
+        threads.append(threading.get_ident())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(wire, "receive_files", receiving)
+    payload = group_event()
+    payload["parts"] = [
+        {
+            "raw": base64.b64encode(b"hello").decode("ascii"),
+            "filename": "note.txt",
+            "mediaType": "text/plain",
+        }
+    ]
+
+    await session.mesh._handle_event(directed(payload, AGENT))
+    await drain_until_idle(session, window=window)
+
+    assert threads, "the files were never stored"
+    assert threads[0] != threading.get_ident(), "the write ran on the reader's thread"
+    assert "note.txt" in window.handed[-1]["text"]
+
+
+@pytest.mark.asyncio
 async def test_a_group_control_changes_the_store_and_starts_no_turn(
     window: Window,
 ) -> None:
     session = wired(window=window)
-    session.mesh._handle_event(
+    await session.mesh._handle_event(
         directed(group_event(group_store.KIND_SET, text=""), AGENT)
     )
     await drain_until_idle(session, window=window)
@@ -5700,7 +5746,7 @@ async def test_a_local_group_message_wears_subagent_group_from_the_maker(
     """The maker and a sibling both read `SubagentGroup`; the sender is `@`-named."""
     session = local_member(tmp_path, subagent="tester")
     payload = group_event(sender=AGENT, owner=AGENT, members=(AGENT, "tester"))
-    session.mesh._handle_event(directed(payload, "tester"))
+    await session.mesh._handle_event(directed(payload, "tester"))
     await drain_until_idle(session, agent=agent_server)
 
     turn = agent_server.turns[-1]
@@ -5726,7 +5772,7 @@ async def test_a_learned_group_is_saved_and_a_restart_reads_it(
             groups=group_store.GroupStore.load(path),
         )
         _wire(session)
-        session.mesh._handle_event(directed(group_event(), AGENT))
+        await session.mesh._handle_event(directed(group_event(), AGENT))
         await drain_until_idle(session, window=window)
 
         assert path.is_file()

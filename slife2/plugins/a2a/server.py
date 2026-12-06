@@ -1037,7 +1037,7 @@ def _wire(session: Session) -> None:
                 exc,
             )
 
-    def on_group_message(data: dict[str, Any]) -> None:
+    async def on_group_message(data: dict[str, Any]) -> None:
         """A group message: learn the roster, then hand the words to the turn.
 
         The store is updated before delivery, so a member that missed the
@@ -1045,6 +1045,11 @@ def _wire(session: Session) -> None:
         marker and channel use the validated wire names verbatim — `safe_name`
         would collapse whitespace and silently rename an identity the store and
         the roster both key by.
+
+        **The files are written on a thread.**  Decoding and fsyncing up to
+        8 files / 16 MB is disk work, and the reader this runs on also routes
+        replies and artifacts; the direct inbound path's `to_thread` is the
+        same rule (SDD §9.2, rule 23).
         """
         if session.groups.load_error:
             logger.error(
@@ -1070,7 +1075,8 @@ def _wire(session: Session) -> None:
             # **A group has no task id, so the sender names the batch.**  Every
             # recipient stores the same parts under the same digest, and the
             # delivered line names the paths this member can open.
-            received = wire.receive_files(
+            received = await asyncio.to_thread(
+                wire.receive_files,
                 session.root,
                 session.agent,
                 session.subagent,

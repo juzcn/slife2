@@ -951,6 +951,11 @@ def _error_summary(data: dict, fallback: str) -> str:
     return f"{reason} (error {code})"
 
 
+async def _no_group_message(data: dict[str, Any]) -> None:
+    """The no-op behind a mesh no plugin has wired a group handler onto."""
+    return None
+
+
 class A2AMesh:
     """Standard A2A mesh driver — inbound responder + thin outbound client.
 
@@ -1105,8 +1110,11 @@ class A2AMesh:
         # Group traffic: a message for the conversation, and a control that
         # only changes what this member knows.  Both carry the validated wire
         # payload as one dict — the plugin owns the group semantics
-        # (`slife2.plugins.a2a.groups`), the mesh owns the transport.
-        self.on_group_message = lambda data: None
+        # (`slife2.plugins.a2a.groups`), the mesh owns the transport.  A
+        # message is awaited because storing its files is disk work and that
+        # must hop off this loop's thread; a control has no files and stays a
+        # plain call.
+        self.on_group_message = _no_group_message
         self.on_group_control = lambda data: None
 
     # ── Connection ──────────────────────────────────────────────────────
@@ -1541,7 +1549,7 @@ class A2AMesh:
                     )
                     try:
                         async for msg in client.messages:
-                            self._handle_message(msg)
+                            await self._handle_message(msg)
                             if self._collision:
                                 # A twin announced our name while we were live.
                                 # Leave rather than fight it for the client id
@@ -1585,7 +1593,14 @@ class A2AMesh:
 
     # ── Inbound routing ─────────────────────────────────────────────────
 
-    def _handle_message(self, msg) -> None:
+    async def _handle_message(self, msg) -> None:
+        """Route one inbound message, awaiting what has to leave the loop.
+
+        A group message's files are decoded and fsynced on their own thread
+        (`on_group_message`), so this is a coroutine: the reader yields while
+        the bytes land instead of holding the loop every reply and artifact on
+        it also runs on (SDD §9.2, rule 23).
+        """
         try:
             category = msg.topic.value.split("/")[2]
         except IndexError:
@@ -1595,9 +1610,9 @@ class A2AMesh:
         elif category == "reply":
             self._handle_reply(msg)
         elif category == "event":
-            self._handle_event(msg)
+            await self._handle_event(msg)
 
-    def _handle_event(self, msg) -> None:
+    async def _handle_event(self, msg) -> None:
         """One fire-and-forget event: a broadcast, or group traffic to us.
 
         **The topic's final segment is the address.**  ``broadcast`` is
@@ -1633,7 +1648,7 @@ class A2AMesh:
             text = data.get("text")
             parts = data.get("parts")
             if (isinstance(text, str) and text) or (isinstance(parts, list) and parts):
-                self.on_group_message(data)
+                await self.on_group_message(data)
         elif kind in groups.GROUP_KINDS:
             self.on_group_control(data)
 

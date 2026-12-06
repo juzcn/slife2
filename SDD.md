@@ -2249,9 +2249,12 @@ Rules specific to this system:
     `attach_image` opens it.  The caps are 8 files, 8 MB each and 16 MB
     together (a remote broker's packet ceiling is the operator's); a part that
     is malformed, oversized or unwritable is named as not saved rather than
-    failing the message.  Group messages carry the same
-    parts in their event payload, with one `event_id` naming the batch for
-    every recipient.
+    failing the message.  **The store is disk work and runs off the loop's
+    thread** — a direct inbound batch through `to_thread`, and a group event's
+    awaited the same way, so the reader that also routes replies and artifacts
+    is not held while up to 16 MB is decoded and fsynced.  Group messages carry
+    the same parts in their event payload, with one `event_id` naming the batch
+    for every recipient.
 
 **Why directed topics.** Group traffic uses
 `event/{org}/{unit}/member:<name>`, one topic per recipient, subscribed by that
@@ -3292,7 +3295,6 @@ costs and with how the current code behaves.
 
 | Issue | Cost | Current behavior |
 |---|---|---|
-| A2A group files are received on the reader task | Decoding and fsyncing up to 8 files / 16 MB can delay that member's reply and artifact routing. | `on_group_message` calls `wire.receive_files` synchronously on the outbound reader; direct inbound files go through `to_thread`. |
 | A cabinet mirror is not fsynced before its rename | A crash between the rename and writeback can publish a zero-length or partial mirror, which is the document's only copy. Not reproduced. | `_write_mirror` uses `write_text` + `os.replace`; the shared `paths.stage`/`replace_file` pair is what flushes and fsyncs the durable cases. |
 
 ### 14.2 Deferred capabilities
