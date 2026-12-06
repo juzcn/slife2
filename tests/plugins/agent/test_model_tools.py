@@ -1014,6 +1014,60 @@ async def test_a_switch_does_not_change_the_running_turns_image_capability(
     assert attached["refused"] == []
 
 
+@pytest.mark.asyncio
+async def test_a_switch_before_the_turn_opens_does_not_move_its_backend(
+    isolated_runtime, monkeypatch
+) -> None:
+    """**The turn's backend and its record come from one snapshot.**
+
+    `run_turn_into` takes the model facts, then awaits (the attachment resolve)
+    before `loop_for` opens the backend.  A switch landing in that gap used to
+    give the turn the new backend while its record, compaction window and image
+    gate kept the old model — the turn ran on a model its own row did not name.
+    """
+    import threading
+
+    from slife2.libs.turn.runtime import TurnRuntime
+    from slife2.plugins.agent import core as core_module
+
+    started = threading.Event()
+    release = threading.Event()
+    real_resolve = core_module.attachments.resolve
+
+    def paused_resolve(sources, **kwargs):
+        started.set()
+        assert release.wait(5), "the test never released the turn"
+        return real_resolve(sources, **kwargs)
+
+    monkeypatch.setattr(core_module.attachments, "resolve", paused_resolve)
+    references: list[str] = []
+    real_make_loop = TurnRuntime.make_loop
+
+    async def record(self, identity, model, *args, **kwargs):
+        references.append(model.reference)
+        return await real_make_loop(self, identity, model, *args, **kwargs)
+
+    monkeypatch.setattr(TurnRuntime, "make_loop", record)
+
+    backend = FakeBackend(text_turn("done"))
+    async with answering_server(isolated_runtime, backend=backend) as server:
+        first = asyncio.create_task(send(server, "one"))
+        # Wait until the turn is parked between its snapshot and its backend.
+        for _ in range(500):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set(), "the turn never reached its await"
+        async with Client(server) as client:
+            switched = await ask(client, "model_switch", ref="local/small")
+        release.set()
+        result = await first
+
+    assert switched["moved"] == 1, "the switch landed before the backend opened"
+    assert references == ["local/big"], "the turn kept the backend it started on"
+    assert result.data["model"] == "local/big"
+
+
 # --- one process, several homes -----------------------------------------------
 
 

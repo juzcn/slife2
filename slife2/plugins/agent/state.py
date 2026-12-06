@@ -172,6 +172,26 @@ class PendingRecord:
     item: Pending
 
 
+@dataclass(frozen=True)
+class TurnModel:
+    """The model facts one turn is fixed to, taken before its first await.
+
+    **One snapshot, because `model_switch` moves them together and a turn must
+    not mix two models.**  The backend the turn calls, the window its
+    compaction is sized against and the images it may read are one answer to
+    "which model is this turn on"; read one fact before an await and another
+    after it, and the turn runs on one model while its record, budget and image
+    gate name another (SDD §5.5).
+    """
+
+    reference: str = ""
+    provider: str = ""
+    api: str = ""
+    model_id: str = ""
+    prompt_window: int = 0
+    accepts_images: bool = True
+
+
 @dataclass
 class Loop:
     """One conversation, and everything that makes it a thing.
@@ -356,16 +376,31 @@ class Loop:
     api: str = ""
     model_id: str = ""
     accepts_images: bool = True
-    #: **The turn's own copy of the three facts `model_switch` moves.**  A
-    #: switch is deliberately allowed mid-turn (it is the way out of a model
-    #: that stopped answering), and the turn keeps the model it started on —
-    #: `outcome.model` records it.  Its budget and its image capability have to
-    #: stay with that model too: sizing a compaction against the new window, or
-    #: refusing an image the old vision model could read, would be the switch
-    #: changing the terms of a turn it has not moved.  Set when the turn starts.
-    turn_prompt_window: int = 0
-    turn_accepts_images: bool = True
-    turn_model: str = ""
+    #: **The turn's own copy of every fact `model_switch` moves.**  A switch is
+    #: deliberately allowed mid-turn (it is the way out of a model that stopped
+    #: answering), and the turn keeps the model it started on — one snapshot,
+    #: taken before the turn's first await, so its backend, its record, its
+    #: compaction window and its image gate cannot come from two models.
+    turn: TurnModel = field(default_factory=TurnModel)
+
+    # The snapshot's fields under the names the turn's readers already use: a
+    # turn is what these describe, and reading them through the snapshot is
+    # what keeps the live model a fact about the *next* turn.
+    @property
+    def turn_model(self) -> str:
+        """The reference this turn started on."""
+        return self.turn.reference
+
+    @property
+    def turn_prompt_window(self) -> int:
+        """The prompt budget this turn was sized against."""
+        return self.turn.prompt_window
+
+    @property
+    def turn_accepts_images(self) -> bool:
+        """Whether the model this turn started on reads images."""
+        return self.turn.accepts_images
+
     #: The index in `messages` where this turn's opening sits.  **The record's
     #: slice, and the prefix rule's boundary**, and the reason it is a field
     #: rather than the local it used to be: `_context_rebuild` can replace the

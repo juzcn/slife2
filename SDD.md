@@ -1103,8 +1103,13 @@ the same way.
 The agent server owns one loop per conversation key, created on first use. The
 model, system prompt and iteration cap are **properties of that loop**, read when
 it is created; a turn snapshots them when it starts, so `model_switch` moves the
-conversation for its next turn, never the one in flight. Everything else — the
-tool list, the decision's parameters, the timeout — is re-read per call.
+conversation for its next turn, never the one in flight. **The model facts are
+one snapshot** — the reference, the three facts that reach the provider, the
+prompt window and the image capability — and the turn's backend, record,
+compaction window and image gate all read it, so a switch in the gap between the
+snapshot and the backend opening cannot split them across two models.
+Everything else — the tool list, the decision's parameters, the timeout — is
+re-read per call.
 
 Each turn, the context plugin answers one question: what will this turn run on?
 
@@ -3275,7 +3280,6 @@ costs and with how the current code behaves.
 
 | Issue | Cost | Current behavior |
 |---|---|---|
-| `model_switch` can change the model mid-turn | A turn runs on a model its record, compaction window and image gate do not name. | The turn snapshots `loop.turn_model` before an await; `loop_for` reads `loop.model` after the switch, and `model_switch` does not take the loop lock. |
 | A cancellation during a turn's finish emits loses the folded answer | A folded sender gets `injected: true, text: ""` although the absorbing turn recorded an answer. | `run_turn` appends the answer, then awaits the final reports; a cancellation there raises before returning `TurnResult`, so the folded outcome has no result. |
 | An agent task's `_async` result is stranded | The task's model cannot read or cancel a background call it started. | The async registry is process-wide; the call is registered in the agent-task process while `check_async`/`cancel_async` are served by the agent server. The task prompt forbids the mode but does not refuse it. |
 | A teardown after an acknowledgement says "never reached" | A peer that already has the task may be told it never arrived and invited to resend, duplicating work. | Every send with a live ladder loop ends as `UNREACHABLE`, including one whose reply has arrived (`delivered`); the server's marker reads “was never reached”. |

@@ -145,7 +145,7 @@ from slife2.libs.turn.watch import (
 from slife2.libs.turn.watchhub import Tap, WatchHub
 
 from .recording import Recorder
-from .state import Loop, Outcome, Pending, PendingRecord
+from .state import Loop, Outcome, Pending, PendingRecord, TurnModel
 
 logger = logging.getLogger(__name__)
 
@@ -700,9 +700,18 @@ class AgentCore:
         display to tell yet, and the refresh with it, so the catalogue's size
         follows the hub rather than a snapshot from boot (`registry`).
         """
+        # **The snapshot, not the live fields.**  `model_switch` may have run
+        # while this turn awaited something before reaching here; the turn
+        # keeps the backend it started on, and only the next turn reads the
+        # loop's current reference.
         return await self.runtime.make_loop(
             conversation_id,
-            ModelRef(loop.model, loop.provider, loop.api, loop.model_id),
+            ModelRef(
+                loop.turn.reference,
+                loop.turn.provider,
+                loop.turn.api,
+                loop.turn.model_id,
+            ),
             partial(self.registry, conversation_id),
             refresh=partial(self.registry, conversation_id, observer),
             # The conversation's own, taken from the config it started on
@@ -835,11 +844,16 @@ class AgentCore:
             accepts_images=settings.accepts_images,
             prompt_window=settings.prompt_window,
             # A direct read before the first turn sees the model this
-            # conversation was built on; `run_turn_into` refreshes them at
-            # every turn start.
-            turn_accepts_images=settings.accepts_images,
-            turn_prompt_window=settings.prompt_window,
-            turn_model=f"{name}/{settings.model}",
+            # conversation was built on; `run_turn_into` refreshes the whole
+            # snapshot at every turn start.
+            turn=TurnModel(
+                reference=f"{name}/{settings.model}",
+                provider=name,
+                api=provider.api,
+                model_id=settings.model,
+                prompt_window=settings.prompt_window,
+                accepts_images=settings.accepts_images,
+            ),
             max_iterations=live.agent.max_iterations,
             # The compaction threshold is a term of the conversation in the same
             # sense: an edit reaches the next conversation, not a turn already
@@ -1198,13 +1212,21 @@ class AgentCore:
         # under the running turn; the suffix from this index on is the turn's
         # own and is carried verbatim.
         loop.turn_opening = len(loop.messages)
-        # **The turn's model facts are taken at the same boundary.**  A
-        # `model_switch` arriving mid-turn moves the conversation for the next
-        # one (`model_switch`'s own rule); this turn keeps the model — and
-        # therefore the window and the image capability — it started on.
-        loop.turn_prompt_window = loop.prompt_window
-        loop.turn_accepts_images = loop.accepts_images
-        loop.turn_model = loop.model
+        # **The turn's model facts are taken at the same boundary, as one
+        # snapshot and before the first await below.**  A `model_switch`
+        # arriving mid-turn moves the conversation for the next one
+        # (`model_switch`'s own rule); this turn keeps the model — and
+        # therefore the backend, the window and the image capability — it
+        # started on.  Read field by field across an await, those facts could
+        # come from two models.
+        loop.turn = TurnModel(
+            reference=loop.model,
+            provider=loop.provider,
+            api=loop.api,
+            model_id=loop.model_id,
+            prompt_window=loop.prompt_window,
+            accepts_images=loop.accepts_images,
+        )
         # **The turn's view starts whole.**  A compaction is the turn's own: a
         # message it hid must not outlive it, and the next turn's rebuild is
         # what decides that turn's context.
@@ -1213,10 +1235,10 @@ class AgentCore:
         loop.rebuilt = False
         outcome.started_at = now()
         # **The model is taken here, and that is a turn boundary.**  `loop_for`
-        # below resolves the backend once for this turn, so this is what will
-        # answer it; a `model_switch` arriving mid-turn moves the conversation
-        # for the next one and must not rewrite what this one's record says.
-        outcome.model = loop.model
+        # below resolves the backend from this same snapshot, so the backend
+        # and the record name one model; a `model_switch` arriving mid-turn
+        # moves the conversation for the next one.
+        outcome.model = loop.turn.reference
         # **The caller's own sources are resolved here**, before the turn: the
         # message is built with its parts rather than having them injected later,
         # because there is no tool call to inject them — this is the route for a
