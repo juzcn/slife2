@@ -88,6 +88,7 @@ from slife2.libs.turn.events import (
     ToolsCounted,
     TurnEvent,
     TurnFinished,
+    UsageReported,
     decode,
 )
 from slife2.libs.turn.loop import DENIED
@@ -1560,6 +1561,61 @@ async def test_a_cancelled_turn_still_delivered_the_cut_in_it_folded(context) ->
     assert prompts_seen(backend, 2).count("tool:two") == 1, (
         "the cut-in appears in the conversation twice"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_cancellation_in_the_final_reports_keeps_the_folded_answer(
+    context,
+) -> None:
+    """**The answer was in the conversation before the cancellation landed.**
+
+    The absorbing turn appends its answer and then emits its closing reports; a
+    caller that cancels in those awaits stopped waiting, but the folded sender
+    did not — and the row holds the words.  It is told that answer rather than
+    `injected` with empty text, which claimed there was none to repeat.
+    """
+    backend = FakeBackend(
+        asks_for_a_tool(
+            delay=0.1  # timeouts: the value this test is built around, not a budget
+        ),  # timeouts: the value this test is built around, not a budget
+        text_turn("answered together"),
+    )
+    hub_client, server = wired(backend, context)
+    final_report = asyncio.Event()
+    reports = 0
+
+    async def on_progress(progress, total, message):
+        nonlocal reports
+        event = decode(message or "")
+        if isinstance(event, UsageReported):
+            reports += 1
+            if reports == 2:
+                final_report.set()
+                # Hold the closing report open until the caller is cancelled:
+                # the answer is already in the list and the result is held.
+                await asyncio.Event().wait()
+
+    async with hub_client:
+        async with Client(server) as first_client:
+            first = asyncio.create_task(
+                first_client.call_tool(
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": "one"},
+                    progress_handler=on_progress,
+                )
+            )
+            await wait_for_streams(backend)
+            second = asyncio.create_task(send(server, "two"))
+            # The fold happens at the boundary after the first stream.
+            await asyncio.sleep(0.05)
+            await asyncio.wait_for(final_report.wait(), 5)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            answer = await second
+
+    assert answer.data["injected"] is True
+    assert answer.data["text"] == "answered together"
 
 
 @pytest.mark.asyncio

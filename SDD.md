@@ -1087,8 +1087,11 @@ closing the turn the answer is still being streamed in. There is one queue: the
 agent server's inbox.
 
 **A message folded into a turn is delivered by it once its words are written.**
-If that turn then ends without an answer — cancelled or failed — the cut-in pair
-is still in its record, so its caller is answered as injected with no text.
+If that turn then ends without an answer — cancelled before its final answer, or
+failed — the cut-in pair is still in its record, so its caller is answered as
+injected with no text. A cancellation in the turn's closing reports is not that
+ending: the answer is already in the conversation and the loop holds its result,
+so the folded caller is given it even though the caller who cancelled is not.
 Running it again would put the same prompt in the conversation twice and have
 the model answer it twice. A take whose words were never written — the fit
 failed, the interruption landed before the append, or the call was cut before it
@@ -3280,7 +3283,6 @@ costs and with how the current code behaves.
 
 | Issue | Cost | Current behavior |
 |---|---|---|
-| A cancellation during a turn's finish emits loses the folded answer | A folded sender gets `injected: true, text: ""` although the absorbing turn recorded an answer. | `run_turn` appends the answer, then awaits the final reports; a cancellation there raises before returning `TurnResult`, so the folded outcome has no result. |
 | An agent task's `_async` result is stranded | The task's model cannot read or cancel a background call it started. | The async registry is process-wide; the call is registered in the agent-task process while `check_async`/`cancel_async` are served by the agent server. The task prompt forbids the mode but does not refuse it. |
 | A teardown after an acknowledgement says "never reached" | A peer that already has the task may be told it never arrived and invited to resend, duplicating work. | Every send with a live ladder loop ends as `UNREACHABLE`, including one whose reply has arrived (`delivered`); the server's marker reads “was never reached”. |
 | A kept image disagrees between the live list and the row | A later failed turn rewrites the live image to “not stored” while the row (and a restore) holds `[Image:key]`; the model loses the reattach address. | `keep_images` rewrites only the record copy; `attachments.drop` replaces every live `image_url` part on any failure. |

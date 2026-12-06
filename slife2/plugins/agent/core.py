@@ -1690,11 +1690,11 @@ class AgentCore:
                 # **What a folded message is owed, settled where the turn
                 # ends.**  A turn that produced a result has answered for
                 # everything it was handed, so each entry it took is given that
-                # answer and the caller waiting on it stops waiting.  A turn that
-                # produced *none* — the cancelled path above, or any failure —
-                # has answered nothing: the entries keep `result` as `None`, and
-                # their callers, who are already parked on the lock holding these
-                # same objects, run their own turns.
+                # answer and the caller waiting on it stops waiting.  A turn
+                # that produced *none* — a cancellation before its answer, or
+                # any failure — has answered nothing: the entries keep `result`
+                # as `None`, and their callers, who are already parked on the
+                # lock holding these same objects, run their own turns.
                 #
                 # The list is one turn's and is emptied either way.  A later
                 # turn answering for a message it never saw is the failure that
@@ -1705,7 +1705,20 @@ class AgentCore:
                 # a caller still parked on the lock must run its own turn rather
                 # than be handed an answer that is no longer in the conversation.
                 outcome.folded = list(loop.injected)
-                if outcome.result is not None:
+                # **A cancelled turn with its final answer in hand has still
+                # answered for what it took.**  The cancellation may have landed
+                # in the turn's closing reports, after the answer was appended
+                # to the conversation; the loop holds that result
+                # (`AgentLoop.result`), and the folded callers are owed it even
+                # though the caller who cancelled gets no reply.  Without this
+                # they were told `injected` with empty text while the row held
+                # the answer.
+                answered = (
+                    outcome.result
+                    if outcome.result is not None
+                    else (agent_loop.result if agent_loop is not None else None)
+                )
+                if answered is not None:
                     for folded in loop.injected:
                         # **Only a fold the record holds gets the answer.**  A
                         # take whose pair was never written is not in this
@@ -1715,7 +1728,7 @@ class AgentCore:
                         # that were; the others run their own turn.
                         if not folded.delivered:
                             continue
-                        folded.result = outcome.result
+                        folded.result = answered
                         # The absorbing turn's own record of what answered, and
                         # the model its folded callers are told — taken here
                         # because it is what `_reply` needs and because the loop

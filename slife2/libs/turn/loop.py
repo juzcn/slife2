@@ -293,6 +293,13 @@ class AgentLoop:
         #: place to forget one.
         self.usage = Usage()
         self.last_usage = Usage()
+        #: **The answer this turn completed, even if its last reports were
+        #: interrupted.**  Set the moment the final message is in the list and
+        #: before the closing events are emitted: a cancellation in those awaits
+        #: is a caller who stopped waiting, not a turn without an answer, and
+        #: the callers folded into it are owed the words the conversation now
+        #: holds (`slife2.plugins.agent.core` settles them from here).
+        self.result: TurnResult | None = None
 
     async def _retool(self) -> None:
         """Ask where the tools come from, before a model call.
@@ -425,6 +432,7 @@ class AgentLoop:
         # lands before its first call returns — the exact case they exist for.
         self.usage = Usage()
         self.last_usage = Usage()
+        self.result = None
         messages.append(Message(role="user", content=user))
 
         total_usage = Usage()
@@ -600,6 +608,19 @@ class AgentLoop:
                         "so the turn has no answer to show or record"
                     )
                 messages.append(answer)
+                # **The result is held before the reports are sent.**  The
+                # answer is already in the conversation, so a cancellation in
+                # either await below is a caller who stopped waiting — not a
+                # turn without an answer.  The folded senders parked behind this
+                # one read it from here (`slife2.plugins.agent.core`).
+                final = TurnResult(
+                    text=result.text,
+                    usage=total_usage,
+                    last_usage=last_usage,
+                    iterations=iteration,
+                    stop_reason=result.stop_reason or "stop",
+                )
+                self.result = final
                 # **The bar's context figure, once per model call.**  It is the
                 # last call's own size, and a turn that takes several calls grows
                 # with each; waiting for `TurnFinished` held the previous turn's
@@ -617,13 +638,7 @@ class AgentLoop:
                         stop_reason=result.stop_reason or "stop",
                     ),
                 )
-                return TurnResult(
-                    text=result.text,
-                    usage=total_usage,
-                    last_usage=last_usage,
-                    iterations=iteration,
-                    stop_reason=result.stop_reason or "stop",
-                )
+                return final
 
             # **The report goes out before the batch runs**, so the bar moves
             # when the call ended rather than when its tools have finished — a
@@ -764,6 +779,15 @@ class AgentLoop:
         # Only a capped turn ever gets here: with no cap the iterator does not
         # end, so the only way out of the loop is the return above.
         logger.warning("turn hit the %d-iteration limit", self._max_iterations)
+        final = TurnResult(
+            text=last_text,
+            usage=total_usage,
+            last_usage=last_usage,
+            iterations=self._max_iterations,
+            stop_reason="max_iterations",
+        )
+        # Held before the report, for the reason the ordinary ending gives.
+        self.result = final
         await emit(
             observer,
             TurnFinished(
@@ -774,13 +798,7 @@ class AgentLoop:
                 stop_reason="max_iterations",
             ),
         )
-        return TurnResult(
-            text=last_text,
-            usage=total_usage,
-            last_usage=last_usage,
-            iterations=self._max_iterations,
-            stop_reason="max_iterations",
-        )
+        return final
 
     async def _one(
         self,
