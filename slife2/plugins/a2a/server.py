@@ -772,6 +772,7 @@ def _wire(session: Session) -> None:
         outcome: str,
         peer: str,
         kind: str = "task",
+        acknowledged: bool = False,
     ) -> None:
         """Say what became of a send, in the send's own words.
 
@@ -779,9 +780,14 @@ def _wire(session: Session) -> None:
         `cancelled`, `failed` and `rejected` are verdicts the peer had;
         `input_required`/`auth_required` mean the task is paused and still open,
         so the line names the question and the tool that continues it;
-        `unreachable` is the requester's own failure — nobody answered.  A peer
-        that *answered* with a failure must not render as "completed": that is
-        the confident negative SDD Appendix C forbids.
+        `unreachable` is the requester's own failure — no verdict arrived.  A
+        peer that *answered* with a failure must not render as "completed": that
+        is the confident negative SDD Appendix C forbids.
+
+        `acknowledged` says a reply did arrive before the failure.  It only
+        changes an `unreachable` line's sentence: the peer has the request, and
+        telling the model it "was never reached" invited a second copy of work
+        the peer already held.
         """
         # **An approval's terminal is the parked call's answer, not a line.**
         # The requester registered this waiter before it published; resolving it
@@ -811,7 +817,26 @@ def _wire(session: Session) -> None:
         # may be hearing from its maker or from a sibling, and the two are
         # different senders (`sender_net`).
         words = sender_net(session, peer)
-        if outcome == mesh.UNREACHABLE:
+        if outcome == mesh.UNREACHABLE and acknowledged:
+            # **An acknowledged send is not a miss.**  The peer replied before
+            # the mesh went down, so it has the request; "was never reached"
+            # would invite a resend of work already in its hands.  The result
+            # really is lost with the routes the teardown dropped, so the
+            # outcome stays `UNREACHABLE` — only the sentence changes.
+            if kind == "message":
+                text = (
+                    f"{marker(words, peer, type='message')}"
+                    f"**{peer}** received your message before the A2A mesh went "
+                    f"down; a reply will not arrive here:\n\n{result}"
+                )
+            else:
+                text = (
+                    f"{marker(words, peer, corr_id or None, type='task_response')}"
+                    f"**{peer}** acknowledged this task before the A2A mesh went "
+                    f"down; it may still be running there, but no result will "
+                    f"arrive here (ID: `{corr_id}`):\n\n{result}"
+                )
+        elif outcome == mesh.UNREACHABLE:
             # **A send that never landed is told as itself.**  The mesh's
             # requester ladder ran out with no reply at all (`_deliver`), so
             # this is not the peer answering and must not be rendered as one:

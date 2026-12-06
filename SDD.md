@@ -2134,7 +2134,10 @@ Rules specific to this system:
     refused before it is published. The peer network has no authoritative
     roster, so its sends return `status: "unverified"`: the id means acceptance
     and publication, not receipt. A send that is never answered ends as an
-    `UNREACHABLE` notice.
+    `UNREACHABLE` notice. **A teardown tells an acknowledged send differently**:
+    when a reply arrived (`delivered`), the peer has the request, so the notice
+    says so and says not to send it again — the result is lost with the routes
+    the teardown drops, not the request.
 15. **A paused task is continued, not re-sent.** A continuation is a
     `SendMessage` with the same `Task.id` and `context_id` and a fresh
     correlation; the responder couples it to the next round. The retry ladder
@@ -3287,7 +3290,6 @@ costs and with how the current code behaves.
 
 | Issue | Cost | Current behavior |
 |---|---|---|
-| A teardown after an acknowledgement says "never reached" | A peer that already has the task may be told it never arrived and invited to resend, duplicating work. | Every send with a live ladder loop ends as `UNREACHABLE`, including one whose reply has arrived (`delivered`); the server's marker reads “was never reached”. |
 | A kept image disagrees between the live list and the row | A later failed turn rewrites the live image to “not stored” while the row (and a restore) holds `[Image:key]`; the model loses the reattach address. | `keep_images` rewrites only the record copy; `attachments.drop` replaces every live `image_url` part on any failure. |
 | A2A group files are received on the reader task | Decoding and fsyncing up to 8 files / 16 MB can delay that member's reply and artifact routing. | `on_group_message` calls `wire.receive_files` synchronously on the outbound reader; direct inbound files go through `to_thread`. |
 | A cabinet mirror is not fsynced before its rename | A crash between the rename and writeback can publish a zero-length or partial mirror, which is the document's only copy. Not reproduced. | `_write_mirror` uses `write_text` + `os.replace`; the shared `paths.stage`/`replace_file` pair is what flushes and fsyncs the durable cases. |

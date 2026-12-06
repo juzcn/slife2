@@ -1093,8 +1093,8 @@ class A2AMesh:
         self.on_inbound_task = (
             lambda source, content, task_id, kind="task", approval=None: None
         )
-        self.on_task_completion = lambda corr_id, result, outcome, peer, kind="task": (
-            None
+        self.on_task_completion = (
+            lambda corr_id, result, outcome, peer, kind="task", acknowledged=False: None
         )
         self.on_agent_change = lambda card, event: None
         # A peer's CancelTask, delivered to the agent: the model is told and
@@ -1383,28 +1383,41 @@ class A2AMesh:
         """Tell the conversation that *send*'s ladder ended with the mesh.
 
         `UNREACHABLE` and not one of the three peer verdicts, because no peer
-        said anything: this is the requester's failure, and rendering it as an
+        verdict arrived: this is the requester's failure, and rendering it as an
         answer is the confident negative `slife2.libs.turn.loop` would act on
-        instead of re-sending (SDD Appendix C).  The words do not claim what
-        cannot be known — the ladder had not run out, so whether the peer has the
-        message is exactly what is unknown.
+        instead of re-sending (SDD Appendix C).
+
+        **An acknowledged send is told as one.**  `delivered` says a reply
+        arrived — the peer has the request — so the notice says that and says
+        not to send it again; the old words ("not known whether the peer
+        received it… send it again") invited a second copy of work the peer was
+        already doing.  The *outcome* stays `UNREACHABLE` because the result
+        will not arrive: the teardown drops the routes a terminal would use.
 
         **The record is left alone, and that is `_deliver`'s rule rather than an
-        omission.**  No reply arrived, so the peer's real ending is unknown, and
-        a row marked `failed` would be a verdict this process has no business
-        giving (SDD Appendix C).  The correlation routes do go with the teardown, so a
-        terminal reply from a peer that did receive the message lands as
-        `a2a_reply_unknown_corr` — which is the second thing the notice says: the
-        sender has to send it again.
+        omission.**  No terminal arrived, so the peer's real ending is unknown,
+        and a row marked `failed` would be a verdict this process has no
+        business giving (SDD Appendix C).
         """
+        if send.delivered:
+            result = (
+                "the A2A mesh went down after the peer acknowledged this, so the "
+                "peer has it and may still be working on it — but its result "
+                "cannot arrive here. Do not send it again."
+            )
+        else:
+            result = (
+                "the A2A mesh went down while this was still being sent, so it "
+                "is not known whether the peer received it. Send it again if it "
+                "still matters."
+            )
         self.on_task_completion(
             send.task_id,
-            "the A2A mesh went down while this was still being sent, so it is "
-            "not known whether the peer received it. Send it again if it still "
-            "matters.",
+            result,
             UNREACHABLE,
             send.agent,
             "task" if send.record else "message",
+            send.delivered,
         )
 
     async def _run_responder(self) -> None:

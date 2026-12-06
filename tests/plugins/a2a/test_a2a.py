@@ -2039,6 +2039,37 @@ async def test_a_teardown_that_ends_a_send_tells_the_conversation(
     assert "mesh went down while this was still being sent" in text
 
 
+@pytest.mark.asyncio
+async def test_a_teardown_after_an_acknowledgement_does_not_say_never_reached(
+    window: Window,
+) -> None:
+    """**The peer already has the task; the notice must not invite a resend.**
+
+    A reply arrived before the teardown (a `working` frame sets `delivered`), so
+    whether the peer received the request is not unknown — it is known.  The
+    result is still lost with the routes the teardown drops, and that part is
+    said; what must not be said is "never reached… send it again", which
+    duplicates work the peer is already doing.
+    """
+    session = wired(window=window)
+    send = _OutboundSend(TASK, PEER, "session", "{}")
+    session.mesh._sends[send.task_id] = send
+    loop = asyncio.create_task(session.mesh._deliver(send))
+    send.loops.add(loop)
+    await asyncio.sleep(0)  # on the ladder, waiting out its first interval
+    send.delivered = True  # the acknowledgement that arrived while it waited
+
+    await session.mesh.disconnect()
+    await drain_until_idle(session, window=window)
+
+    text = window.handed[-1]["text"]
+    assert a2a_message_type(text, REMOTE) == "task_response"
+    assert f'"task_id": "{TASK}"' in text
+    assert "never reached" not in text, "the peer answered before the mesh went"
+    assert "acknowledged this task" in text
+    assert "Do not send it again" in text
+
+
 class _OneMessageBroker:
     """An `aiomqtt.Client` that hands over one message and then closes.
 
