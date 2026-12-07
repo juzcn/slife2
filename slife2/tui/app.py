@@ -272,11 +272,13 @@ def _windows_driver_class() -> type[Driver] | None:
     terminal out of the mode even when the process is killed before its
     shutdown path runs.
 
-    **Mouse reporting is button and wheel only.**  Textual also enables
-    `SET_ANY_EVENT_MOUSE` (1003), which reports every pointer move; a terminal
-    left in that mode after a hard kill floods the shell with motion escape
-    sequences.  `VT200_MOUSE` (1000) plus SGR encoding (1006) still delivers
-    the wheel and clicks, while a terminal left in it reports on an action
+    **Mouse reporting is a held button's motion, never every motion.**  Textual
+    also enables `SET_ANY_EVENT_MOUSE` (1003), which reports every pointer move;
+    a terminal left in that mode after a hard kill floods the shell with motion
+    escape sequences.  `BUTTON_EVENT_MOUSE` (1002) plus SGR encoding (1006)
+    still delivers the wheel, clicks and — unlike `VT200_MOUSE` (1000), press
+    and release alone — the motion a drag sends while its button is held, which
+    is what selecting text is.  A terminal left in it reports on an action
     rather than on every movement.
     """
     if sys.platform != "win32":
@@ -292,14 +294,14 @@ def _windows_driver_class() -> type[Driver] | None:
         def _enable_mouse_support(self) -> None:
             if not self._mouse:
                 return
-            self.write("\x1b[?1000h")  # press/release + wheel, not any motion
+            self.write("\x1b[?1002h")  # press/release + a held button's motion
             self.write("\x1b[?1006h")  # SGR encoding
             self.flush()
 
         def _disable_mouse_support(self) -> None:
             if not self._mouse:
                 return
-            self.write("\x1b[?1000l")
+            self.write("\x1b[?1002l")
             self.write("\x1b[?1006l")
             self.flush()
 

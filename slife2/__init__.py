@@ -1371,9 +1371,10 @@ def main(argv: list[str] | None = None) -> int:
                 # claim it was written into (`claim_agent` above), which the
                 # agent server renders into the system prompt.
                 # **Mouse reporting is on, but the Windows driver limits it
-                # to button and wheel events** (`1000`+`1006`, not the
-                # any-motion mode): a terminal left in it after a hard kill
-                # reports a click or a wheel, not every pointer move.
+                # to a held button's motion plus the wheel** (`1002`+`1006`,
+                # not the any-motion mode): a terminal left in it after a hard
+                # kill reports a click, a wheel or a drag, not every pointer
+                # move — and a drag is what selecting text is.
                 # PageUp/PageDown page the transcript too.
                 try:
                     app.run(headless=args.headless)

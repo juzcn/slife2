@@ -1100,8 +1100,8 @@ def test_headless_reaches_the_driver_and_the_claim(
     assert code == 0
     assert seen["ran"] is True, "the driver was not told to write nothing"
     assert seen["mouse"] is True, (
-        "mouse reporting is on; the Windows driver limits it to button and "
-        "wheel events rather than any-motion"
+        "mouse reporting is on; the Windows driver limits it to a held "
+        "button's motion and the wheel rather than any-motion"
     )
     assert "headless" not in seen, "the window is the same window"
     claim = seen["claim"]
