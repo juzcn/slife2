@@ -267,10 +267,10 @@ mcp:
 # OpenAPI documents exposed as tools; `spec` expands, `command` proxies.
 rest-api:
   github:
-    spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.yaml
+    spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
     base_url: https://api.github.com
     api_key: ${GITHUB_TOKEN}
-    description: GitHub REST API — manage repos, issues, PRs, users, and more.
+    description: GitHub REST API — manage repos, issues, PRs, users, and more. Spec is the JSON build (13 ms parse) rather than the 11 MB YAML (66 s parse), so startup stays inside the connect budget.
   mcp-registry:
     spec: https://registry.modelcontextprotocol.io/openapi.json
     base_url: https://registry.modelcontextprotocol.io
