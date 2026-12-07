@@ -296,6 +296,38 @@ def test_probe_dispatches_the_tui_channel(
     assert "agent=tb-1 task=agent-task:probe-1" in err
 
 
+def test_the_a2a_probe_runs_on_a_loop_aiomqtt_can_drive(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """**aiomqtt needs socket callbacks the Proactor loop lacks.**  It drives
+    paho through `loop.add_reader`/`loop.add_writer`; Windows' default loop
+    implements neither, so every request failed at the connection and the probe
+    timed out with `NotImplementedError` in its log.  The fake asks the loop the
+    real client will use for exactly that capability."""
+    import asyncio
+    import socket
+
+    from slife2.clients import a2a
+
+    async def fake_probe(config, agent, prompt, *, timeout):
+        loop = asyncio.get_running_loop()
+        read, write = socket.socketpair()
+        try:
+            loop.add_reader(read.fileno(), lambda: None)
+            loop.remove_reader(read.fileno())
+            loop.add_writer(write.fileno(), lambda: None)
+            loop.remove_writer(write.fileno())
+        finally:
+            read.close()
+            write.close()
+        return a2a.ProbeResult(text="42", task_id="task-1")
+
+    monkeypatch.setattr(a2a, "probe", fake_probe)
+
+    assert slife2._probe(default_config(), "do it", "tb-1", 30.0, None) == 0
+    assert capsys.readouterr().out == "42\n"
+
+
 def test_a_probe_with_no_prompt_is_a_usage_error() -> None:
     assert slife2._probe(default_config(), None, "slife2", None, None) == 2
 

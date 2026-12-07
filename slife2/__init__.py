@@ -1150,7 +1150,19 @@ def _probe(
         else:
             from slife2.clients.a2a import probe
 
-            result = asyncio.run(probe(config, agent, text, timeout=timeout))
+            # **The probe's loop needs socket callbacks.**  aiomqtt drives
+            # paho through `loop.add_reader`/`loop.add_writer`, and Windows'
+            # default Proactor loop implements neither: the connection's
+            # callbacks raised `NotImplementedError`, the request never left,
+            # and the probe timed out behind a wall of tracebacks.  The
+            # selector loop is the one that has both — the a2a plugin serves
+            # on it for the same reason — and the factory changes this run's
+            # loop only, not the process's policy (the TUI channel keeps the
+            # platform default).
+            factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+            result = asyncio.run(
+                probe(config, agent, text, timeout=timeout), loop_factory=factory
+            )
     except ProbeError as exc:
         print(f"slife2: probe failed: {exc}", file=sys.stderr)
         return 3
