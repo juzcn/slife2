@@ -383,6 +383,7 @@ class SlifeApp(App[None]):
         task_client_factory: Callable[[], AgentTaskClient] | None = None,
         task_watch_client_factory: Callable[[str], WatchClient] | None = None,
         servers_client_factory: Callable[[], ServersClient] | None = None,
+        initial_prompt: str | list[str] | None = None,
     ) -> None:
         # `App.__init__` takes no title, so it is assigned after the fact; the
         # attribute is reactive and the header picks it up.
@@ -403,6 +404,16 @@ class SlifeApp(App[None]):
         # (The address is *not* kept as an attribute: the client factory below
         # closes over the parameter.)
         self._agent = agent
+        #: The headless bench's prompts, oldest first.  One is submitted when
+        #: the window mounts; the next is submitted when the previous turn's
+        #: entry retires, so each prompt is its own turn (and its own row).
+        self._initial_prompts = (
+            []
+            if initial_prompt is None
+            else [initial_prompt]
+            if isinstance(initial_prompt, str)
+            else list(initial_prompt)
+        )
         self._model = model
         self._model_label = model_label or model
         #: The model's **prompt budget**, from its config, for the percentage in
@@ -686,6 +697,10 @@ class SlifeApp(App[None]):
         # connect rather than behind it: the bar can say what the tool servers
         # are doing while the window is still opening its conversation.
         self._start_servers_read()
+        # The run's `--prompt` goes through the same door as a person's typing:
+        # the app is mounted, the client exists, and `_send` waits for the
+        # connection the same way an ordinary prompt does.
+        self._next_initial_prompt()
 
     async def on_unmount(self) -> None:
         if self._control is not None:
@@ -1265,6 +1280,13 @@ class SlifeApp(App[None]):
             self._order.popleft()
         self._submissions.pop(ticket, None)
         self._held.pop(ticket, None)
+        # The next headless prompt is one turn, not a cut-in: it is submitted
+        # only after this entry's turn has fully retired.
+        self._next_initial_prompt()
+
+    def _next_initial_prompt(self) -> None:
+        if self._initial_prompts:
+            self.deliver(self._initial_prompts.pop(0), "tui")
 
     def _replay(self, ticket: int) -> None:
         """Apply the events that arrived before this submission's block opened."""
