@@ -414,6 +414,13 @@ class SlifeApp(App[None]):
             if isinstance(initial_prompt, str)
             else list(initial_prompt)
         )
+        #: **`--prompt` is test mode.**  The prompts are the window's first user
+        #: messages and are submitted one turn at a time; a test must not
+        #: inherit the previous conversation, and a normal headless channel
+        #: message would cut into a running turn.  The test mode therefore
+        #: skips the restore and submits the next prompt only after the
+        #: previous turn's entry retires.
+        self._test_mode = bool(self._initial_prompts)
         self._model = model
         self._model_label = model_label or model
         #: The model's **prompt budget**, from its config, for the percentage in
@@ -908,6 +915,11 @@ class SlifeApp(App[None]):
             self._connection_text = "connected"
         self._refresh_status()
         if self._connected:
+            # **A test window starts empty.**  `--prompt` is a test mode, and a
+            # test that restored an earlier conversation would not be measuring
+            # this one; the test's first prompt is the first user message.
+            if self._test_mode:
+                return self._connected
             # Here rather than in `on_mount`, because a window opened before the
             # servers were is the ordinary case on a cold start: the connect
             # this ends is the lazy retry, and that is the first moment there is
@@ -997,7 +1009,8 @@ class SlifeApp(App[None]):
         flag would stay "connected" to a server nothing is talking to.
         """
         if self._connected and self._client is not None and self._client.connected:
-            await self._restore()
+            if not self._test_mode:
+                await self._restore()
             return
         await self._connect()
 
