@@ -286,7 +286,7 @@ Options:
 | `--lang {en,zh}` | Set the window's language. Without the flag, it is detected from the operating system. |
 | `--json` | Print `status` as JSON (`ok`, `servers`, `brokers`; each row has its log path). |
 | `--force` | Stop the shared servers even when another client is using them. `down` only. |
-| `--prompt TEXT` | The task to ask a running agent. `probe` only. |
+| `--prompt TEXT [TEXT ...]` | One task for `probe`; one or more for `run`, which is a test mode: the headless window submits them in order, one turn each, then stays running. |
 | `--timeout SECONDS` | How long `probe` waits for the completed reply. Default: 3600. |
 | `--channel {a2a,tui}` | Which road a `probe` asks on: the A2A peer network (default), or an agent task's delivered answer. |
 | `--lines N`, `-n N` | How many log lines `logs` shows; `0` reads the whole log. Default: 50. |
@@ -300,6 +300,15 @@ client is live. `run` returns 2 when a server cannot start.
 
 `--headless` is the same window with no display, not a different kind of agent.
 The system prompt is told that nobody is watching.
+
+`run --headless --prompt '…'` is the test mode. The window starts empty (it
+does not restore an earlier conversation), submits each prompt as a user
+message, and runs them in order — one turn per prompt, the next submitted only
+after the previous turn ends, so a test's message never cuts into another
+test's turn. After the last prompt the window stays in the normal headless
+mode; it does not exit, because the last window to exit stops the shared
+servers. A test driver stops it explicitly (`slife2 down`, Ctrl+C, or killing
+the process).
 
 `slife2 probe --agent NAME --prompt '…'` asks a running agent — headless or an
 open window — one task. `--channel a2a` (the default) is a mock peer: it sends a
