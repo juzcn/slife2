@@ -3,7 +3,14 @@
 # checkout, and the project's own installer runs inside the image, exactly as it
 # does on macOS and Linux. The shipped slife2.yaml is used unchanged: this is
 # not a reduced bench configuration.
-FROM python:3.13-slim
+#
+# The default base supplies Python 3.13.  A task harness whose images are
+# older than the base (Debian 12's glibc cannot run a Debian 13 Python) builds
+# with --build-arg BASE_IMAGE=debian:12-slim; the installer then provides a
+# uv-managed standalone Python 3.13, whose glibc floor is low enough for those
+# task images.
+ARG BASE_IMAGE=python:3.13-slim
+FROM ${BASE_IMAGE}
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -42,6 +49,19 @@ ENV HOME=/home/slife2 \
 # The old `PYTHONPATH` placement is kept for the build; the venv copy is what a
 # task container's filesystem inherits, because a snapshot carries no `ENV`.
 COPY --chown=slife2:slife2 docker/sitecustomize.py /opt/slife2-bench/py/sitecustomize.py
+
+# Package indexes the build uses.  The defaults are the public ones; a build in
+# China passes the mirrors `docker/build-cn.sh` names, or the four
+# --build-arg values directly.  `scripts/install.sh` uses uv, pip, Node's own
+# dist server and npx; each program reads the variable named here.
+ARG UV_DEFAULT_INDEX=https://pypi.org/simple
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org
+ARG NODE_MIRROR=https://nodejs.org/dist
+ENV UV_DEFAULT_INDEX=$UV_DEFAULT_INDEX \
+    PIP_INDEX_URL=$PIP_INDEX_URL \
+    npm_config_registry=$NPM_CONFIG_REGISTRY \
+    NODE_MIRROR=$NODE_MIRROR
 
 # The project's installer: Python 3.13, the venv, the external programs the
 # shipped configuration names, and the credential hints. Running it is the

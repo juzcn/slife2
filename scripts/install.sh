@@ -356,6 +356,7 @@ requirements() {
 
 install_node() {
     local os arch sums line file sha tmp name version
+    local node_mirror="${NODE_MIRROR:-https://nodejs.org/dist}"
     case "$(uname -s)/$(uname -m)" in
         Linux/x86_64|Linux/amd64) os=linux; arch=x64 ;;
         Linux/aarch64|Linux/arm64) os=linux; arch=arm64 ;;
@@ -363,7 +364,7 @@ install_node() {
         Darwin/arm64) os=darwin; arch=arm64 ;;
         *) return 1 ;;
     esac
-    sums=$(curl_retry -sSL --max-time 60 https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt) || return 1
+    sums=$(curl_retry -sSL --max-time 60 "$node_mirror/latest-v24.x/SHASUMS256.txt") || return 1
     line=$(printf '%s\n' "$sums" | grep "node-v[0-9.]*-$os-$arch.tar.gz" | head -1)
     [ -n "$line" ] || return 1
     file=$(printf '%s' "$line" | awk '{print $2}')
@@ -371,7 +372,7 @@ install_node() {
     version=$(printf '%s' "$file" | sed -n 's/.*node-\(v[0-9.]*\)-.*/\1/p')
     tmp=$(mktemp -d) || return 1
     say "  downloading node $version"
-    fetch "$tmp/node.tgz" "https://nodejs.org/dist/latest-v24.x/$file" --progress-bar \
+    fetch "$tmp/node.tgz" "$node_mirror/latest-v24.x/$file" --progress-bar \
         || { rm -rf "$tmp"; return 1; }
     [ "$(hash_file "$tmp/node.tgz")" = "$sha" ] || { rm -rf "$tmp"; return 1; }
     rm -rf "$HOME/.local/lib/nodejs"

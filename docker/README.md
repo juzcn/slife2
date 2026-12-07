@@ -23,8 +23,44 @@ From the slife2 checkout:
 docker build -f docker/Dockerfile -t slife2:local .
 ```
 
+The Dockerfile uses the public package indexes by default. A build whose
+network reaches the mainland-China mirrors better passes them explicitly:
+
+```bash
+bash docker/build-cn.sh            # macOS, Linux, Git Bash
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File docker\build-cn.ps1   # Windows
+```
+
+Both scripts pass `--build-arg` values for PyPI (Tsinghua), npm and Node
+(npmmirror). `SLIFE2_IMAGE` changes the tag, and extra arguments go to
+`docker build`; the Dockerfile's four `ARG`s can also be overridden directly.
+
+### Portable runtime for older task images
+
+The default base is `python:3.13-slim`, which is Debian 13; its Python needs
+GLIBC 2.38, so a Debian 12 task image cannot run it. Building with
+`BASE_IMAGE=debian:12-slim` lets `scripts/install.sh` provide a uv-managed
+standalone Python 3.13, whose glibc floor is low enough for those task images.
+The Terminal-Bench full in-container mode mounts this image as
+`slife2:portable`:
+
+```bash
+bash docker/build-cn.sh --build-arg BASE_IMAGE=debian:12-slim -t slife2:portable
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File docker\build-cn.ps1 --build-arg BASE_IMAGE=debian:12-slim -t slife2:portable
+```
+
+The runtime is mounted into the task container at its image paths; the task
+image itself supplies the task's tools. Alpine/musl task images are outside
+this runtime's coverage.
+
 `.dockerignore` keeps the virtualenv, agent data and test caches out of the
-build context. The image is large (about 3 GB): it contains the full
+build context. The image is large (about 4.5 GB): it contains the full
 installer's programs, not a minimal agent.
 
 ## Run
