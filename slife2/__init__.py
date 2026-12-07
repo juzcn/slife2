@@ -237,12 +237,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--prompt",
-        nargs="+",
         default=None,
-        help=(
-            "one or more task messages: a probe asks one, a run submits them "
-            "in order as the headless window's user messages"
-        ),
+        help="the task to ask a running agent (probe only)",
     )
     parser.add_argument(
         "--timeout",
@@ -313,12 +309,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--agent only applies to `run` and `probe`")
     if args.force and args.command != "down":
         parser.error("--force only applies to `down`")
-    if args.prompt is not None and args.command not in ("run", "probe"):
-        parser.error("--prompt only applies to `run` and `probe`")
-    if args.command == "probe" and args.prompt is not None:
-        if len(args.prompt) != 1:
-            parser.error("--prompt takes exactly one task for `probe`")
-        args.prompt = args.prompt[0]
+    if args.prompt is not None and args.command != "probe":
+        parser.error("--prompt only applies to `probe`")
     if args.timeout is not None and args.command != "probe":
         parser.error("--timeout only applies to `probe`")
     if args.timeout is not None and args.timeout <= 0:
@@ -1357,9 +1349,6 @@ def main(argv: list[str] | None = None) -> int:
                     # hub's own `servers` answer, not a second account kept by
                     # the window.
                     servers_url=servers_url(config),
-                    # The headless bench's message: handed to the window after
-                    # it mounts, exactly where a person's typing goes.
-                    initial_prompt=args.prompt if args.command == _RUN else None,
                 )
                 # **The whole of `--headless`, and it is the window either
                 # way.**  Nothing is passed in and nothing above changes: the
