@@ -17,6 +17,7 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
+import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import (
     CALL_TOOL,
     FUNC_TOOL_UNLOAD,
@@ -34,7 +35,7 @@ from slife2.clients.toolclient import (
     unload_tools,
 )
 from slife2.libs.host.config import Config, ToolServerSettings, default_config
-from slife2.libs.host.paths import DATA_ENV_VAR
+from slife2.libs.host.paths import DATA_ENV_VAR, catalogue_db
 from slife2.libs.plugin.protocol import UnreadableAnswer
 from slife2.libs.turn.messages import ToolCall
 from slife2.libs.turn.tools import ToolAnswer, ToolRegistry
@@ -88,9 +89,13 @@ class FakeHub:
         self.refuse_load = refuse_load or set()
         self.loaded: list[str] = []
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        #: The patience each call was made with, in order.  `None` is the
+        #: fake's own signature default; the tests that read this pass one.
+        self.timeouts: list[float | None] = []
 
     async def call_tool(self, name: str, arguments: Any = None, **_: Any) -> Any:
         self.calls.append((name, arguments or {}))
+        self.timeouts.append(_.get("timeout"))
         if name == LIST_TOOLS:
             return answer(
                 self.junk
@@ -149,6 +154,38 @@ async def test_the_catalogue_s_size_is_read_beside_the_list() -> None:
     assert [tool.spec.name for tool in listed.tools] == ["fake__echo"]
     assert listed.total == 1
     assert hub.calls == [(LIST_TOOLS, {"wait": True})]
+
+
+@pytest.mark.asyncio
+async def test_the_ask_that_builds_a_home_gets_the_building_budget(
+    tmp_path, monkeypatch
+) -> None:
+    """A turn's ask is bounded by `work.hub` only once the catalogue exists.
+
+    **The ask that finds no file is the one that builds it.**  A home nobody
+    has asked about has no store in the hub, so this call pays the open — the
+    machine's whole held set seeded into the file and embedded — and that is
+    the cold work `work.catalogue` is sized for.  Bounded by `work.hub`
+    instead, a loaded machine can time the *turn* out before the build
+    finishes: `test_a_turn_summarize_call_annotates_the_turn_being_saved` did
+    exactly that on the Windows runner, 20 seconds in, before its first turn
+    had started.
+
+    Once the file is there the same ask is a round trip, and an asker that
+    states its own patience keeps it either way (`open_catalogue` does).
+    """
+    monkeypatch.setenv(DATA_ENV_VAR, str(tmp_path))
+    hub = FakeHub()
+
+    await remote_catalogue(hub)
+    assert hub.timeouts == [_T.timeouts.work.catalogue]
+
+    catalogue_db().write_bytes(b"")
+    await remote_catalogue(hub)
+    assert hub.timeouts[-1] == _T.timeouts.work.hub
+
+    await remote_catalogue(hub, timeout=7.0)
+    assert hub.timeouts[-1] == 7.0
 
 
 @pytest.mark.asyncio

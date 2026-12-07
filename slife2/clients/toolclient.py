@@ -54,6 +54,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import slife2.helpers.timeouts as _T
+from slife2.libs.host.paths import catalogue_db
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.plugin.protocol import tool_payload, unreadable
 from slife2.libs.turn.messages import ToolSpec
@@ -284,8 +285,14 @@ async def remote_catalogue(
 
     `timeout` is the asker's own patience, resolved at call time.  A turn takes
     `work.hub`; the start-up build takes `work.catalogue`, which is longer
-    because it is the cold path — see that value's comment.  `None` means
-    `work.hub`, so every existing caller keeps the budget it had.
+    because it is the cold path — see that value's comment.  `None` means "work
+    it out": `work.hub` once this home's catalogue file exists, and
+    `work.catalogue` while it does not.  The ask that finds no file is the one
+    that builds it — the hub opens the home's store on first use, seeding the
+    machine's whole held set and embedding it — so it pays the cold work, and
+    `work.hub` bounds an ask against a catalogue somebody already built.  The
+    file check is the hub's own layout (`slife2.libs.host.paths.catalogue_db`):
+    client and hub resolve the same home to the same file.
 
     `wait` is passed to the hub and decides whether *this* ask waits for the
     sources' declarations.  The start-up build does; a turn's list does not — it
@@ -301,11 +308,17 @@ async def remote_catalogue(
             turns a version mismatch into a model that has quietly lost its
             abilities.  `slife2 down` is the answer.
     """
+    if timeout is None:
+        timeout = (
+            _T.timeouts.work.hub
+            if catalogue_db().is_file()
+            else _T.timeouts.work.catalogue
+        )
     payload = tool_payload(
         await client.call_tool(
             LIST_TOOLS,
             {"wait": wait},
-            timeout=_T.timeouts.work.hub if timeout is None else timeout,
+            timeout=timeout,
         )
     )
     listed = payload.get("tools")
