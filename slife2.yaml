@@ -264,12 +264,16 @@ mcp:
       Authorization: Bearer ${GITEE_ACCESS_TOKEN}
     description: Gitee（码云）官方远程 MCP Server（https://api.gitee.com/mcp）— 仓库/Issue/PR/Release/通知/搜索，凭据经 GITEE_ACCESS_TOKEN 以 Bearer 注入。
 
-# OpenAPI documents exposed as tools; `spec` expands, `command` proxies.
+  # A working tree's own verbs, on this machine — the half `rest-api:` below
+  # cannot reach.  It takes no credential: git authenticates itself through the
+  # OS credential store, and this server has no `push`.
   git:
     command: uvx
     args:
       - mcp-server-git
     description: 本地 git 语义工具——status/diff/log/add/commit/branch/checkout 等，操作本机工作区（与 github REST 的远端语义互补）。
+
+# OpenAPI documents exposed as tools; `spec` expands, `command` proxies.
 rest-api:
   github:
     spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
