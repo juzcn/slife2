@@ -89,8 +89,8 @@ business. The answer is on stdout; the agent and task id are on stderr.
 
 `slife2 probe --channel agent-task` asks through an agent task, whose delivered
 `agent-task:<name>` message is the answer; `--channel tui` submits directly to
-the window and returns the turn it starts. The one-shot above runs the default
-A2A road.
+the window as a person's typing, and the next turn that ends after it is the
+answer. The one-shot above runs the default A2A road.
 
 **The retry ladder is the readiness wait.** A window joins the mesh a moment
 after `slife2 run` opens it (which is after every server is ensured and the

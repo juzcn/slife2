@@ -307,10 +307,12 @@ open window — one task. `--channel a2a` (the default) is a mock peer: it sends
 `task_response` is the answer; it requires a `peer_agent:` section. `--channel
 agent-task` asks through an agent task, and the task's delivered `agent-task:<name>`
 message is the answer — not the window's assistant text, which answers everything
-folded into its turn. `--channel tui` submits the message to the agent's window,
-and the assistant text of the turn it starts is the answer. All modes exit 0 on
-a completed answer, 2 on a usage error, and 3 when no completed answer comes
-back. The container's one-shot mode runs the default A2A road.
+folded into its turn. `--channel tui` submits the message to the agent's window
+exactly as a person's typing (`tui`), and the next turn that ends after the
+submission is the answer — the turn it started, or the running turn that folded
+it in. All modes exit 0 on a completed answer, 2 on a usage error, and 3 when no
+completed answer comes back. The container's one-shot mode runs the default A2A
+road.
 
 `--lang` affects the window only: labels, harness lines, panels, the model picker,
 the approval row, and the status bar. System prompts, tool schemas, and log lines

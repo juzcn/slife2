@@ -236,7 +236,7 @@ Commands:
 
 `--headless` 是同一个窗口去掉显示，不是另一种 agent。system prompt 会被告知没有人在看。
 
-`slife2 probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行该轮，模型的 `task_response` 就是回答；它需要 `peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这一轮的所有内容。`--channel tui` 把消息提交给 agent 的窗口，返回它开启的那一轮的 assistant 文本。三种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
+`slife2 probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行该轮，模型的 `task_response` 就是回答；它需要 `peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这一轮的所有内容。`--channel tui` 像人打字一样（`tui` channel）把消息提交给 agent 的窗口，提交后下一条结束的 turn 就是回答——它开启的那一轮，或把消息折入的正在运行的那一轮。三种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
 
 `--lang` 只影响窗口：标签、harness 行、面板、模型选择器、审批行和状态栏。system prompt、工具 schema 和日志行保持英文。外部文本按原语言透传。
 

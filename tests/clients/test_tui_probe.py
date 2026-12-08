@@ -1,8 +1,8 @@
-"""The TUI probe: a message typed into the window, and the turn it starts.
+"""The TUI probe: a message typed into the window, and the next turn it ends.
 
 The TUI server and the agent server are faked here; what is pinned is the
-probe's contract with them — submit on a channel of its own, and read the turn
-that carries that channel as the answer.
+probe's contract with them — submit on the window's own channel, take the mark
+before it, and answer with the first turn that ends after it.
 """
 
 from __future__ import annotations
@@ -12,12 +12,13 @@ import pytest
 from slife2.clients import tui
 from slife2.clients.a2a import ProbeError
 from slife2.libs.host.config import AGENT_SERVER_NAME, TUI_SERVER_NAME, default_config
+from slife2.libs.plugin.vocabulary import WINDOW_CHANNEL
 
 pytestmark = pytest.mark.unit
 
 
 class FakeWindow:
-    """The TUI server: records the submit, and the channel it was given."""
+    """The TUI server: records the submit, and can refuse it."""
 
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
@@ -31,35 +32,38 @@ class FakeWindow:
 
 
 class FakeAgent:
-    """The agent server: the stored turns this probe's read sees."""
+    """The agent server: the turns before the submit, and after it."""
 
-    def __init__(self, window: FakeWindow, turns) -> None:
+    def __init__(self, window: FakeWindow, before, after) -> None:
         self.window = window
-        self.turns = turns
+        self.before = before
+        self.after = after
 
     async def call_tool(self, name, arguments, **kwargs):
         assert name == tui.TRANSCRIPT
-        channel = self.window.calls[0][1]["channel"]
-        return {"turns": self.turns(channel)}
+        # The pre-submit read is the only one before the window was called.
+        return {"turns": self.after if self.window.calls else self.before}
 
 
-def install(monkeypatch, turns, *, error: Exception | None = None) -> FakeWindow:
+def install(
+    monkeypatch, before, after, *, error: Exception | None = None
+) -> FakeWindow:
     window = FakeWindow(error)
-    agent = FakeAgent(window, turns)
+    agent = FakeAgent(window, before, after)
     config = default_config()
 
     async def fake_open(url, *, name="", fallback_tool="", timeout=None):
         # **The probe proves which server it reached**, like every other hop;
         # an empty name skips the identity check and would believe a stranger
         # on a stale port (SDD §3.6).
-        if url == config.server("tui").url:
-            assert name == TUI_SERVER_NAME
-            assert fallback_tool == tui.SUBMIT
-            return window
         if url == config.server("agent").url:
             assert name == AGENT_SERVER_NAME
             assert fallback_tool == tui.TRANSCRIPT
             return agent
+        if url == config.server("tui").url:
+            assert name == TUI_SERVER_NAME
+            assert fallback_tool == tui.SUBMIT
+            return window
         raise AssertionError(url)
 
     async def fake_close(client):
@@ -72,22 +76,22 @@ def install(monkeypatch, turns, *, error: Exception | None = None) -> FakeWindow
     return window
 
 
-def answering(channel: str) -> list[dict]:
-    return [
-        {
-            "turn_id": 7,
-            "channel": channel,
-            "messages": [
-                {"role": "user", "content": "do it"},
-                {"role": "assistant", "content": "the answer"},
-            ],
-        }
-    ]
+def a_turn(turn_id: int, answer: str) -> dict:
+    return {
+        "turn_id": turn_id,
+        "channel": WINDOW_CHANNEL,
+        "messages": [
+            {"role": "user", "content": "do it"},
+            {"role": "assistant", "content": answer},
+        ],
+    }
 
 
 @pytest.mark.asyncio
-async def test_the_probe_submits_and_returns_the_turn_it_started(monkeypatch) -> None:
-    window = install(monkeypatch, answering)
+async def test_the_probe_submits_as_the_person_and_returns_the_next_turn(
+    monkeypatch,
+) -> None:
+    window = install(monkeypatch, [], [a_turn(1, "the answer")])
 
     result = await tui.probe_tui(default_config(), "tb-1", "do it", timeout=5)
 
@@ -96,31 +100,42 @@ async def test_the_probe_submits_and_returns_the_turn_it_started(monkeypatch) ->
     assert arguments == {
         "agent": "tb-1",
         "text": "do it",
-        "channel": result.task_id,
+        "channel": WINDOW_CHANNEL,
     }
-    assert result.task_id.startswith(tui.PROBE_CHANNEL)
     assert result.text == "the answer"
+    assert result.task_id == "1"
 
 
 @pytest.mark.asyncio
-async def test_a_turn_from_another_channel_is_not_the_answer(monkeypatch) -> None:
-    """**The channel, not the assistant text, names the turn.**  A row from
-    another turn is somebody else's answer even when it is the only one."""
-    install(monkeypatch, lambda channel: answering("tui"))
+async def test_a_turn_that_ended_before_the_submit_is_not_the_answer(
+    monkeypatch,
+) -> None:
+    """The mark is read before the submit; an earlier turn is not the reply."""
+    install(
+        monkeypatch,
+        [a_turn(7, "the old answer")],
+        [a_turn(7, "the old answer"), a_turn(8, "the new answer")],
+    )
 
-    with pytest.raises(ProbeError, match="no answer"):
-        await tui.probe_tui(default_config(), "tb-1", "do it", timeout=0)
+    result = await tui.probe_tui(default_config(), "tb-1", "do it", timeout=5)
+
+    assert result.text == "the new answer"
+    assert result.task_id == "8"
 
 
 @pytest.mark.asyncio
 async def test_a_window_that_cannot_take_the_message_is_a_probe_failure(
     monkeypatch,
 ) -> None:
-    install(
-        monkeypatch,
-        answering,
-        error=RuntimeError("nobody is looking at tb-1's conversation"),
-    )
+    install(monkeypatch, [], [], error=RuntimeError("nobody is looking"))
 
     with pytest.raises(ProbeError, match="could not be reached"):
         await tui.probe_tui(default_config(), "tb-1", "do it", timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_no_new_turn_is_a_timeout(monkeypatch) -> None:
+    install(monkeypatch, [], [])
+
+    with pytest.raises(ProbeError, match="no answer"):
+        await tui.probe_tui(default_config(), "tb-1", "do it", timeout=0)

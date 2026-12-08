@@ -2663,14 +2663,15 @@ agent's name, and the model's `task_response` is the answer. The target's mode
 changes its prompt and approval handling, not the probe; its retry ladder is the
 readiness wait for a window that has not joined yet. `--channel agent-task` asks
 through an agent task (§9.3), and its delivered `agent-task:<name>` message is
-the answer. `--channel tui` submits the message to the agent's window and
-returns the assistant text of the turn it starts. The container's one-shot
-entrypoint runs the default A2A road.
+the answer. `--channel tui` submits the message to the agent's window exactly
+as a person's typing (`tui`), and the next stored turn that ends after the
+submission is the answer — the turn it started, or the running turn that folded
+it in. The container's one-shot entrypoint runs the default A2A road.
 
-**A turn is matched by the channel it started on.** The tui road submits on a
-channel of the probe's own, so the stored turn carrying that channel is the
-answer; the agent-task road reads its task's named delivered message, and the
-A2A road's `task_response` is the per-request completion.
+**The tui road is the window's own.** It submits on the window's channel and
+takes the first turn written after the pre-submit mark; the agent-task road
+reads its task's named delivered message, and the A2A road's `task_response` is
+the per-request completion.
 
 ### 10.6 Surfaces
 

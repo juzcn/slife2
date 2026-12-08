@@ -303,14 +303,14 @@ def test_probe_dispatches_the_tui_channel(
 
     async def fake_probe(config, agent, prompt, *, timeout):
         assert (agent, prompt, timeout) == ("tb-1", "do it", 30.0)
-        return tui.ProbeResult(text="the turn's answer", task_id="probe-1")
+        return tui.ProbeResult(text="the turn's answer", task_id="1")
 
     monkeypatch.setattr(tui, "probe_tui", fake_probe)
 
     assert slife2._probe(default_config(), "do it", "tb-1", 30.0, "tui") == 0
     out, err = capsys.readouterr()
     assert out == "the turn's answer\n"
-    assert "agent=tb-1 task=probe-1" in err
+    assert "agent=tb-1 task=1" in err
 
 
 def test_the_a2a_probe_runs_on_a_loop_aiomqtt_can_drive(
