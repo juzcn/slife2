@@ -288,7 +288,7 @@ Options:
 | `--force` | Stop the shared servers even when another client is using them. `down` only. |
 | `--prompt TEXT` | The task to ask a running agent. `probe` only. |
 | `--timeout SECONDS` | How long `probe` waits for the completed reply. Default: 3600. |
-| `--channel {a2a,tui}` | Which road a `probe` asks on: the A2A peer network (default), or an agent task's delivered answer. |
+| `--channel {a2a,agent-task}` | Which road a `probe` asks on: the A2A peer network (default), or an agent task's delivered answer. |
 | `--lines N`, `-n N` | How many log lines `logs` shows; `0` reads the whole log. Default: 50. |
 | `--all` | With `logs`, print every configured server's log under its own header. |
 | `--version` | Print the version and exit. |
@@ -305,7 +305,7 @@ The system prompt is told that nobody is watching.
 open window — one task. `--channel a2a` (the default) is a mock peer: it sends a
 `task_request` on the peer network, the target runs the turn, and the model's
 `task_response` is the answer; it requires a `peer_agent:` section. `--channel
-tui` asks through an agent task, and the task's delivered `agent-task:<name>`
+agent-task` asks through an agent task, and the task's delivered `agent-task:<name>`
 message is the answer — not the window's assistant text, which answers everything
 folded into its turn. Both modes exit 0 on a completed answer, 2 on a usage
 error, and 3 when no completed answer comes back. The container's one-shot mode

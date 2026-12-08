@@ -37,8 +37,8 @@ which is the lever for how it behaves.  `Ctrl+C` is the way out.
 
 `slife2 probe --prompt …` is that peer's half in a command: it asks a running
 agent one task over the peer network and prints the model's `task_response` —
-the one-shot path, without a window of its own. `--channel tui` asks through an
-agent task instead, and the task's delivered message is the answer.
+the one-shot path, without a window of its own. `--channel agent-task` asks
+through an agent task instead, and the task's delivered message is the answer.
 
 `--help` lists the options, and the flags may be written before or after the
 command.  `--data-dir` is the one worth knowing about on its own: it decides
@@ -252,7 +252,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--channel",
-        choices=("a2a", "tui"),
+        choices=("a2a", "agent-task"),
         default=None,
         help=(
             "which road a probe asks on: the A2A peer network, or an agent "
@@ -1121,10 +1121,10 @@ def _probe(
 
     **Two roads, one answer contract.**  `a2a` (the default) is a mock peer: a
     `task_request` on the peer network, answered by the model's own
-    `task_response`.  `tui` is an agent task: the task runs one turn of the
-    agent's own and its delivered `agent-task:<name>` message is the answer —
-    never the window's assistant text, which answers everything folded into the
-    turn.
+    `task_response`.  `agent-task` starts a task as the agent: it runs one turn
+    of the agent's own and its delivered `agent-task:<name>` message is the
+    answer — never the window's assistant text, which answers everything folded
+    into the turn.
     """
     import asyncio
 
@@ -1135,7 +1135,7 @@ def _probe(
         print("slife2: probe needs a prompt (`--prompt`)", file=sys.stderr)
         return 2
     try:
-        if channel == "tui":
+        if channel == "agent-task":
             from slife2.clients.tui import probe_tui
 
             result = asyncio.run(probe_tui(config, agent, text, timeout=timeout))

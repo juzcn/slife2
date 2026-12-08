@@ -2395,8 +2395,8 @@ the two leaves a `finished` task whose answer is in no store. Closing that gap
 needs a second acknowledgement after the record, which the hand-over design
 refuses: it is how one message becomes two turns.
 
-**A probe may start one too.** `slife2 probe --channel tui` starts a task as the
-target agent, waits for its state, and reads the delivered message;
+**A probe may start one too.** `slife2 probe --channel agent-task` starts a task
+as the target agent, waits for its state, and reads the delivered message;
 `agent_task_status` reports state and never the result.
 
 ### 9.4 Scheduled tasks
@@ -2661,15 +2661,15 @@ stops a headless run; the broker's last will publishes the offline card.
 default) is an A2A requester: one `task_request` to whichever window holds the
 agent's name, and the model's `task_response` is the answer. The target's mode
 changes its prompt and approval handling, not the probe; its retry ladder is the
-readiness wait for a window that has not joined yet. `--channel tui` asks through
-an agent task (§9.3), and its delivered `agent-task:<name>` message is the
-answer. The container's one-shot entrypoint runs the default A2A road.
+readiness wait for a window that has not joined yet. `--channel agent-task` asks
+through an agent task (§9.3), and its delivered `agent-task:<name>` message is
+the answer. The container's one-shot entrypoint runs the default A2A road.
 
 **A raw TUI submit is not the answer contract.** A channel's answer is the turn's
 answer to everything folded into that turn, so no assistant text can be
-attributed to one injected prompt. The TUI road therefore asks through a task's
-named delivered message, and the A2A road's `task_response` is the per-request
-completion.
+attributed to one injected prompt. The agent-task road therefore asks through a
+task's named delivered message, and the A2A road's `task_response` is the
+per-request completion.
 
 ### 10.6 Surfaces
 

@@ -279,20 +279,20 @@ def test_probe_prints_the_task_reply_and_names_the_task(
     assert "agent=tb-1 task=task-1" in err
 
 
-def test_probe_dispatches_the_tui_channel(
+def test_probe_dispatches_the_agent_task_channel(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from slife2.clients import tui
 
     async def fake_probe(config, agent, prompt, *, timeout):
         assert (agent, prompt, timeout) == ("tb-1", "do it", 30.0)
-        return tui.ProbeResult(text="tui answer", task_id="agent-task:probe-1")
+        return tui.ProbeResult(text="task answer", task_id="agent-task:probe-1")
 
     monkeypatch.setattr(tui, "probe_tui", fake_probe)
 
-    assert slife2._probe(default_config(), "do it", "tb-1", 30.0, "tui") == 0
+    assert slife2._probe(default_config(), "do it", "tb-1", 30.0, "agent-task") == 0
     out, err = capsys.readouterr()
-    assert out == "tui answer\n"
+    assert out == "task answer\n"
     assert "agent=tb-1 task=agent-task:probe-1" in err
 
 
@@ -352,7 +352,7 @@ def test_a_flag_for_another_command_is_a_usage_error() -> None:
         _parse_args(["run", "--timeout", "5"])
     assert exit_info.value.code == 2
     with pytest.raises(SystemExit) as exit_info:
-        _parse_args(["status", "--channel", "tui"])
+        _parse_args(["status", "--channel", "agent-task"])
     assert exit_info.value.code == 2
 
 
@@ -1023,7 +1023,10 @@ def test_a_subcommand_is_recognised_wherever_it_is_written() -> None:
     assert _parse_args(["probe", "--prompt", "hi"]).command == "probe"
     assert _parse_args(["probe", "--prompt", "hi"]).prompt == "hi"
     assert _parse_args(["probe", "--prompt", "hi", "--timeout", "5"]).timeout == 5.0
-    assert _parse_args(["probe", "--prompt", "hi", "--channel", "tui"]).channel == "tui"
+    assert (
+        _parse_args(["probe", "--prompt", "hi", "--channel", "agent-task"]).channel
+        == "agent-task"
+    )
     assert _parse_args(["probe", "--prompt", "hi"]).channel is None
 
 
