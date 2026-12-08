@@ -8,6 +8,7 @@ before it, and answer with the first turn that ends after it.
 from __future__ import annotations
 
 import pytest
+from fastmcp.exceptions import ToolError
 
 from slife2.clients import tui
 from slife2.clients.a2a import ProbeError
@@ -18,16 +19,22 @@ pytestmark = pytest.mark.unit
 
 
 class FakeWindow:
-    """The TUI server: records the submit, and can refuse it."""
+    """The TUI server: records submits, and can refuse the first ones."""
 
-    def __init__(self, error: Exception | None = None) -> None:
+    def __init__(self, error: Exception | None = None, refusals: int = 0) -> None:
         self.error = error
+        self.refusals = refusals
+        self.succeeded = False
         self.calls: list[tuple[str, dict]] = []
 
     async def call_tool(self, name, arguments, **kwargs):
         self.calls.append((name, arguments))
         if self.error is not None:
             raise self.error
+        if self.refusals:
+            self.refusals -= 1
+            raise ToolError("no window is showing tb-1's conversation")
+        self.succeeded = True
         return None
 
 
@@ -41,14 +48,19 @@ class FakeAgent:
 
     async def call_tool(self, name, arguments, **kwargs):
         assert name == tui.TRANSCRIPT
-        # The pre-submit read is the only one before the window was called.
-        return {"turns": self.after if self.window.calls else self.before}
+        # The pre-submit reads are the ones before a submit was accepted.
+        return {"turns": self.after if self.window.succeeded else self.before}
 
 
 def install(
-    monkeypatch, before, after, *, error: Exception | None = None
+    monkeypatch,
+    before,
+    after,
+    *,
+    error: Exception | None = None,
+    refusals: int = 0,
 ) -> FakeWindow:
-    window = FakeWindow(error)
+    window = FakeWindow(error, refusals)
     agent = FakeAgent(window, before, after)
     config = default_config()
 
@@ -121,6 +133,18 @@ async def test_a_turn_that_ended_before_the_submit_is_not_the_answer(
 
     assert result.text == "the new answer"
     assert result.task_id == "8"
+
+
+@pytest.mark.asyncio
+async def test_a_window_that_attaches_a_moment_late_is_retried(monkeypatch) -> None:
+    """A refusal proves nothing was written, so the submit is repeated."""
+    window = install(monkeypatch, [], [a_turn(1, "the answer")], refusals=1)
+
+    result = await tui.probe_tui(default_config(), "tb-1", "do it", timeout=10)
+
+    assert result.text == "the answer"
+    assert len(window.calls) == 2
+    assert window.succeeded
 
 
 @pytest.mark.asyncio

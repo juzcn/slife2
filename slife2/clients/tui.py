@@ -16,7 +16,12 @@ from slife2.helpers import timeouts as _T
 from slife2.libs.host.config import AGENT_SERVER_NAME, TUI_SERVER_NAME, Config
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.plugin.protocol import close_server, open_server, tool_payload
-from slife2.libs.plugin.vocabulary import SUBMIT, TRANSCRIPT, WINDOW_CHANNEL
+from slife2.libs.plugin.vocabulary import (
+    SUBMIT,
+    TRANSCRIPT,
+    WINDOW_CHANNEL,
+    refused,
+)
 from slife2.libs.store.db import message_text
 
 
@@ -96,19 +101,28 @@ async def probe_tui(
             return found
 
         # The last turn before the submission is the mark: the answer is the
-        # first stored turn after it.  Read here, immediately before the
-        # submit, so a turn that ended earlier is not taken for this probe's.
-        since = _last_turn(await turns())
-        try:
-            await window.call_tool(
-                SUBMIT,
-                {"agent": agent, "text": prompt, "channel": WINDOW_CHANNEL},
-                meta=meta,
-            )
-        except Exception as exc:  # noqa: BLE001 - the submit is the whole gate
-            raise ProbeError(
-                f"the window showing {agent!r} could not be reached: {exc}"
-            ) from exc
+        # first stored turn after it.  A refusal wrote nothing, so the mark is
+        # read again for a retry — a turn that ended while the window was
+        # starting is not this probe's.
+        since = 0
+        while True:
+            since = _last_turn(await turns())
+            try:
+                await window.call_tool(
+                    SUBMIT,
+                    {"agent": agent, "text": prompt, "channel": WINDOW_CHANNEL},
+                    meta=meta,
+                )
+                break
+            except Exception as exc:  # noqa: BLE001 - the refused/unknown split
+                if not refused(exc) or loop.time() >= deadline:
+                    raise ProbeError(
+                        f"the window showing {agent!r} could not be reached: {exc}"
+                    ) from exc
+                # **A window attaches a moment after its stack comes up.**  That
+                # refusal proves nothing was written, so it is the one submit
+                # worth repeating; the probe's timeout is the wait.
+                await asyncio.sleep(_T.timeouts.pacing.reconnect)
 
         while True:
             for turn in await turns():
