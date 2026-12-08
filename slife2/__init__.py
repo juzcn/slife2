@@ -38,7 +38,9 @@ which is the lever for how it behaves.  `Ctrl+C` is the way out.
 `slife2 probe --prompt …` is that peer's half in a command: it asks a running
 agent one task over the peer network and prints the model's `task_response` —
 the one-shot path, without a window of its own. `--channel agent-task` asks
-through an agent task instead, and the task's delivered message is the answer.
+through an agent task instead, and the task's delivered message is the answer;
+`--channel tui` types the message into the agent's window, and the turn it
+starts is the answer.
 
 `--help` lists the options, and the flags may be written before or after the
 command.  `--data-dir` is the one worth knowing about on its own: it decides
@@ -252,11 +254,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--channel",
-        choices=("a2a", "agent-task"),
+        choices=("a2a", "agent-task", "tui"),
         default=None,
         help=(
-            "which road a probe asks on: the A2A peer network, or an agent "
-            "task's delivered answer (probe only; default: a2a)"
+            "which road a probe asks on: the A2A peer network, an agent task's "
+            "delivered answer, or the window's own turn (probe only; default: a2a)"
         ),
     )
     parser.add_argument(
@@ -1119,12 +1121,13 @@ def _probe(
 ) -> int:
     """Ask a running agent one task, and print its terminal reply.
 
-    **Two roads, one answer contract.**  `a2a` (the default) is a mock peer: a
-    `task_request` on the peer network, answered by the model's own
+    **Three roads, one answer contract.**  `a2a` (the default) is a mock peer:
+    a `task_request` on the peer network, answered by the model's own
     `task_response`.  `agent-task` starts a task as the agent: it runs one turn
     of the agent's own and its delivered `agent-task:<name>` message is the
     answer — never the window's assistant text, which answers everything folded
-    into the turn.
+    into the turn.  `tui` types the message into the agent's window through the
+    TUI server, and the turn it starts is the answer.
     """
     import asyncio
 
@@ -1136,6 +1139,10 @@ def _probe(
         return 2
     try:
         if channel == "agent-task":
+            from slife2.clients.agent_task import probe_agent_task
+
+            result = asyncio.run(probe_agent_task(config, agent, text, timeout=timeout))
+        elif channel == "tui":
             from slife2.clients.tui import probe_tui
 
             result = asyncio.run(probe_tui(config, agent, text, timeout=timeout))

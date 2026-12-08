@@ -227,7 +227,7 @@ Commands:
 | `--force` | 即使另一个客户端正在使用，也停止共享 server。仅 `down`。 |
 | `--prompt TEXT` | 要询问运行中 agent 的任务。仅 `probe`。 |
 | `--timeout SECONDS` | `probe` 等待完整回答的时长。默认 3600。 |
-| `--channel {a2a,agent-task}` | `probe` 走哪条路询问：A2A peer 网络（默认），或 agent task 投递的回答。 |
+| `--channel {a2a,agent-task,tui}` | `probe` 走哪条路询问：A2A peer 网络（默认）、agent task 投递的回答，或窗口自己的一轮。 |
 | `--lines N`、`-n N` | `logs` 显示多少行日志；`0` 读取整个日志。默认 50。 |
 | `--all` | 配合 `logs` 使用，在每个已配置 server 自己的标题下打印其日志。 |
 | `--version` | 打印版本并退出。 |
@@ -236,7 +236,7 @@ Commands:
 
 `--headless` 是同一个窗口去掉显示，不是另一种 agent。system prompt 会被告知没有人在看。
 
-`slife2 probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行该轮，模型的 `task_response` 就是回答；它需要 `peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这一轮的所有内容。两种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
+`slife2 probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行该轮，模型的 `task_response` 就是回答；它需要 `peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这一轮的所有内容。`--channel tui` 把消息提交给 agent 的窗口，返回它开启的那一轮的 assistant 文本。三种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
 
 `--lang` 只影响窗口：标签、harness 行、面板、模型选择器、审批行和状态栏。system prompt、工具 schema 和日志行保持英文。外部文本按原语言透传。
 

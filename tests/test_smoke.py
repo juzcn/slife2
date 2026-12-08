@@ -282,18 +282,35 @@ def test_probe_prints_the_task_reply_and_names_the_task(
 def test_probe_dispatches_the_agent_task_channel(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from slife2.clients import tui
+    from slife2.clients import agent_task
 
     async def fake_probe(config, agent, prompt, *, timeout):
         assert (agent, prompt, timeout) == ("tb-1", "do it", 30.0)
-        return tui.ProbeResult(text="task answer", task_id="agent-task:probe-1")
+        return agent_task.ProbeResult(text="task answer", task_id="agent-task:probe-1")
 
-    monkeypatch.setattr(tui, "probe_tui", fake_probe)
+    monkeypatch.setattr(agent_task, "probe_agent_task", fake_probe)
 
     assert slife2._probe(default_config(), "do it", "tb-1", 30.0, "agent-task") == 0
     out, err = capsys.readouterr()
     assert out == "task answer\n"
     assert "agent=tb-1 task=agent-task:probe-1" in err
+
+
+def test_probe_dispatches_the_tui_channel(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from slife2.clients import tui
+
+    async def fake_probe(config, agent, prompt, *, timeout):
+        assert (agent, prompt, timeout) == ("tb-1", "do it", 30.0)
+        return tui.ProbeResult(text="the turn's answer", task_id="probe-1")
+
+    monkeypatch.setattr(tui, "probe_tui", fake_probe)
+
+    assert slife2._probe(default_config(), "do it", "tb-1", 30.0, "tui") == 0
+    out, err = capsys.readouterr()
+    assert out == "the turn's answer\n"
+    assert "agent=tb-1 task=probe-1" in err
 
 
 def test_the_a2a_probe_runs_on_a_loop_aiomqtt_can_drive(
@@ -1027,6 +1044,7 @@ def test_a_subcommand_is_recognised_wherever_it_is_written() -> None:
         _parse_args(["probe", "--prompt", "hi", "--channel", "agent-task"]).channel
         == "agent-task"
     )
+    assert _parse_args(["probe", "--prompt", "hi", "--channel", "tui"]).channel == "tui"
     assert _parse_args(["probe", "--prompt", "hi"]).channel is None
 
 

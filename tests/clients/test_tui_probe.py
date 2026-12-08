@@ -1,81 +1,64 @@
-"""The TUI probe: an agent task's delivered answer, not a turn's assistant text.
+"""The TUI probe: a message typed into the window, and the turn it starts.
 
-The agent-task server and the agent server are faked here; what is pinned is
-the probe's contract with them — start a uniquely named task as the target
-agent, wait for its state, and read the message whose marker names that task.
+The TUI server and the agent server are faked here; what is pinned is the
+probe's contract with them — submit on a channel of its own, and read the turn
+that carries that channel as the answer.
 """
 
 from __future__ import annotations
-
-import json
 
 import pytest
 
 from slife2.clients import tui
 from slife2.clients.a2a import ProbeError
-from slife2.libs.host.config import (
-    AGENT_SERVER_NAME,
-    AGENT_TASK_SERVER_NAME,
-    default_config,
-)
+from slife2.libs.host.config import AGENT_SERVER_NAME, TUI_SERVER_NAME, default_config
 
 pytestmark = pytest.mark.unit
 
 
-class FakeTask:
-    """The agent-task server: a task that starts running and then finishes."""
+class FakeWindow:
+    """The TUI server: records the submit, and the channel it was given."""
 
-    def __init__(self, status: str = "finished") -> None:
-        self.status = status
-        self.name: str | None = None
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
         self.calls: list[tuple[str, dict]] = []
 
     async def call_tool(self, name, arguments, **kwargs):
         self.calls.append((name, arguments))
-        if name == tui.START:
-            self.name = arguments["name"]
-            return {"task_id": f"agent-task:{self.name}", "status": "running"}
-        if name == tui.STATUS:
-            return {"task_id": f"agent-task:{self.name}", "status": self.status}
-        raise AssertionError(name)
+        if self.error is not None:
+            raise self.error
+        return None
 
 
 class FakeAgent:
-    """The agent server: the delivered task message, and nothing else."""
+    """The agent server: the stored turns this probe's read sees."""
 
-    def __init__(self, task: FakeTask, *, malformed: bool = False) -> None:
-        self.task = task
-        self.malformed = malformed
+    def __init__(self, window: FakeWindow, turns) -> None:
+        self.window = window
+        self.turns = turns
 
     async def call_tool(self, name, arguments, **kwargs):
         assert name == tui.TRANSCRIPT
-        report = json.dumps(
-            {"task_id": f"agent-task:{self.task.name}", "name": self.task.name}
-        )
-        marker = tui.MARKER_PREFIX + ('{"task_id": ' if self.malformed else report)
-        return {
-            "turns": [
-                {
-                    "turn_id": 1,
-                    "messages": [{"role": "user", "content": f"{marker}] the answer"}],
-                }
-            ]
-        }
+        channel = self.window.calls[0][1]["channel"]
+        return {"turns": self.turns(channel)}
 
 
-def install(monkeypatch, task: FakeTask, *, malformed: bool = False) -> FakeAgent:
-    agent = FakeAgent(task, malformed=malformed)
+def install(monkeypatch, turns, *, error: Exception | None = None) -> FakeWindow:
+    window = FakeWindow(error)
+    agent = FakeAgent(window, turns)
     config = default_config()
 
     async def fake_open(url, *, name="", fallback_tool="", timeout=None):
         # **The probe proves which server it reached**, like every other hop;
         # an empty name skips the identity check and would believe a stranger
         # on a stale port (SDD §3.6).
-        if url == config.server("agent-task").url:
-            assert name == AGENT_TASK_SERVER_NAME
-            return task
+        if url == config.server("tui").url:
+            assert name == TUI_SERVER_NAME
+            assert fallback_tool == tui.SUBMIT
+            return window
         if url == config.server("agent").url:
             assert name == AGENT_SERVER_NAME
+            assert fallback_tool == tui.TRANSCRIPT
             return agent
         raise AssertionError(url)
 
@@ -86,62 +69,58 @@ def install(monkeypatch, task: FakeTask, *, malformed: bool = False) -> FakeAgen
     monkeypatch.setattr(tui, "close_server", fake_close)
     monkeypatch.setattr(tui, "tool_payload", lambda result: result)
     monkeypatch.setattr(tui, "conversation_meta", lambda agent: {"agent": agent})
-    return agent
+    return window
 
 
-@pytest.mark.asyncio
-async def test_the_probe_returns_the_delivered_task_answer(monkeypatch) -> None:
-    task = FakeTask()
-    install(monkeypatch, task)
-
-    result = await tui.probe_tui(default_config(), "tb-1", "do it", timeout=5)
-
-    assert result.text == "the answer"
-    assert result.task_id == f"agent-task:{task.name}"
-    assert task.calls[0][0] == tui.START
-    assert task.calls[0][1] == {"name": task.name, "description": "do it"}
-    assert task.calls[1][0] == tui.STATUS
-
-
-@pytest.mark.asyncio
-async def test_a_failed_task_is_a_probe_failure(monkeypatch) -> None:
-    task = FakeTask(status="failed")
-    install(monkeypatch, task)
-
-    with pytest.raises(ProbeError, match="failed"):
-        await tui.probe_tui(default_config(), "tb-1", "do it", timeout=5)
-
-
-@pytest.mark.asyncio
-async def test_a_marker_that_will_not_parse_is_not_reported_as_undelivered(
-    monkeypatch,
-) -> None:
-    """**A result that cannot be read is not a result that never arrived.**
-
-    The probe used to skip a malformed marker and then blame the window.  The
-    marker is a delivery; what failed is reading it, and the error says so.
-    """
-    task = FakeTask()
-    install(monkeypatch, task, malformed=True)
-
-    with pytest.raises(ProbeError, match="could not be read"):
-        await tui.probe_tui(default_config(), "tb-1", "do it", timeout=0)
-
-
-def test_the_marker_is_matched_by_its_task_id() -> None:
-    turns = [
+def answering(channel: str) -> list[dict]:
+    return [
         {
+            "turn_id": 7,
+            "channel": channel,
             "messages": [
-                {
-                    "content": (
-                        tui.MARKER_PREFIX
-                        + '{"task_id": "agent-task:probe-1", "name": "probe-1"}]'
-                        " the answer"
-                    )
-                }
-            ]
+                {"role": "user", "content": "do it"},
+                {"role": "assistant", "content": "the answer"},
+            ],
         }
     ]
 
-    assert tui._answer(turns, "agent-task:probe-1") == "the answer"
-    assert tui._answer(turns, "agent-task:another") is None
+
+@pytest.mark.asyncio
+async def test_the_probe_submits_and_returns_the_turn_it_started(monkeypatch) -> None:
+    window = install(monkeypatch, answering)
+
+    result = await tui.probe_tui(default_config(), "tb-1", "do it", timeout=5)
+
+    name, arguments = window.calls[0]
+    assert name == tui.SUBMIT
+    assert arguments == {
+        "agent": "tb-1",
+        "text": "do it",
+        "channel": result.task_id,
+    }
+    assert result.task_id.startswith(tui.PROBE_CHANNEL)
+    assert result.text == "the answer"
+
+
+@pytest.mark.asyncio
+async def test_a_turn_from_another_channel_is_not_the_answer(monkeypatch) -> None:
+    """**The channel, not the assistant text, names the turn.**  A row from
+    another turn is somebody else's answer even when it is the only one."""
+    install(monkeypatch, lambda channel: answering("tui"))
+
+    with pytest.raises(ProbeError, match="no answer"):
+        await tui.probe_tui(default_config(), "tb-1", "do it", timeout=0)
+
+
+@pytest.mark.asyncio
+async def test_a_window_that_cannot_take_the_message_is_a_probe_failure(
+    monkeypatch,
+) -> None:
+    install(
+        monkeypatch,
+        answering,
+        error=RuntimeError("nobody is looking at tb-1's conversation"),
+    )
+
+    with pytest.raises(ProbeError, match="could not be reached"):
+        await tui.probe_tui(default_config(), "tb-1", "do it", timeout=5)

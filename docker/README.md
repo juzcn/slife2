@@ -87,9 +87,10 @@ is `slife2.clients.a2a`; the entrypoint's one-shot calls `slife2 probe --prompt
 is the task's terminal frame, and the window's progress frames are its own
 business. The answer is on stdout; the agent and task id are on stderr.
 
-`slife2 probe --channel agent-task` is the other road: it asks through an agent
-task, whose delivered `agent-task:<name>` message is the answer. The one-shot
-above runs the default A2A road.
+`slife2 probe --channel agent-task` asks through an agent task, whose delivered
+`agent-task:<name>` message is the answer; `--channel tui` submits directly to
+the window and returns the turn it starts. The one-shot above runs the default
+A2A road.
 
 **The retry ladder is the readiness wait.** A window joins the mesh a moment
 after `slife2 run` opens it (which is after every server is ensured and the

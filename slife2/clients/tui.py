@@ -1,107 +1,36 @@
-"""The TUI probe: one agent task, and the message it delivers.
+"""The TUI probe: a message typed into a window, and the turn it starts.
 
-**A window's turn has no answer of its own.**  A `submit` hands a message to the
-window and returns; the turn's assistant text answers everything folded into
-that turn, so no assistant text can be attributed to one probe.  The probe asks
-through an *agent task* instead: the task runs one turn of the agent's own (no
-inbox, no cut-ins), and its stop message is delivered to the conversation as an
-`agent-task:<name>` message wearing `[AgentTaskResult:{…}]`.  That named message
-is the answer.
-
-The task's opening template (`agent_task.j2`) already says nobody is waiting,
-nobody can answer a question, and the message sent when the task stops is the
-whole of what comes back — so the probe adds no prompt of its own.
+The message goes through the TUI server's `submit` — the door a person's typing
+uses — on a channel of this probe's own.  The window runs it as an ordinary
+turn, and the stored turn that carries that channel is the answer: its last
+assistant text, written when the turn ends.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
-import logging
 import uuid
 from typing import Any
 
 from slife2.clients.a2a import ProbeError, ProbeResult
 from slife2.helpers import timeouts as _T
-from slife2.libs.host.config import (
-    AGENT_SERVER_NAME,
-    AGENT_TASK_SERVER_NAME,
-    Config,
-)
+from slife2.libs.host.config import AGENT_SERVER_NAME, TUI_SERVER_NAME, Config
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.plugin.protocol import close_server, open_server, tool_payload
-from slife2.libs.plugin.vocabulary import (
-    AGENT_TASK_CANCEL,
-    AGENT_TASK_CHANNEL,
-    CANCELLED,
-    FAILED,
-    RUNNING,
-    TRANSCRIPT,
-    UNKNOWN,
-)
-from slife2.libs.plugin.vocabulary import (
-    AGENT_TASK_MARKER as MARKER_PREFIX,
-)
-from slife2.libs.plugin.vocabulary import (
-    AGENT_TASK_START as START,
-)
-from slife2.libs.plugin.vocabulary import (
-    AGENT_TASK_STATUS as STATUS,
-)
+from slife2.libs.plugin.vocabulary import SUBMIT, TRANSCRIPT
 from slife2.libs.store.db import message_text
 
-logger = logging.getLogger(__name__)
-
-#: The states in which a task has stopped without an answer to read.
-_ENDED = frozenset({FAILED, CANCELLED})
-
-
-def _answer(turns: list[dict[str, Any]], task_id: str) -> str | None:
-    """The answer *task_id* delivered, or None while it has not landed.
-
-    The marker's JSON is the task's report; the answer follows the closing
-    bracket.  Matching the report's `task_id` is what keeps this read from
-    returning another task's message — the reason the agent task is the TUI
-    probe's road at all.
-    """
-    decoder = json.JSONDecoder()
-    for turn in turns:
-        for message in turn.get("messages") or []:
-            text = message_text(message.get("content"))
-            if not text.startswith(MARKER_PREFIX):
-                continue
-            try:
-                report, end = decoder.raw_decode(text[len(MARKER_PREFIX) :])
-            except ValueError:
-                continue
-            if not isinstance(report, dict) or report.get("task_id") != task_id:
-                continue
-            rest = text[len(MARKER_PREFIX) + end :]
-            if rest.startswith("]"):
-                rest = rest[1:]
-            return rest.lstrip(" ")
-    return None
+#: The channel prefix this probe submits on.  Unique per probe, so the turn the
+#: message starts is named by the record rather than matched by its text.
+PROBE_CHANNEL = "probe-"
 
 
-def _unreadable_marker(turns: list[dict[str, Any]]) -> bool:
-    """Whether a result marker was delivered that this build cannot read.
-
-    **A marker that will not parse is not a marker that is absent.**  `_answer`
-    skips a malformed one, because it may belong to another task or to a newer
-    build; when no answer is found, this is what tells the probe's "not
-    delivered" verdict apart from "delivered, and unreadable".
-    """
-    decoder = json.JSONDecoder()
-    for turn in turns:
-        for message in turn.get("messages") or []:
-            text = message_text(message.get("content"))
-            if not text.startswith(MARKER_PREFIX):
-                continue
-            try:
-                decoder.raw_decode(text[len(MARKER_PREFIX) :])
-            except ValueError:
-                return True
-    return False
+def _turn_answer(turn: dict[str, Any]) -> str:
+    """The turn's last assistant text."""
+    for message in reversed(turn.get("messages") or []):
+        if isinstance(message, dict) and message.get("role") == "assistant":
+            return message_text(message.get("content"))
+    return ""
 
 
 async def probe_tui(
@@ -111,68 +40,37 @@ async def probe_tui(
     *,
     timeout: float | None = None,
 ) -> ProbeResult:
-    """Ask *agent* one task through the agent-task server, and return its answer.
-
-    The task is started as *agent* (`conversation_meta`), so it runs on that agent's
-    prompt, model, tools and context.  Its stop message is delivered to the
-    conversation by the agent-task plugin; this reads the delivered message,
-    never the turn's assistant text.
+    """Type *prompt* into *agent*'s window, and answer with the turn it starts.
 
     Raises:
-        ProbeError: the task server or agent server is unreachable, the task
-            ends failed/cancelled, or no delivered answer appears within
-            *timeout*.
+        ProbeError: no window is showing *agent*, the agent server is
+            unreachable, or no answer appears within *timeout*.
     """
     if timeout is None:
         timeout = _T.timeouts.deliver.probe
-    name = f"probe-{uuid.uuid4().hex[:12]}"
-    task_id = f"{AGENT_TASK_CHANNEL}:{name}"
+    channel = f"{PROBE_CHANNEL}{uuid.uuid4().hex[:12]}"
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     meta = conversation_meta(agent)
-    task_server = None
+    window = None
     agent_server = None
-    #: **A probe that gives up still owns the work it started.**  The agent-task
-    #: server deliberately outlives its callers, so a timeout left a full agent
-    #: turn running — and later delivering an unsolicited `agent-task:probe-…`
-    #: message into the conversation the probe had already reported failed.
-    #: This is cleared on the one exit that has an answer.
-    cancel_task = False
     try:
         try:
-            task_server = await open_server(
-                config.server("agent-task").url,
-                name=AGENT_TASK_SERVER_NAME,
-                fallback_tool=START,
+            window = await open_server(
+                config.server("tui").url,
+                name=TUI_SERVER_NAME,
+                fallback_tool=SUBMIT,
                 timeout=_T.timeouts.transport.window,
             )
-            tool_payload(
-                await task_server.call_tool(
-                    START, {"name": name, "description": prompt}, meta=meta
-                )
+            await window.call_tool(
+                SUBMIT,
+                {"agent": agent, "text": prompt, "channel": channel},
+                meta=meta,
             )
-            cancel_task = True
-        except Exception as exc:  # noqa: BLE001 - the start is the whole gate
-            raise ProbeError(f"the agent task could not be started: {exc}") from exc
-
-        while True:
-            try:
-                report = tool_payload(
-                    await task_server.call_tool(STATUS, {"name": name}, meta=meta)
-                )
-            except Exception as exc:  # noqa: BLE001 - the task's state is the gate
-                raise ProbeError(f"the task's state could not be read: {exc}") from exc
-            status = str(report.get("status") or UNKNOWN)
-            if status != RUNNING:
-                break
-            if loop.time() >= deadline:
-                raise ProbeError(
-                    f"the agent task {name!r} did not stop within {timeout:.0f}s"
-                )
-            await asyncio.sleep(_T.timeouts.pacing.probe_poll)
-
-        if status in _ENDED or status == UNKNOWN:
-            raise ProbeError(f"the agent task {name!r} ended {status}")
+        except Exception as exc:  # noqa: BLE001 - the submit is the whole gate
+            raise ProbeError(
+                f"the window showing {agent!r} could not be reached: {exc}"
+            ) from exc
 
         try:
             agent_server = await open_server(
@@ -196,34 +94,15 @@ async def probe_tui(
             turns = payload.get("turns")
             if not isinstance(turns, list):
                 raise ProbeError("the agent server answered with no turn list")
-            text = _answer(turns, task_id)
-            if text is not None:
-                cancel_task = False
-                return ProbeResult(text=text, task_id=task_id)
+            for turn in turns:
+                if not isinstance(turn, dict) or turn.get("channel") != channel:
+                    continue
+                return ProbeResult(text=_turn_answer(turn), task_id=channel)
             if loop.time() >= deadline:
-                if _unreadable_marker(turns):
-                    raise ProbeError(
-                        f"the agent task {name!r} finished, but a result marker "
-                        f"in {agent!r}'s transcript could not be read"
-                    )
-                raise ProbeError(
-                    f"the agent task {name!r} finished, but its answer was not "
-                    f"delivered to {agent!r} within {timeout:.0f}s "
-                    f"(is a window attached?)"
-                )
+                raise ProbeError(f"no answer from {agent!r} within {timeout:.0f}s")
             await asyncio.sleep(_T.timeouts.pacing.probe_poll)
     finally:
-        if cancel_task and task_server is not None:
-            try:
-                await task_server.call_tool(
-                    AGENT_TASK_CANCEL, {"name": name}, meta=meta
-                )
-            except Exception as exc:  # noqa: BLE001 - the probe already failed
-                # The failure being reported is the probe's; a cancel that could
-                # not be sent is a line in the log, not a second exception that
-                # hides the first.
-                logger.debug("the probe's agent task could not be cancelled: %s", exc)
         if agent_server is not None:
             await close_server(agent_server)
-        if task_server is not None:
-            await close_server(task_server)
+        if window is not None:
+            await close_server(window)

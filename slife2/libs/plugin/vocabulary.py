@@ -268,8 +268,9 @@ FORGET = "forget"
 # ═══════════════════════════════════════════════════════════════════════
 
 #: The read a window that has just opened makes of its conversation.  One read,
-#: two readers: the terminal's restore and the TUI probe
-#: (`slife2.clients.tui`), which is why the name is here rather than in either.
+#: several readers: the terminal's restore and both probes
+#: (`slife2.clients.tui`, `slife2.clients.agent_task`), which is why the name is
+#: here rather than in either.
 TRANSCRIPT = "transcript"
 
 
