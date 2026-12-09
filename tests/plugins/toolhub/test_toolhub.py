@@ -1693,6 +1693,10 @@ async def test_tool_search_unloaded_only_hides_what_the_list_already_holds() -> 
     async with Client(
         hub_for(connected={"fake": lambda settings: upstream_server()})
     ) as hub:
+        # The source is waited for first: a search does not wait for a plugin
+        # that is still connecting, so a loaded runner can search a catalogue
+        # without the row this test is about.
+        await wait_until_ready(hub, "fake")
         everything = await call(
             hub, "tool_search", {"keywords": ["echo"], "sentences": []}
         )
@@ -1727,6 +1731,10 @@ async def test_tool_list_pages_the_catalogue_and_names_each_row() -> None:
     async with Client(
         hub_for(connected={"fake": lambda settings: upstream_server()})
     ) as hub:
+        # The source is waited for first: a browse bounds its wait for one that
+        # is still connecting (`ready.list_settle`), and the page this test
+        # counts can otherwise be read before that source's rows have landed.
+        await wait_until_ready(hub, "fake")
         listed = await call(hub, "tool_list", {})
         ours = await call(hub, "tool_list", {"source": "toolhub"})
         source = await call(hub, "tool_list", {"source": "fake"})
@@ -1768,6 +1776,9 @@ async def test_tool_list_narrows_by_category_and_refuses_one_it_does_not_know() 
     async with Client(
         hub_for(connected={"fake": lambda settings: upstream_server()})
     ) as hub:
+        # The `mcp` page is the first read, so the source it counts is waited
+        # for: a browse does not hold its ask open for one still connecting.
+        await wait_until_ready(hub, "fake")
         mcp = await call(hub, "tool_list", {"category": "mcp"})
         plugins = await call(hub, "tool_list", {"category": "plugin"})
         unknown = await call(hub, "tool_list", {"category": "nonsense"})
@@ -1793,6 +1804,12 @@ async def test_tool_list_pages_by_offset_and_says_what_it_left_behind() -> None:
     async with Client(
         hub_for(connected={"fake": lambda settings: upstream_server()})
     ) as hub:
+        # The source is waited for first: a browse is an ask that bounds its
+        # wait for a plugin still connecting (`ready.list_settle`), so on a
+        # loaded runner the first page read a catalogue without the fake's
+        # rows — `total: 0` — and the second found the three the next ask
+        # merged.  The bound is the design; waiting is the test's.
+        await wait_until_ready(hub, "fake")
         first = json.loads(
             (await call(hub, "tool_list", {"source": "fake", "limit": 1}))["text"]
         )
