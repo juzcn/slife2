@@ -23,15 +23,16 @@ SLIFE2 把能力做成插件（plugin）。这是它自己的术语：插件是 
 
 ## 三、Job：代码写成的工具，也是确定性的 workflow
 
-在 home 的 `jobs/<name>.py` 里写一个 Python 函数，它就成为一个新工具 `job__<name>`；当这段代码按写下的顺序调用工具、模型和 Agent，它就是一个 workflow。SLIFE2 不为两者准备两套机制——**代码是唯一的形式，区别只在代码做了什么**。
+job 是 home 的 `jobs/<name>.py` 里的一个 Python 函数：它成为一个新工具 `job__<name>`；当这段代码按写定的顺序调用工具、模型和 Agent，它就是一个 workflow。SLIFE2 不为两者准备两套机制——**代码是唯一的形式，区别只在代码做了什么**。
 
-- **函数本身就是工具定义。** 文件 stem 与模块级函数同名，这个名字是 job 的名字，暴露为 `job__<name>`；docstring 是工具描述，类型注解生成参数 schema，没有额外的 manifest。`job_set` 在同一个调用里写入、加载并注册；无法加载的写入被拒绝并恢复上一版，坏文件保留为一条 `error` 行，`job_read` 能读出代码而不是让它从目录里消失。新工具在下一次 `tool_search` 就可被发现，不需要重启。
+- **函数就是工具定义。** 文件 stem 与模块级函数同名，job 以这个名字暴露为 `job__<name>`；docstring 是工具描述，类型注解生成参数 schema，没有额外的 manifest。
+- **写入即生效。** `job_set` 在同一个调用里写入、加载并注册；无法加载的写入被拒绝，上一版随之恢复。目录里加载失败的 job 保留为一条 `error` 行，`job_read` 仍可读出代码。新工具在下一次 `tool_search` 就可被发现，不需要重启。
 - **按工具协议被使用。** `job__<name>` 是目录里一个真正的函数工具：模型检索它、加载它、按 schema 调用它，hub 像路由外部 server 的工具一样把它路由给声明它的插件。它也可以被另一个 job 用 `call_tool` 调用——对调用者来说，job 就是一个工具，不是一段要特殊执行的代码。`job__` 前缀是固定的：job 可以叫 `turn_read`，但永远以 `job__turn_read` 出现，不会顶替同名的系统工具。
-- **能力不被枚举。** job 通过 `slife2.job` 的三个句柄触达系统，模块里没有一个能力清单：`call_tool(name, args)` 走 hub 的完整目录——插件工具、外部 MCP/REST 工具、其他 job；`call(server, tool, args)` 按 `servers:` 的键直达任何 server 的完整表面，包括一次完整的 Agent 轮次（`agent.send_message`，带自己的上下文和工具集）和一次原始模型调用（provider 的 `stream_chat`）；`servers()` 报出此刻存在的 server。于是一个新插件或新工具在存在的那一刻就对 job 可用，job 不需要为它改动。
-- **控制流确定，叶子不确定。** 循环、分支、重试和并发由 Python 写死，模型调用与工具结果只是叶子；job 能做的校验、断言、重试与清晰错误，让"每次都按同样的方式执行"成为代码的承诺，而不是提示词里的希望。句柄携带调用方的 `(agent, subagent)` 身份，job 读到的对话正是它为之工作的那个；句柄只在 job 运行期间有效，遗留任务里的调用会明说这一点。
-- **在既有边界内运行。** 代码在 jobs 插件中以调用方的身份运行，不持有凭据：每个需要凭据的调用都由持有凭据的插件代做，凭证隔离与其他部分完全一致。它不是沙箱，顶层工具调用就是审批点——一次 `_approve` 批准"运行这段代码"，内部的调用不再逐条询问。何时该写 job 也是模型的判断：每次都该同样做的事固化为 job，价值在每一步判断的任务留给 skill。
+- **能力不被枚举。** job 通过 `slife2.job` 的三个句柄触达系统，模块里没有一个能力清单：`call_tool(name, args)` 走 hub 的完整目录——插件工具、外部 MCP/REST 工具、其他 job；`call(server, tool, args)` 按 `servers:` 的键直达任何 server 的完整表面，包括一次完整的 Agent 轮次（`agent.send_message`，拥有自己的上下文与工具集）和一次原始模型调用（provider 的 `stream_chat`）；`servers()` 报出此刻存在的 server。新插件或新工具在存在的那一刻就对 job 可用。
+- **控制流确定，叶子不确定。** 循环、分支、重试和并发由 Python 写死，模型调用与工具结果只是叶子；校验、断言、重试与清晰的错误，让"每次都按同样的方式执行"成为代码的承诺，而不是提示词里的希望。句柄携带调用方的 `(agent, subagent)` 身份，job 读到的对话正是它为之工作的那个；句柄只在 job 运行期间有效。
+- **在既有边界内运行。** 代码在 jobs 插件中以调用方的身份运行，不持有凭据：每个需要凭据的调用都由持有凭据的插件代做。它不是沙箱，顶层工具调用就是审批点——一次 `_approve` 批准"运行这段代码"，内部的调用不再逐条询问。每次都该以同样方式做的事固化为 job，价值在每一步判断的任务留给技能。
 
-## 四、A2A over MQTT：Agent 之间，以及 Agent 与 Subagent 之间
+## 四、A2A over MQTT：对等网络与本地子网络
 
 SLIFE2 用已发布的 A2A-over-MQTT profile 0.1（基于 A2A v1.0.0）承载 Agent 间通信。
 
@@ -106,13 +107,15 @@ SLIFE2 的"计划模式"几乎没有模式：没有开关、没有状态机，�
 
 ## 十二、组织模式：岗位、值守和两级审批
 
-组织模式把 Agent 之间的 peer 关系提升为组织：**岗位是固定的角色，担任岗位的 agent 可以变动**。岗位章程是 `description`、`principal` 和 `approvals`（`machine` / `human`），属于岗位而不属于名字。它是 opt-in 的：**没有 `--post` 就是 classic**，没有章程、没有审批规则，行为与本文件其他部分完全相同。
+组织模式把 Agent 之间的 peer 关系提升为组织：**岗位是固定的角色，担任岗位的 Agent 可以变动**。岗位章程是 `description`、`principal` 和 `approvals`（`machine` / `human`），属于岗位而不属于名字。它是 opt-in 的：**没有 `--post` 就是 classic**，没有章程、没有审批规则，行为与本文件其他部分完全相同。
 
-- **岗位和名字脱钩。** agent 名是它的记忆和 mesh 身份，岗位只是这次运行担任的角色：`--post coder.dev` 表示以 `dev` 组织的 `coder` 岗位上岗。运行中可以用 `peer_agent_take_post` 上岗、用 `peer_agent_leave_post` 下班；下一轮的提示词、卡片、花名册和 `_approve` schema 跟着走，而对话、记忆和地址始终属于 agent 名。换人担任同一岗位不会割裂记忆。**一个岗位同时只有一个担任者**：别处 online 的卡片占着它时，启动时的 `--post` 和运行中的上岗都会被拒绝；上岗/下班会重新发布 retained 卡片，同 profile 中持有岗位的 agent 由 harness 以 `⚑` 的 PeerAgent channel 消息唤醒——起一轮 turn，提示词里的值守句子随之重渲染（classic peer 和共用 mesh 的其他 profile 不被打扰），`organization_list` 则直接给出 `holders`、`waiting_for` 和 `staffed`（所有岗位都有 online 担任者）——这是 mosquitto 域内的共享信息，也是 leader 分配工作前的门。
+- **岗位和名字脱钩。** Agent 名是它的记忆和 mesh 身份，岗位只是这次运行担任的角色：`--post coder.dev` 表示以 `dev` 组织的 `coder` 岗位上岗。运行中可以用 `peer_agent_take_post` 上岗、用 `peer_agent_leave_post` 下班；下一轮的提示词、卡片、花名册和 `_approve` schema 跟着走，而对话、记忆和地址始终属于 Agent 名。换人担任同一岗位不会割裂记忆。
+- **一个岗位同时只有一个担任者。** 别处 online 的卡片占着它时，启动时的 `--post` 和运行中的上岗都会被拒绝。上岗/下班会重新发布 retained 卡片，同 profile 中持有岗位的 Agent 由 harness 以 `⚑` 的 PeerAgent channel 消息唤醒，运行一轮；提示词里的值守句子随之重渲染，classic peer 和共用 mesh 的其他 profile 不被打扰。
 - **同一岗位，两种值守。** `--agent finance` 是人坐在窗口前，`--headless` 是同一条窗口、同一个身份、同一套轮次，只是没有人；值守是持有这个名字的实例的事实，不是岗位的。
-- **审批找岗位，不找人。** `_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 agent，审批请求是一条私有的 A2A 任务，该 agent 按岗位章程裁决——`machine` 可机签，`human` 必须由有人值守的实例在终端签名，headless 模式签不了，模型也不能替人签；级别由章程决定，发起方不能自选。
-- **换班和缺席有持久化。** 审批请求在 `submitted` 前写进岗位的 inbox，重启后重新提供；岗位的 MQTT 会话是持久的，岗位不在时 broker 替它排队。无论岗位来自启动时的 `--post` 还是运行中的 `peer_agent_take_post`，这两条都成立：跨越 classic/岗位边界会重建 mesh，因为会话和 inbox 是构造事实。
-- **组织图可读、可改。** `peer_agent_list` 的每一行带 `description`、`staffing` 和岗位名；`organization_list/get/set/remove/create` 读取和修改域里的岗位，`organization_create` 是首次发布或接管。一个 home 可以同时有多个组织（每个 profile 一个），一次运行用 `--post post.profile` 选一个；域文档由一台 home 发布，其他 home 读同一份。
+- **审批找岗位，不找人。** `_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 Agent，审批请求是一条私有的 A2A 任务，该 Agent 按岗位章程裁决——`machine` 可机签，`human` 必须由有人值守的实例在终端签名，headless 模式签不了，模型也不能替人签；级别由章程决定，发起方不能自选。
+- **换班和缺席是持久的。** 审批请求在 `submitted` 前写进岗位的 inbox，重启后重新提供；岗位的 MQTT 会话是持久的，岗位不在时 broker 替它排队。无论岗位来自启动时的 `--post` 还是运行中的 `peer_agent_take_post`，这两条都成立：跨越 classic/岗位边界会重建 mesh，因为会话和 inbox 是构造事实。
+- **组织图可读。** `peer_agent_list` 的每一行带 `description`、`staffing` 和岗位名；`organization_list` 直接给出 `holders`、`waiting_for` 和 `staffed`（所有岗位都有 online 担任者）——这是 mosquitto 域内的共享信息，也是 leader 分配工作前的门。
+- **组织图可改。** `organization_list/get/set/remove/create` 读取和修改域里的岗位，`organization_create` 是首次发布或接管。一个 home 可以同时有多个组织（每个 profile 一个），一次运行用 `--post post.profile` 选一个；域文档由一台 home 发布，其他 home 读同一份。
 
 ---
 
