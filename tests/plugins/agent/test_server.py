@@ -4262,11 +4262,19 @@ async def test_an_approval_answer_names_the_request_not_the_reused_call_id(
             request_id = event.request_id
             asked.set()
 
+    # **The bounds are the design's, not a budget.**  What this test is about is
+    # the token, not speed: the turn reaches the request through the hub's own
+    # round trips, and `deliver.approval` is the only duration the handshake
+    # promises — a shorter number is a fast runner's luck.  A real hang still
+    # ends the job at faulthandler's bound (`pyproject.toml`) with every stack.
     sending = asyncio.create_task(
         send_with_progress(server, "one", on_progress, watched=True)
     )
     try:
-        await asyncio.wait_for(asked.wait(), timeout=5)
+        await asyncio.wait_for(
+            asked.wait(),
+            timeout=_T.timeouts.deliver.approval,  # timeouts: the handshake's bound
+        )
         assert request_id and request_id != "c1", (
             "the request must carry a token of its own"
         )
@@ -4281,7 +4289,10 @@ async def test_an_approval_answer_names_the_request_not_the_reused_call_id(
                 {"agent": DEFAULT_AGENT, "request_id": request_id, "approved": True},
             )
             assert taken.data["answered"] is True
-        turn = await asyncio.wait_for(sending, timeout=5)
+        turn = await asyncio.wait_for(
+            sending,
+            timeout=_T.timeouts.deliver.approval,  # timeouts: the handshake's bound
+        )
     finally:
         sending.cancel()
         with contextlib.suppress(asyncio.CancelledError):
