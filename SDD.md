@@ -33,6 +33,7 @@ order, private helpers, literal values — belong in the code and its comments.
 12. [Operations](#12-operations)
 13. [Project structure and development](#13-project-structure-and-development)
 14. [Open issues and deferred capabilities](#14-open-issues-and-deferred-capabilities)
+15. [Subtraction candidates](#15-subtraction-candidates)
 - [Appendix A. Invariants](#appendix-a-invariants)
 - [Appendix B. Plugin registry](#appendix-b-plugin-registry)
 - [Appendix C. Fallback register](#appendix-c-fallback-register)
@@ -68,7 +69,7 @@ reviewers checking a change against the invariants.
 | Term | Definition |
 |---|---|
 | **Agent** | An identity named by `--agent NAME`, claimed once per machine. It is not a process, a port, or a data directory. |
-| **Post** | An agent identity plus its home charter — the unit of the organization model. A subagent is not a post. |
+| **Post** | A role in an organization profile, defined by its charter (§4.3) — the unit of the organization model. An agent takes one for a run; its name, memory and mesh identity stay its own. A subagent is not a post. |
 | **Charter** | A post's `organization.profiles.<profile>.posts.<post>` entry: `description`, `principal`, and `approvals`. |
 | **Staffing** | Whether a person is at a post: `attended` (a live claim that is not headless), `unattended` (headless or no claim), or `unknown` (a claim that cannot be read). |
 | **Approval level** | `machine` or `human`, per action class; a class nobody writes takes the default, and a missing default is `human`. |
@@ -81,7 +82,7 @@ reviewers checking a change against the invariants.
 | **Catalogue** | The tool catalogue: one SQLite file per home holding every row the model may discover. |
 | **Conversation** | One agent's own history, or one of its subagents', stored by the context plugin. It is the unit every shared server addresses and keys state by. |
 | **Turn** | One exchange: input, model output, and tool calls, stored as one row. |
-| **Channel** | The origin of a message: `tui`, `wechat`, `peer_agent:<peer>`, `agent:<name>`, `subagent:<name>`, `agent-task:<name>`, or `async-tool:<name>`. |
+| **Channel** | The origin of a message: `tui`, `wechat`, `peer_agent:<peer>`, `peer_agent_group:<group>:<sender>`, `agent:<name>`, `subagent:<name>`, `subagent_group:<group>:<sender>`, `agent-task:<name>`, or `async-tool:<name>`. |
 | **Marker** | A machine-readable prefix on a delivered message, of the form `[Name:{…}]`; content stored with the message. |
 | **Dump** | A tool output stored whole in the cabinet because it was too large for the conversation. |
 | **Runtime directory** | The machine-wide directory holding server records, locks, logs, and agent-name claims. |
@@ -118,7 +119,8 @@ reviewers checking a change against the invariants.
 Sections 2–4 describe the architecture and lifecycle. Sections 5–10 describe the
 runtime subsystems. Sections 11–12 describe configuration, storage, and
 operations. Section 13 describes the project structure and development process.
-Section 14 records open issues and deferred capabilities. Appendix A states the
+Section 14 records open issues, deferred capabilities and candidate
+capabilities. Section 15 records subtraction candidates. Appendix A states the
 invariants, Appendix B points at the plugin registry, and Appendix C is the
 fallback register.
 
@@ -140,9 +142,9 @@ subagents; the WeChat iLink bridge; tunnel providers (ngrok, localhost.run,
 Cloudflare Quick Tunnel); and the user, through a terminal UI.
 
 All internal server-to-server communication is MCP over Streamable HTTP on
-loopback. The terminal and the agent server are both MCP clients and servers:
-the terminal is a client of the agent server and the terminal inbox plugin; the
-agent loop is a client of the tool hub and the model backends.
+loopback. The terminal is an MCP client of the agent server and the terminal
+inbox plugin and serves nothing; the agent server is both an MCP server to the
+terminal and an MCP client of the tool hub and the model backends.
 
 ### 2.3 Design goals
 
@@ -604,10 +606,11 @@ no charter, and never reads one.
 
 `slife2 status` reports each server as `running` (with its pid and start time),
 `running (external)`, `port held by something else`, or `not running`, and every
-A2A broker the configuration names — `peer_agent:` and `subagent.network:`, one
-row per address. `--json` gives the same rows as `servers` and `brokers`, each
-row's log path, and `warnings` for a configuration fact that changed what is in
-force (a guessed WSL networking mode, an unreadable `SLIFE2_LOG_LEVEL`). It
+A2A broker the configuration names — the remote `peer_agent:` broker and the
+local subagent-network broker — one row per address. `--json` gives the same rows
+as `servers` and `brokers`, each row's log path, and `warnings` for a
+configuration fact that changed what is in force (a guessed WSL networking mode,
+an unreadable `SLIFE2_LOG_LEVEL`). It
 exits 0 only when every server and every broker are usable, and 2 otherwise.
 
 **A record that exists and cannot be read is damage, not `not running`.** The
@@ -1062,8 +1065,10 @@ the turn records where it came in.
 | `tui` | The person, in this window | `You>` | none |
 | `wechat` | A WeChat login | `Wechat>` | `[Wechat:{…}]` |
 | `peer_agent:<peer>` | A peer agent | `PeerAgent(<peer>)>` | `[PeerAgent:{…}]` |
+| `peer_agent_group:<group>:<sender>` | A message in a peer group | `PeerAgentGroup(<sender>@<group>)>` | `[PeerAgentGroup:{…}]` |
 | `agent:<name>` | The agent, in one of its subagents' conversations | `Agent(<name>)>` | `[Agent:{…}]` |
 | `subagent:<name>` | One of this agent's subagents | `Subagent(<name>)>` | `[Subagent:{…}]` |
+| `subagent_group:<group>:<sender>` | A message in a local subagent group | `SubagentGroup(<sender>@<group>)>` | `[SubagentGroup:{…}]` |
 | `agent-task:<name>` | A background turn's answer | `AsyncTask(<name>)>` | `[AgentTaskResult:{…}]` |
 | `async-tool:<name>` | A background tool call's result | `AsyncTool(<name>)>` | `[AgentToolResult:{…}]` |
 
@@ -1077,7 +1082,8 @@ and the rebuild.
 The local network has **two kinds of speaker**, so it has two channel words. A
 subagent's conversation is entered by the agent that made it and by a sibling;
 `agent:<name>` says the first and `subagent:<name>` the second. The sender's kind
-is the word, not the receiver's.
+is the word, not the receiver's. Group messages on either network wear their own
+channel word and marker (§9.2, rule 13).
 
 A channel that delivers a message owes the conversation a **whole turn**, not a
 prompt. A channel that cannot reach a conversation says so and stops; it does not
@@ -2302,7 +2308,8 @@ with retry dedup, multi-turn continuation, the mandatory error mapping, and
 `url` references in JSON mode). Out of scope and not claimed: the Extended profiles
 (pool/shared-subscription dispatch, JKU trust, broker-managed status,
 observability, native binary artifacts, `ubsp-v1`, push notifications), durable
-task state across a restart, and a synchronous standalone-Message reply path.
+ordinary task state across a restart (the org approval inbox of rule 21 is a
+slife2 extension), and a synchronous standalone-Message reply path.
 Message and artifact `Part` content is text, `raw` (base64) and `url`; the
 optional native-binary artifact mode is not implemented. Two implementation notes: the auxiliary requester connection uses
 `{org}/{unit}/{agent}-out` (the identity connection is exact; the suffix names
@@ -2633,11 +2640,11 @@ and `--lang` agree never sees the difference.
 
 ### 10.5 Unattended operation
 
-An agent is on the peer network while a window holds its `join` call. Everything
-else already works without a terminal: a channel's hand-over goes to the window,
-a scheduled fire asks the window, and a task's answer goes to the window. An
-agent nobody holds is offline, and that is the one thing a terminal was required
-for.
+An agent is on the peer network while a window holds its `join` call. The window
+is also the ingress: a channel's hand-over goes to the window, a scheduled fire
+asks the window, and a task's answer goes to the window, so without an attached
+window — displayed or `--headless` — an agent is offline and inbound work cannot
+become a turn.
 
 `--headless` runs the same `SlifeApp` with Textual's headless driver: the same
 connections, the same queue, the same turns, the same prompts, nothing drawn; the
@@ -2684,8 +2691,9 @@ without interpreting it.
 
 A **blocking** surface (v1) is approval-shaped. The loop hands the envelope to
 the injected surface callback; the agent server emits `SurfaceRequested` on the
-turn's progress stream and parks on `Loop.surfaces[call.id]`; the window answers
-with `answer_surface`, and the submitted action becomes the tool result. The
+turn's progress stream and parks on `Loop.surfaces[request_id]`, the request
+token minted for it (§10.3); the window answers with `answer_surface` naming that
+token, and the submitted action becomes the tool result. The
 callback exists only for a `watched` turn, so an unattended channel refuses the
 call rather than parking on a window that is not there.
 
@@ -2769,8 +2777,9 @@ A home `slife2.yaml` that writes one of those keys is refused by name, with the
 machine file it belongs in. An absent machine file is the built-in defaults, not
 an error. **`peer_agent.broker:` is not the machine broker**: the global mesh may
 meet somewhere else, so the section keeps its own `broker:` and defaults to the
-local one when it names none. `subagent.provider:` and `subagent.broker:` are
-machine-level and refused in a home file.
+local one when it names none. A home file's `subagent.provider:` and
+`subagent.broker:` are refused: the local broker's provider and address live in
+the machine file's `broker:` section.
 
 `default:` is a key of the section it chooses from — `providers.default`,
 `embeddings.default`, `file-tunnel.default` — never a section of its own. Every
@@ -3102,7 +3111,7 @@ Three providers are supported:
 | localhost.run | `ssh` | Random rotating hostname; TLS ends at the provider. |
 | cloudflare | `cloudflared` | Random hostname stable for the process. |
 
-An unknown `active:` is a config error: the loader refuses it and names the
+An unknown `default:` is a config error: the loader refuses it and names the
 providers this build has, and a provider named under `providers:` is checked the
 same way. Which tunnel a machine publishes through is the operator's reachability
 decision, so an unrecognised name is a mistake rather than a version to tolerate.
@@ -3316,7 +3325,6 @@ The following are not implemented in this version:
 | One config reader | Three readers differ in wording for real reasons. | A reader may not recognize the same problem twice. |
 | Selective re-embedding | Per-row content hashing would keep unchanged vectors across a rules change. | A model change re-embeds every row. |
 | A cross-encoder rerank for the catalogue and cabinet searches | The context recall is the one whose bad candidate persists into every later turn; both searches are one-shot reads the model can repeat, and their pages order words-first on purpose. | Both use RRF and keep that page order; the cross-encoder (`rerank_model`) is wired to the context recall only. |
-| A policy that forces approval | The model-driven `_approve` exists; a named list does not. | `skill_set` and `mcp_set` rely on model judgment. |
 | Device-code OAuth for tool servers | `${VAR}` headers cover a token somebody already has. | A server that needs a browser login cannot be configured. |
 | A bound on tool-call arguments | Arguments are the model's own words; shortening them is a different problem. | A model can write an unbounded argument into the conversation. |
 | Stopping a server started elevated | `taskkill /F /T` opens the target with `PROCESS_QUERY_INFORMATION`, which UAC refuses across integrity levels; the alternative — a Toolhelp walk with `TerminateProcess`, which needs only `PROCESS_TERMINATE` — is a second kill path rather than a flag. | Each such server reports `pid N did not exit; the record is kept`, and a `down` run at the server's integrity is what can still find and stop it. |
@@ -3326,21 +3334,54 @@ The following are not implemented in this version:
 
 The following are not scheduled. Each is a capability a mature agent harness
 carries, and the row says what it would add and what the system does without it.
-The order is a suggested priority.
+The order is a suggested priority. Section 15 lists the subtractive counterpart:
+existing capabilities that can be merged or removed.
 
 | Candidate | What it would add | Why it is worth doing |
 |---|---|---|
 | A question the person answers | An `ask_user` tool, and `_approve` routed to every channel that has a person: the window, WeChat, a peer. | **`_approve` to a post is implemented** (§10.3): a `machine` class is decided by the approver's model, a `human` class is signed at the approver's terminal, and a headless post refuses it. A general `ask_user` for a WeChat or peer turn is still absent; such a turn that asks runs unasked. |
+| An enforced approval gate | A harness-side permission policy: tool and action classes that require approval, refusal as the default on an unattended turn, an approval gate before config edits and job definitions, and a read-only/destructive classification taken from a tool's own declaration. | `_approve` is a meta-parameter the model chooses to send (§7.7), and a classic turn with no watcher runs the call unasked (§7.7, §10.3): WeChat, peer, subagent, agent-task and scheduled turns have no gate unless the model sends one. An org profile's unattended post refuses a local request rather than enforcing a policy. Config edits have none either (§11.8), `job_set` writes arbitrary code, and a configured server can do anything its tools allow. For an agent that reads untrusted web and chat content, approval must be a boundary the harness enforces, not a hint the model may follow. |
 | WeChat media | Inbound image, voice note and file become an attachment, a transcription or a cabinet document; an outbound reply can carry an image or a file. | The bridge is text-only in both directions. The media server already transcribes and the cabinet already stores images, so the missing half is the bridge. |
-| A spend budget | A `budget:` section (per turn, day or conversation), a usage ledger, and a hard stop. | Usage is measured per turn and logged, but nothing bounds it. On a paid model an unbounded loop is a bill. |
+| Media-typed tool results and input | Non-text MCP content blocks (image, audio) become conversation attachments — image bytes stored in the cabinet and sent to the model as parts where the model declares image input — and a chat request carries document or audio parts where the model declares that input. | The gateway's `flatten` describes an image block as `[ImageContent: image/png, N characters]`, so a screenshot from a browser, PDF render or devtools tool is invisible to the model; pixels reach it only through `attach_image` on a path or URL somebody already named (§5.7). The three chat adapters carry text and image parts only (§6.4), so document and audio input depends on a separate tool. |
+| A spend budget | A `budget:` section (per turn, day or conversation), a usage ledger, and a hard stop. | Usage is measured per turn and logged (§6.5, §11.7), but nothing bounds it. Decision and compactor calls are logged under their own kinds and left out of the turn's usage (§5.3), so even the logged figure understates spend. On a paid model an unbounded loop is a bill. |
+| Retry of transient model failures | A bounded retry with backoff whose policy distinguishes a request that never left from one that may have been billed, and an optional ordered fallback model per conversation when the primary keeps failing. | Both SDK clients are built with `max_retries=0` so a repeat cannot double-bill a generation, and no caller retries: one transient network error or a rate-limit answer ends the whole turn (§6.5). The embeddings server already separates the free case — a connection that never opened — from the billable one (§8.4); the chat path does not carry the same distinction. |
 | Scheduled catch-up | A per-task policy for fires missed while no instance ran, instead of a manual `schedule_run_now`. | Cron users expect anacron-like backfill; a laptop asleep at the due moment currently loses the run. |
+| A window-free turn entry | Inbound messages, scheduled fires, agent-task answers and background-call results become turns in the agent server directly, without an attached TUI or `--headless` window; a running stack is enough. | `hand_over` has one road, the window showing the agent (§5.4, §10.1): without one, a scheduled run is `missed` (§9.4), an agent task ends `failed` (§9.3), and a peer or WeChat message is refused rather than queued. Autonomous operation therefore depends on a pseudo-terminal client being attached (§10.5); the conversation server should own the ingress its contract already describes. |
 | Store-and-forward on the mesh | A durable per-member inbox and read cursor — MQTT persistent sessions with QoS-1 events, or an application-level store under the member's directory — so direct messages and group fan-out are held while a member is away, replayed when it returns, and acked so a replay is not answered twice. | **Direct requests are held in an org profile** (§9.2, rules 21–22): MQTT persistent sessions queue them at the broker, and the per-member inbox carries an approval's state across a restart. Group fan-out is still best effort, and the casual contract is the design question a backlog raises: what does a returning member answer? |
 | Retrieval over files and dumps | Chunk and embed saved files and dumps so a search reaches their contents. | §8.3 leaves this out on purpose; documents are the largest corpus an agent saves and the one it cannot search by meaning. |
 | Sandboxed jobs | Run `jobs/` code in a child process with declared filesystem and network limits. | Jobs are arbitrary code with the caller's identity. Least privilege is the standard answer, and the plugin boundary already exists to carry it. |
-| Tool progress and cancellation | A long tool reports progress down its call; the window draws it and can cancel that call without ending the turn. | A long media or shell call is a spinner today, and the only lever is `Esc`, which ends the whole turn. |
+| Tool progress, cancellation, and a per-tool default clock | A long tool reports progress down its call; the window draws it and can cancel that call without ending the turn; a tool that can hang declares a default deadline in its own declaration, which the model can lengthen with `_timeout`. | A long media or shell call is a spinner today, and the only lever is `Esc`, which ends the whole turn. §12.4 rightly refuses one number for every tool; the consequence is that a tool nobody gave a deadline waits forever, and one hung server holds the turn open. A per-tool default keeps the bound where the knowledge is while leaving the loop's no-global-clock rule intact. |
+| Parallel tool calls | Run the independent calls of one assistant batch concurrently, appending each result as it completes while still writing the assistant message and its complete answers atomically (§5.6). | The loop awaits one call before starting the next (`libs/turn/loop.py`), so a batch of independent calls costs the sum of their latencies. Most tool calls are remote or blocking I/O, and `_async` helps only when the model chooses it (§5.2.3). |
+| Durable background tool calls | Background tool calls, their results and the in-flight turn's messages persist across a restart, so `check_async` or the next turn can still receive a result after the process exits. | `_async` tasks exist only in process memory (§5.2.3): a restart or stack stop loses the work and its result with no message, while a result that had landed would survive as a dump in the cabinet. §14.2's durable interrupted task covers a paused A2A round; `_async` has no record at all. |
 | Branch from a turn | Start a new conversation from any stored turn id, leaving the original intact. | Checkpoints are the standard undo an agent user expects; exploration and retry become possible without resetting the conversation. |
+| Threads under one agent | More than one conversation per agent identity, each with its own live context and turn log, named and resumable. | Today an agent name owns one permanent conversation because the conversation key is `(home, agent, subagent)` with no thread component (§3.2, §8.1): two subjects share one history, a new subject relies on `_context_rebuild` to clear the live context (§5.5), and an isolated task needs a subagent. Threads change the key every server uses, so they are a deliberate revision of the one-conversation-per-agent design rather than a tool addition. |
+| Workspace checkpoints | A per-conversation working directory and a snapshot taken at a turn boundary or before a mutating call, with a restore that reports what it changed. | File writes are delegated to external MCP servers and leave no undo trail; branch-from-turn restores the conversation, not the files it edited, so a wrong edit cannot be rolled back with the agent's own tools. |
 | An eval lane | A case format, a recording backend over the real turn pipeline, a replay mode for mechanics, and a live matrix over named context policies with success, recall and cost metrics. | A stub model cannot catch a regression in what a real model chooses, so a prompt or tool-surface change is read rather than measured today. Replay is the cheap gate for the harness; only the live mode measures the change. |
-| File parts on the mesh | `raw` (base64) or `url` Parts with `filename` and `mediaType` on outbound messages and returned artifacts, and the card's input/output modes naming those media types; requests stay inline-or-URL, since the profile's binary chunking is artifact-only. | Any standard A2A peer may send or return a file, and the carrier is defined already: A2A v1.0.0 §6.7 puts files in ordinary message and artifact Parts, the profile's baseline serializes `Part.raw` as base64 JSON, and `a2a-artifact-mode=binary` chunks returned artifacts. The SDK's builders are text-only and `A2ARequest.from_json` reads only `parts[0]["text"]`, so an inbound file part is dropped; a file reaches a peer today only as a `file-tunnel` URL pasted into text. |
+| A structured final answer | A per-turn response schema the final answer is validated against, with the validated object returned to a caller such as `probe` or a job instead of prose. | Only the internal decision calls force a tool choice (§5.3); an ordinary turn is always free prose (§5.1), so a caller that needs a machine-readable result parses text or writes a job that asks the model for JSON itself. |
+| MCP beyond tools | Resources, prompts and structured content: list and read a server's resources, surface its prompts, and read a structured result as data; tool annotations feed permission and display classification. | The gateway reads only a call's content blocks and flattens non-text ones to a description; it carries no resource, prompt or annotation surface, so a server's non-tool capabilities are invisible and neither the window nor a permission policy can tell a search tool from a delete tool. |
+
+## 15. Subtraction candidates
+
+Section 14.3 names capabilities to add. The rows below name capabilities to remove
+or merge: existing designs whose concept surface is larger than the behaviour it
+adds — a second spelling of a mechanism the document already defines, or a layer
+whose maintenance cost exceeds the work it carries. They are not scheduled. Each
+row says what it would remove or merge and the overlap it resolves; a subtraction
+keeps the behaviour that is uniquely useful and states which goal of §2.3 or
+invariant it serves. The order is a suggested priority.
+
+| Candidate | What it would remove or merge | Why it is worth doing |
+|---|---|---|
+| Subagent networking as a peer mirror | Keep `subagent_create`/`subagent_remove` and a small local mailbox — send, task response, task list, cancel — and replace the subagent network's A2A-over-MQTT stack, second MQTT identity, full task state machine and mirrored `subagent_*` direct tools with a local delegation handle owned by the maker's agent server; the subagent-side group tools go with the group row below. | §4.5 defines a subagent as a conversation under its maker, with no external identity and reached only locally, yet the implementation reuses the peer mesh (§9.2) on a separate broker identity: the model carries two vocabularies for the same tasks and continuations, and the code maintains cards, persistence and the requester ladder for a member nobody outside the machine can address. A local mailbox carries the same delegation with one set of task outcomes. |
+| Organization mode as an optional layer | Move profiles, post charters, staffing, `peer_agent_take_post`/`peer_agent_leave_post`, the organization document and its publisher, and the five `organization_*` tools out of the core into an opt-in plugin; the core approval path keeps the local watcher and one delegated approval hook. | Organization mode adds a second identity, roster and permission vocabulary beside `_approve`, peer identity and groups (§4.3, §9.2 rules 19–22, §11.1), and branches the system prompt, `_approve` schema, approval routing and wake-up handling on every turn. Profiles, posts and machine/human classes are a domain layer; §2.3 goal 6 asks for a minimum harness, which one approval boundary serves better than a second organizational model. |
+| Group chat and broadcast on both networks | Drop the six `peer_agent_group_*` and six `subagent_group_*` tools and `peer_agent_broadcast`, or keep one implementation for the peer network only; direct task requests cover the work that needs an answer. | Group messages are directed, fire-and-forget QoS 0 events: an offline member misses them, `sent` confirms publication only, and an answer needs a separate direct task (§9.2 rule 13). Owner transfer, `@name`/`@all` parsing and per-member roster persistence are maintained twice for a casual contract that adds little over direct sends. |
+| The A2UI catalog and renderer | Replace the A2UI catalog, its ten-component terminal renderer and the blocking surface lifecycle (§10.6) with one schema-driven `ask`/form tool — text, enum, boolean, multi-select — that any watched channel draws; keep A2UI as an optional renderer only where interoperation with external A2UI producers is a goal. | The layer exists for confirmations, short forms and choices and still restricts them to `action.event`, no media or icons, and watched TUI turns (§10.6). The general primitive the agent lacks is a question to a person on every channel that has one (§14.3, "A question the person answers"); the catalog, component model and renderer add a protocol without providing that primitive. |
+| The cabinet's document kinds and duplicate readers | Collapse `note`, `diary` and `report` into one document store with a kind or tag field and one CRUD family; keep `file`, `dump` and `image` as artifact kinds behind the same read, grep and search tools; remove the parallel `dump_read`/`dump_grep` and `file_read`/`file_grep` surfaces. | The three text kinds have identical CRUD verbs, markdown mirrors and semantic indexing (§8.3); the dump readers duplicate the file readers under a second address scheme and share their streaming, binary rendering and encoding rules. One corpus is exposed through four writing and reading families today, growing the model's tool list, while saved files and dumps still lack semantic search (§14.3, "Retrieval over files and dumps"). A unified artifact store gives that candidate one index to extend. |
+| Three context-editing mechanisms | Converge the automatic per-turn decision, `_context_rebuild` and `_turn_compact` on one context-editing operation: choose turns at a boundary when a threshold is crossed or the model asks, keep one durable selection, and keep an in-turn hide only where a measured case needs it. Let the decision be disabled and bill its calls to the turn. | Every turn spends a forced decision model call, while the model also has a durable rebuild and a transient compact whose lifetimes differ — `_turn_compact` resets at turn end, `_context_rebuild` changes the stored live list (§5.5, §5.3). Decision and compactor calls are silent and excluded from turn usage (§5.3), and two mechanisms must be explained and tested twice. §5.5's rule — no switch, because an append-only context is bounded by nothing — is the design question this candidate revisits: a threshold decision keeps the bound without paying for a call on every turn. |
+| Overlapping extension paths | Keep MCP plugins as the code extension surface and skills as the instruction surface. Fold `cli:` rows into skills or environment docs, give `job` one scoped role — a deterministic workflow without its direct server backdoor — or remove it in favour of plugin tools, and keep non-callable skills and CLI entries out of the tool catalogue. | A capability can arrive as a plugin, external MCP server, REST proxy, `cli:` row, skill, job or agent task. A job's workflow half overlaps agent tasks, subagents and shell scripts; its tool half overlaps MCP tools, and its `call(server, tool)` door bypasses the hub's catalogue and any per-call approval (§2.6, §7.7). Skills and CLI rows are searchable but not callable, so the model learns to tell them apart (§7.3). |
+| Seven config-editing tool families | Replace the repeated get/set/list/remove/set-enabled verbs of `mcp_*`, `rest_api_*`, `cli_*`, `skill_*`, `job_*`, `model_*` and `organization_*` with one generic section-editing family parameterized by section and schema; keep file-level skill and job editing only where the format needs files. | More than thirty model-facing tools repeat the same CRUD shape over different sections (§3.4, §11.8). The connection families already share their implementation through `family` and `configfile`, but their schemas and wording are repeated per family; a generic tool shrinks the catalogue the model searches and gives the approval gate of §14.3 one place to stand. |
+| Three file-tunnel providers | Keep one provider behind the `expose_local_file`/`unexpose_local_file` contract, or move the other two out to external processes; reduce the built-in adapters and health monitor to the provider that is actually deployed. | `slife2-file-tunnel` carries complete provider implementations for ngrok, localhost.run and Cloudflare (§12.1) plus lifecycle and liveness probing for all three, while the machine config activates exactly one. One published-route contract with one adapter keeps the share listener, token pinning and reachability probe tested once. |
+| WeChat in the default stack | Make the WeChat bridge an optional plugin outside the default stack; keep QR login, session lifetime, typing refresh, dedup window and its text-only limit inside it, and leave the shared channel contract with source and delivery. | The bridge serves one product integration through a dedicated login and a roughly daily session (§9.1), yet it is a local server started in every default stack (§2.6). A deployment that never scans a WeChat login still carries its process; making the bridge opt-in keeps the default stack focused on the generic channel contract. |
 
 ## Appendix A. Invariants
 

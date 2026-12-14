@@ -31,7 +31,7 @@
 | **对话** | 一个 agent 自己的历史，或它的某个 subagent 的历史。 |
 | **轮次** | 一次交换：输入、模型的回答，以及它发起的工具调用。 |
 | **计划** | 模型为一个对话准备的步骤列表，存放在该对话旁，并在每一轮重放。 |
-| **channel** | 消息到达的位置：`tui`、`wechat`、`peer_agent:<peer>`、`agent:<name>`、`subagent:<name>`、`agent-task:<name>` 或 `async-tool:<name>`。 |
+| **channel** | 消息到达的位置：`tui`、`wechat`、`peer_agent:<peer>`、`peer_agent_group:<group>:<sender>`、`agent:<name>`、`subagent:<name>`、`subagent_group:<group>:<sender>`、`agent-task:<name>` 或 `async-tool:<name>`。 |
 | **marker** | 发送者在消息前添加的机器可读前缀，例如 `[Wechat:{…}]`。随消息一起存储，只在显示时移除。 |
 | **家族** | 拥有一个配置节或文件夹，并向 hub 声明其所含条目的插件。 |
 | **catalogue** | 模型可以发现的所有工具、playbook、job 和命令。 |
@@ -547,7 +547,7 @@ unexpose_local_file(token)   -> the URL stops working
 | `localhost.run` | `ssh` 客户端 | 随机的 `*.lhr.life` 主机名，每隔几小时轮换；TLS 在 provider 处终止。 |
 | `cloudflare` | `cloudflared` 二进制 | 进程生命周期内稳定的 `*.trycloudflare.com` 主机名。 |
 
-内置默认值是 `ngrok`。随附的 `machine.yaml` 选择 `cloudflare`，它不需要账号；如果未安装 `cloudflared`，把 `active:` 设为 `localhost.run`。未启动、或 URL 无法访问的隧道会被拒绝，而不是被交出去。`tunnel_status` 工具报告状态、URL、可达性、边缘地址和所用的二进制；它是内部诊断工具，不暴露给模型。
+内置默认值是 `ngrok`。随附的 `machine.yaml` 选择 `cloudflare`，它不需要账号；如果未安装 `cloudflared`，把 `default:` 设为 `localhost.run`。未启动、或 URL 无法访问的隧道会被拒绝，而不是被交出去。`tunnel_status` 工具报告状态、URL、可达性、边缘地址和所用的二进制；它是内部诊断工具，不暴露给模型。
 
 ### 文件柜
 

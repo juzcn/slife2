@@ -37,7 +37,7 @@ a reader does belongs in the design document.
 | **Conversation** | One agent's own history, or one of its subagents'. |
 | **Turn** | One exchange: the input, the model's answer, and the tool calls it made. |
 | **Plan** | The model's list of steps for one conversation, stored beside it and replayed every turn. |
-| **Channel** | Where a message arrived: `tui`, `wechat`, `peer_agent:<peer>`, `agent:<name>`, `subagent:<name>`, `agent-task:<name>`, or `async-tool:<name>`. |
+| **Channel** | Where a message arrived: `tui`, `wechat`, `peer_agent:<peer>`, `peer_agent_group:<group>:<sender>`, `agent:<name>`, `subagent:<name>`, `subagent_group:<group>:<sender>`, `agent-task:<name>`, or `async-tool:<name>`. |
 | **Marker** | The machine-readable prefix a sender adds to a message, e.g. `[Wechat:{…}]`. Stored with the message, removed only for display. |
 | **Family** | A plugin that owns one configuration section or folder and declares its rows to the hub. |
 | **Catalogue** | Every tool, playbook, job, and command the model may discover. |
@@ -813,7 +813,7 @@ configured and inert.
 | `cloudflare` | The `cloudflared` binary | A `*.trycloudflare.com` hostname stable for the process's lifetime. |
 
 The built-in default is `ngrok`. The shipped `machine.yaml` selects `cloudflare`,
-which needs no account; set `active:` to `localhost.run` if `cloudflared` is not
+which needs no account; set `default:` to `localhost.run` if `cloudflared` is not
 installed. A tunnel that is not up, or whose URL cannot be reached, is refused
 rather than handed out. The `tunnel_status` tool reports the state, URL,
 reachability, edge address, and binary in use; it is an internal diagnostic and
