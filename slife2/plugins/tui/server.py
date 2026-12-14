@@ -140,11 +140,15 @@ class WindowSession:
         self.attached = True
 
     def post(
-        self, text: str, channel: str, kind: str = TURN
+        self,
+        text: str,
+        channel: str,
+        kind: str = TURN,
+        images: tuple[str, ...] = (),
     ) -> tuple[Handover, asyncio.Future[None]]:
         """Queue a hand-over, and answer with it and the caller that will wait."""
         self._next_ticket += 1
-        handover = Handover(self._next_ticket, text, channel, kind)
+        handover = Handover(self._next_ticket, text, channel, kind, images)
         waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self.pending[handover.ticket] = waiter
         self.handovers.put_nowait(handover)
@@ -319,7 +323,13 @@ def build_server(_config: Config | None = None) -> FastMCP:
     windows = Windows()
     mcp: FastMCP = house_server(SERVER_NAME, instructions=INSTRUCTIONS)
 
-    async def _hand_over(agent: str, text: str, channel: str, kind: str) -> None:
+    async def _hand_over(
+        agent: str,
+        text: str,
+        channel: str,
+        kind: str,
+        images: tuple[str, ...] = (),
+    ) -> None:
         """Put one hand-over down the stream the window showing *agent* holds.
 
         The two tools differ in the kind and in nothing else, so they meet here —
@@ -345,7 +355,7 @@ def build_server(_config: Config | None = None) -> FastMCP:
                 log_level=logging.DEBUG,
             )
 
-        handover, waiter = session.post(text, channel, kind)
+        handover, waiter = session.post(text, channel, kind, images)
         try:
             await waiter
         finally:
@@ -408,7 +418,12 @@ def build_server(_config: Config | None = None) -> FastMCP:
         return {"attached": windows.showing(agent.strip()) is not None}
 
     @mcp.tool(name=SUBMIT)
-    async def submit(agent: str, text: str, channel: str) -> None:
+    async def submit(
+        agent: str,
+        text: str,
+        channel: str,
+        images: list[str] | None = None,
+    ) -> None:
         """Hand an agent's window a message to treat as something the person typed.
 
         The window submits it to the conversation immediately — not behind a
@@ -430,13 +445,15 @@ def build_server(_config: Config | None = None) -> FastMCP:
                 the window neither reads nor alters it.
             channel: Where they came in from: the caller's own key, which becomes
                 the turn's channel (`slife2.plugins.agent`) and the bubble the line wears.
+            images: `data:` URLs of images the channel received with the message;
+                they travel on to the turn's `send_message(images=…)`.
 
         Raises:
             ToolError: If no window is showing that agent — which is the same
                 thing this system says for any missing peer, arriving here as
                 "nobody is looking at that conversation".
         """
-        await _hand_over(agent.strip(), text, channel, TURN)
+        await _hand_over(agent.strip(), text, channel, TURN, tuple(images or ()))
 
     @mcp.tool(name=NOTE)
     async def note(agent: str, text: str) -> None:

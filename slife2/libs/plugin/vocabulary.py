@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Any
 
 # ═══════════════════════════════════════════════════════════════════════
 # The window (`slife2-tui`)
@@ -73,12 +74,18 @@ class Handover:
     answer is the person's (`sign`/`answer_sign`).  A note needs no
     channel — it is not on any channel, it is the harness talking — and carries
     `""` in its place so that one dataclass and one wire shape serve both.
+
+    `images` are the `data:` URLs a channel received with the message — a
+    WeChat photo, for instance — and travel with the turn the hand-over starts
+    (`send_message(images=…)`).  Empty for every text-only hand-over and for the
+    other two kinds, so the existing wire shape is unchanged when there are none.
     """
 
     ticket: int
     text: str
     channel: str
     kind: str = TURN
+    images: tuple[str, ...] = ()
 
 
 def encode(handover: Handover) -> str:
@@ -94,14 +101,17 @@ def encode(handover: Handover) -> str:
     are the events a *turn* produces, and this is a control message that causes
     one — or a line drawn without one.
     """
+    payload: dict[str, Any] = {
+        "t": "handover",
+        "id": handover.ticket,
+        "d": handover.text,
+        "c": handover.channel,
+        "k": handover.kind,
+    }
+    if handover.images:
+        payload["m"] = list(handover.images)
     return json.dumps(
-        {
-            "t": "handover",
-            "id": handover.ticket,
-            "d": handover.text,
-            "c": handover.channel,
-            "k": handover.kind,
-        },
+        payload,
         ensure_ascii=True,
         separators=(",", ":"),
     )
@@ -146,11 +156,17 @@ def decode(message: str) -> Handover | None:
     ticket = payload.get("id")
     if not isinstance(ticket, int) or isinstance(ticket, bool):
         return None
+    raw_images = payload.get("m", [])
+    if not isinstance(raw_images, list) or not all(
+        isinstance(one, str) for one in raw_images
+    ):
+        return None
     return Handover(
         ticket=ticket,
         text=text,
         channel=channel,
         kind=kind,
+        images=tuple(raw_images),
     )
 
 

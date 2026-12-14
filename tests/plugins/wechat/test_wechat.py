@@ -16,8 +16,11 @@ revoked token is read out of a `200` rather than out of a status code.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import logging
+import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -2036,4 +2039,522 @@ async def test_a_redirect_with_a_host_is_followed() -> None:
 
     assert await client.poll_login_status("QR-1", "") == {
         "redirect_base": "https://other.example"
+    }
+
+
+# --- media --------------------------------------------------------------------
+
+
+class MediaBridge(Bridge):
+    """The bridge's JSON endpoints plus `getuploadurl`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.upload_requests: list[dict[str, Any]] = []
+        self.getuploadurl_answer: dict[str, Any] = {
+            "upload_full_url": "https://cdn.test/upload"
+        }
+
+    def _answer(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        if path == "ilink/bot/getuploadurl":
+            self.upload_requests.append(dict(body))
+            return dict(self.getuploadurl_answer)
+        return super()._answer(path, body)
+
+
+class MediaCdn:
+    """The CDN seam: one scripted download body and every upload recorded."""
+
+    def __init__(self) -> None:
+        self.content: bytes = b""
+        self.fetched: list[str] = []
+        self.uploaded: list[tuple[str, bytes, dict[str, str]]] = []
+        self.status = 200
+        self.headers: dict[str, str] = {"x-encrypted-param": "enc-1"}
+
+    async def fetch(self, url: str, *, timeout: float) -> bytes:
+        self.fetched.append(url)
+        return self.content
+
+    async def put(
+        self,
+        url: str,
+        data: bytes,
+        *,
+        headers: Mapping[str, str],
+        timeout: float,
+    ) -> tuple[int, Mapping[str, str]]:
+        self.uploaded.append((url, data, dict(headers)))
+        return self.status, dict(self.headers)
+
+
+class MediaDelivery:
+    """The delivery seam, with the images a hand-over carries."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[str, str, tuple[str, ...]]] = []
+
+    async def __call__(
+        self, agent: str, prompt: str, images: tuple[str, ...] = ()
+    ) -> None:
+        self.items.append((agent, prompt, tuple(images)))
+
+
+def encrypt_for(key: bytes, plain: bytes) -> dict[str, Any]:
+    """One inbound media reference whose bytes decrypt to *plain* under *key*."""
+    return {
+        "full_url": "https://cdn.test/blob",
+        "aes_key": base64.b64encode(key.hex().encode()).decode(),
+        "encrypt_type": 1,
+    }
+
+
+def media_plugin(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    bridge: MediaBridge,
+    cdn: MediaCdn,
+    delivery: MediaDelivery,
+    transcribe: Any = None,
+    save_file: Any = None,
+) -> Wechat:
+    monkeypatch.setattr(_T.timeouts.pacing.wechat_retry, "base", QUICK)
+    monkeypatch.setattr(_T.timeouts.pacing.wechat_retry, "cap", QUICK)
+    monkeypatch.setattr(_T.timeouts.pacing, "typing_refresh", QUICK)
+    return Wechat(
+        load(),
+        http=bridge,
+        cdn=cdn,
+        deliver=delivery,
+        note=Notes(),
+        transcribe=transcribe,
+        save_file=save_file,
+    )
+
+
+def test_media_encryption_round_trips_and_resolves_every_key_form() -> None:
+    key = os.urandom(16)
+    plain = b"a voice note or photo, in bytes"
+    ciphertext = ilink.encrypt_media(plain, key)
+    assert len(ciphertext) % 16 == 0
+    assert ilink.decrypt_media(ciphertext, key) == plain
+
+    assert ilink.media_key({"aes_key": base64.b64encode(key).decode()}) == key
+    hex_as_text = base64.b64encode(key.hex().encode("ascii")).decode("ascii")
+    assert ilink.media_key({"aes_key": hex_as_text}) == key
+    assert ilink.media_key({}, aeskey=key.hex()) == key
+
+    with pytest.raises(ValueError, match="neither a 16-byte"):
+        ilink.media_key({"aes_key": base64.b64encode(b"short").decode()})
+    with pytest.raises(ValueError, match="neither"):
+        ilink.media_url({})
+
+
+def test_media_messages_read_the_three_item_kinds() -> None:
+    media = {"full_url": "https://cdn.test/x", "aes_key": "a2V5"}
+    image = ilink.media_message(
+        {"type": 2, "image_item": {"media": media, "aeskey": "00" * 16}}
+    )
+    assert image is not None
+    assert (image.kind, image.aeskey) == ("image", "00" * 16)
+
+    voice = ilink.media_message(
+        {"type": 3, "voice_item": {"media": media, "encode_type": 7}}
+    )
+    assert voice is not None
+    assert (voice.kind, voice.encode_type) == ("voice", 7)
+
+    file = ilink.media_message(
+        {"type": 4, "file_item": {"media": media, "file_name": "report.pdf"}}
+    )
+    assert file is not None
+    assert (file.kind, file.filename) == ("file", "report.pdf")
+
+    assert ilink.media_message({"type": 3}) is None
+    assert ilink.media_message({"type": 2, "image_item": {}}) is None
+    assert ilink.media_message({"type": 5, "video_item": {"media": media}}) is None
+
+
+@pytest.mark.asyncio
+async def test_an_inbound_image_becomes_an_attachment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signed_in("jack")
+    bridge = MediaBridge()
+    cdn = MediaCdn()
+    delivery = MediaDelivery()
+    key = os.urandom(16)
+    png = b"\x89PNG\r\n\x1a\n" + b"pixels"
+    cdn.content = ilink.encrypt_media(png, key)
+    bridge.messages = [
+        {
+            "from_user_id": "peer-1",
+            "context_token": "ctx-1",
+            "message_id": "img-1",
+            "item_list": [
+                {
+                    "type": 2,
+                    "image_item": {"media": encrypt_for(key, png)},
+                }
+            ],
+        }
+    ]
+    plugin = media_plugin(monkeypatch, bridge=bridge, cdn=cdn, delivery=delivery)
+    await plugin.start()
+    try:
+        await until(lambda: delivery.items)
+    finally:
+        await plugin.close()
+
+    agent, prompt, images = delivery.items[0]
+    assert agent == "jack"
+    assert prompt == f"{wechat.marker('peer-1', 'ctx-1')} [image]"
+    assert len(images) == 1
+    assert images[0].startswith("data:image/png;base64,")
+    assert base64.b64decode(images[0].split(",", 1)[1]) == png
+    assert cdn.fetched == ["https://cdn.test/blob"]
+
+
+@pytest.mark.asyncio
+async def test_an_inbound_voice_note_is_transcribed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signed_in("jack")
+    bridge = MediaBridge()
+    cdn = MediaCdn()
+    delivery = MediaDelivery()
+    seen: list[tuple[str, Path, bytes, str]] = []
+
+    async def transcribe(session: Any, path: Path) -> str:
+        seen.append((session.agent, path, path.read_bytes(), path.suffix))
+        return "你好，这是语音"
+
+    key = os.urandom(16)
+    spoken = b"mp3 bytes"
+    cdn.content = ilink.encrypt_media(spoken, key)
+    bridge.messages = [
+        {
+            "from_user_id": "peer-1",
+            "context_token": "ctx-1",
+            "message_id": "voice-1",
+            "item_list": [
+                {
+                    "type": 3,
+                    "voice_item": {
+                        "media": encrypt_for(key, spoken),
+                        "encode_type": 7,
+                    },
+                }
+            ],
+        }
+    ]
+    plugin = media_plugin(
+        monkeypatch,
+        bridge=bridge,
+        cdn=cdn,
+        delivery=delivery,
+        transcribe=transcribe,
+    )
+    await plugin.start()
+    try:
+        await until(lambda: delivery.items)
+    finally:
+        await plugin.close()
+
+    agent, prompt, images = delivery.items[0]
+    assert agent == "jack"
+    assert prompt == f"{wechat.marker('peer-1', 'ctx-1')} [voice note] 你好，这是语音"
+    assert images == ()
+    assert len(seen) == 1
+    assert seen[0][1].name == "voice.mp3"
+    assert seen[0][2] == spoken
+    assert seen[0][3] == ".mp3"
+    assert not seen[0][1].exists(), (
+        "the staged voice file is removed after transcription"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_voice_note_with_its_own_text_skips_the_download(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signed_in("jack")
+    bridge = MediaBridge()
+    cdn = MediaCdn()
+    delivery = MediaDelivery()
+    called: list[Path] = []
+
+    async def transcribe(session: Any, path: Path) -> str:
+        called.append(path)
+        return "unused"
+
+    bridge.messages = [
+        {
+            "from_user_id": "peer-1",
+            "context_token": "ctx-1",
+            "message_id": "voice-2",
+            "item_list": [{"type": 3, "voice_item": {"text": "来自微信的文字"}}],
+        }
+    ]
+    plugin = media_plugin(
+        monkeypatch,
+        bridge=bridge,
+        cdn=cdn,
+        delivery=delivery,
+        transcribe=transcribe,
+    )
+    await plugin.start()
+    try:
+        await until(lambda: delivery.items)
+    finally:
+        await plugin.close()
+
+    assert delivery.items[0][1].endswith("[voice note] 来自微信的文字")
+    assert cdn.fetched == []
+    assert called == []
+
+
+@pytest.mark.asyncio
+async def test_an_inbound_file_is_saved_into_the_cabinet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signed_in("jack")
+    bridge = MediaBridge()
+    cdn = MediaCdn()
+    delivery = MediaDelivery()
+    saved: list[tuple[str, Path, bytes]] = []
+
+    async def save_file(session: Any, path: Path) -> dict[str, Any]:
+        saved.append((session.agent, path, path.read_bytes()))
+        return {"path": "agents/jack/cabinet/documents/report.txt"}
+
+    key = os.urandom(16)
+    payload = b"the quarterly report"
+    cdn.content = ilink.encrypt_media(payload, key)
+    bridge.messages = [
+        {
+            "from_user_id": "peer-1",
+            "context_token": "ctx-1",
+            "message_id": "file-1",
+            "item_list": [
+                {
+                    "type": 4,
+                    "file_item": {
+                        "media": encrypt_for(key, payload),
+                        "file_name": "report.txt",
+                    },
+                }
+            ],
+        }
+    ]
+    plugin = media_plugin(
+        monkeypatch,
+        bridge=bridge,
+        cdn=cdn,
+        delivery=delivery,
+        save_file=save_file,
+    )
+    await plugin.start()
+    try:
+        await until(lambda: delivery.items)
+    finally:
+        await plugin.close()
+
+    assert delivery.items[0][1].endswith(
+        "[file report.txt saved to the cabinet at "
+        "agents/jack/cabinet/documents/report.txt]"
+    )
+    assert delivery.items[0][2] == ()
+    assert len(saved) == 1
+    assert saved[0][1].name == "report.txt"
+    assert saved[0][2] == payload
+    assert not saved[0][1].exists(), "the staged copy is removed after file_save"
+
+
+@pytest.mark.asyncio
+async def test_a_media_failure_is_named_not_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signed_in("jack")
+    bridge = MediaBridge()
+    cdn = MediaCdn()
+    delivery = MediaDelivery()
+    bridge.messages = [
+        {
+            "from_user_id": "peer-1",
+            "context_token": "ctx-1",
+            "message_id": "bad-1",
+            "item_list": [
+                {"type": 2, "image_item": {"media": {"full_url": "https://cdn.test/x"}}}
+            ],
+        }
+    ]
+    plugin = media_plugin(monkeypatch, bridge=bridge, cdn=cdn, delivery=delivery)
+    await plugin.start()
+    try:
+        await until(lambda: delivery.items)
+    finally:
+        await plugin.close()
+
+    prompt = delivery.items[0][1]
+    assert "image could not be retrieved" in prompt
+    assert "AES key" in prompt
+    assert delivery.items[0][2] == ()
+
+
+@pytest.mark.asyncio
+async def test_an_outbound_image_is_encrypted_uploaded_and_sent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    signed_in("jack")
+    bridge = MediaBridge()
+    cdn = MediaCdn()
+    picture = tmp_path / "shot.png"
+    plain = b"\x89PNG\r\n\x1a\n" + b"a drawn picture"
+    picture.write_bytes(plain)
+    async with Client(
+        served(http=bridge, cdn=cdn, deliver=MediaDelivery(), note=Notes())
+    ) as client:
+        answer = await ask(
+            client,
+            "wechat_send_message",
+            peer_wechat_id="peer-1",
+            context_token="ctx-1",
+            image=str(picture),
+        )
+
+    assert answer == {"sent": True}
+    request = bridge.upload_requests[0]
+    key = bytes.fromhex(request["aeskey"])
+    assert request["media_type"] == 1
+    assert request["to_user_id"] == "peer-1"
+    assert request["rawsize"] == len(plain)
+    assert request["rawfilemd5"] == hashlib.md5(plain).hexdigest()
+    assert request["no_need_thumb"] is True
+    assert len(request["filekey"]) == 32
+    uploaded_url, ciphertext, headers = cdn.uploaded[0]
+    assert uploaded_url == "https://cdn.test/upload"
+    assert headers["Content-Type"] == "application/octet-stream"
+    assert request["filesize"] == len(ciphertext)
+    assert ilink.decrypt_media(ciphertext, key) == plain
+    item = bridge.sent[0]["msg"]["item_list"][0]
+    assert item == {
+        "type": 2,
+        "image_item": {
+            "media": {
+                "encrypt_query_param": "enc-1",
+                "aes_key": base64.b64encode(key.hex().encode()).decode(),
+                "encrypt_type": 1,
+            },
+            "mid_size": len(ciphertext),
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_outbound_file_is_sent_as_a_file_item(
+    monkeypatch: pytest.MonkeyPatch, isolated_runtime: Path
+) -> None:
+    signed_in("jack")
+    bridge = MediaBridge()
+    cdn = MediaCdn()
+    (isolated_runtime / "report.txt").write_bytes(b"the report body")
+    async with Client(
+        served(http=bridge, cdn=cdn, deliver=MediaDelivery(), note=Notes())
+    ) as client:
+        answer = await ask(
+            client,
+            "wechat_send_message",
+            peer_wechat_id="peer-1",
+            context_token="ctx-1",
+            file="report.txt",
+        )
+
+    assert answer == {"sent": True}
+    request = bridge.upload_requests[0]
+    assert request["media_type"] == 3  # UploadMediaType.FILE
+    item = bridge.sent[0]["msg"]["item_list"][0]
+    assert item["type"] == 4
+    assert item["file_item"]["file_name"] == "report.txt"
+    assert item["file_item"]["len"] == str(len(b"the report body"))
+
+
+@pytest.mark.asyncio
+async def test_text_and_image_are_sent_as_separate_messages(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    signed_in("jack")
+    bridge = MediaBridge()
+    cdn = MediaCdn()
+    picture = tmp_path / "shot.png"
+    picture.write_bytes(b"png")
+    async with Client(
+        served(http=bridge, cdn=cdn, deliver=MediaDelivery(), note=Notes())
+    ) as client:
+        answer = await ask(
+            client,
+            "wechat_send_message",
+            peer_wechat_id="peer-1",
+            context_token="ctx-1",
+            text="look",
+            image=str(picture),
+        )
+
+    assert answer == {"sent": True}
+    assert [one["msg"]["item_list"][0]["type"] for one in bridge.sent] == [1, 2]
+    assert bridge.sent[0]["msg"]["item_list"][0]["text_item"]["text"] == "look"
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_outbound_source_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signed_in("jack")
+    bridge = MediaBridge()
+    cdn = MediaCdn()
+    async with Client(
+        served(http=bridge, cdn=cdn, deliver=MediaDelivery(), note=Notes())
+    ) as client:
+        with pytest.raises(ToolError, match="no such file"):
+            await ask(
+                client,
+                "wechat_send_message",
+                peer_wechat_id="peer-1",
+                text="look",
+                image="missing.png",
+            )
+
+    assert bridge.sent == []
+    assert cdn.uploaded == []
+
+
+@pytest.mark.asyncio
+async def test_an_image_rides_the_handover_to_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    class Window:
+        async def call_tool(
+            self, name: str, arguments: dict[str, Any], **kwargs: Any
+        ) -> Any:
+            seen.update({"name": name, **arguments})
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+    async def open_window(url: str, **kwargs: Any):
+        return Window()
+
+    monkeypatch.setattr(handover, "open_server", open_window)
+    made = rig(monkeypatch)
+    image = "data:image/png;base64,AAAA"
+    await made.plugin._deliver_to_window("jack", "[image]", (image,))
+
+    assert seen == {
+        "name": "submit",
+        "agent": "jack",
+        "text": "[image]",
+        "channel": "wechat",
+        "images": [image],
     }

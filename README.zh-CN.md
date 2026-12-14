@@ -586,12 +586,14 @@ dump 是对对话而言过大的工具输出。它完整存储在它的文件中
 |---|---|
 | `wechat_login` | 获取二维码并开始等待扫码。 |
 | `wechat_check_status` | 报告连接状态、剩余时间，以及要回复的对端。 |
-| `wechat_send_message` | 向对端发送文本消息。 |
+| `wechat_send_message` | 向对端发送文本、图片、文件，或组合发送。 |
 | `wechat_logout` | 忘记本 agent 的登录。 |
 
 连接的到达与离开会画成 harness 行（`[⚡ Wechat online]`、`[✗ Wechat offline]`），而不是轮次。
 
 来自微信的消息会成为该 agent 对话中的一轮，并画在显示该对话的窗口里。它以 channel `wechat` 和点名发送者的 `[Wechat:{…}]` 前缀记录。回复是模型的工作：没有任何机制会自动派发回答。模型用对端和 marker 中的 `context_token` 调用 `wechat_send_message`。轮次运行期间，对方会看到“正在输入”的提示。每个 agent 单独登录；subagent 不登录，而插件是一个共享进程。
+
+收到的图片、语音和文件会从桥接端取回并解密：图片成为该轮对话的附件；语音转成文字（微信已带文字时直接使用，否则经 media 插件转写）；文件保存为该 agent 文件柜中的文档。回复可以通过同一个 `wechat_send_message` 携带文本、图片和/或文件（本地路径或 `data:` URI）。
 
 ### Agent 任务
 

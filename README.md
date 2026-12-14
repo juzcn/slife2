@@ -883,7 +883,7 @@ takes the account back.
 |---|---|
 | `wechat_login` | Fetch a QR code and start watching for the scan. |
 | `wechat_check_status` | Report connection state, remaining time, and the peer to reply to. |
-| `wechat_send_message` | Send a text message to a peer. |
+| `wechat_send_message` | Send text, an image, a file, or a combination to a peer. |
 | `wechat_logout` | Forget this agent's login. |
 
 The connection's arrival and departure are drawn as harness lines (`[⚡ Wechat
@@ -896,6 +896,12 @@ answer. The model calls `wechat_send_message` with the peer and the
 `context_token` from the marker. While the turn runs, the other person sees a
 typing indicator. Each agent logs in separately; a subagent does not, and the
 plugin is one shared process.
+
+Inbound images, voice notes and files are retrieved and decrypted from the
+bridge: an image becomes an attachment on the turn, a voice note a transcription
+(via the media plugin when WeChat sent no text), and a file a document saved in
+the agent's cabinet. A reply can carry text, an image and/or a file — a local
+path or a `data:` URI — through the same `wechat_send_message` tool.
 
 ### Agent tasks
 

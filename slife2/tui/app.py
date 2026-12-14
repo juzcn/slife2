@@ -178,6 +178,7 @@ class _Submission:
     ticket: int
     prompt: str
     channel: str
+    images: tuple[str, ...] = ()
     task: asyncio.Task[TurnReply] | None = None
     #: This submission's line is on screen — either its own turn opened it, or a
     #: `MessageCutIn` carrying its receipt did while another turn was running.
@@ -820,7 +821,7 @@ class SlifeApp(App[None]):
         """
         self.post_message(InboxMessage(handover))
 
-    def deliver(self, text: str, channel: str) -> None:
+    def deliver(self, text: str, channel: str, images: tuple[str, ...] = ()) -> None:
         """Take a message from another channel, to run as if it were typed.
 
         **The whole of the pass-through**: it is submitted exactly where a
@@ -829,14 +830,17 @@ class SlifeApp(App[None]):
         like any other.  The channel travels with it, and that is what the
         bubble and the turn's own record are made of.
 
+        `images` are the `data:` URLs a channel received with the message and
+        ride the same `run_turn(images=…)` the agent server takes.
+
         **Nothing is held back for the transcript.**  Hand-overs are not queued
         until the running turn ends: the server's lock orders the turns, and its
         inbox is the cut-in path, so holding a message here would hold it out of
         the conversation it was addressed to.
         """
-        self._submit(text, channel)
+        self._submit(text, channel, images)
 
-    def _submit(self, text: str, channel: str) -> None:
+    def _submit(self, text: str, channel: str, images: tuple[str, ...] = ()) -> None:
         """Put one message on its way, and put it in the display's order.
 
         **The call starts here, not when its turn comes up.**  That is what
@@ -852,13 +856,13 @@ class SlifeApp(App[None]):
         """
         self._next_ticket += 1
         ticket = self._next_ticket
-        entry = _Submission(ticket, text, channel)
+        entry = _Submission(ticket, text, channel, images)
         self._submissions[ticket] = entry
         self._order.append(ticket)
         # The receipt is the ticket, spelled as the wire's string.  Unique for
         # the life of this window, which is all the match has to be.
         entry.task = asyncio.create_task(
-            self._send(text, ticket, channel, receipt=str(ticket)),
+            self._send(text, ticket, channel, receipt=str(ticket), images=images),
             name=f"turn-{ticket}",
         )
         self._start_draining()
@@ -1291,7 +1295,13 @@ class SlifeApp(App[None]):
         await done
 
     async def _send(
-        self, prompt: str, ticket: int, channel: str, *, receipt: str
+        self,
+        prompt: str,
+        ticket: int,
+        channel: str,
+        *,
+        receipt: str,
+        images: tuple[str, ...] = (),
     ) -> TurnReply:
         """Run one turn and return the server's reply.
 
@@ -1302,7 +1312,9 @@ class SlifeApp(App[None]):
         The prompt is sent as the person wrote it: nothing here reads a path out
         of it.  A picture is attached by the model's own `attach_image` call, and
         a caller that resolved sources itself would be a second implementation
-        of one rule — which is also how an image ends up attached twice.
+        of one rule — which is also how an image ends up attached twice.  The
+        `images` a channel received with the message are the exception: they
+        arrived as bytes, not as a path in a sentence, so they travel as parts.
         """
         assert self._client is not None
 
@@ -1317,6 +1329,7 @@ class SlifeApp(App[None]):
             prompt,
             lambda event: self._on_event(ticket, event),
             channel=channel,
+            images=list(images) or None,
             receipt=receipt,
         )
 
@@ -1358,7 +1371,7 @@ class SlifeApp(App[None]):
         if handover.kind == SIGN:
             self._ask_signature(handover)
             return
-        self.deliver(handover.text, handover.channel)
+        self.deliver(handover.text, handover.channel, handover.images)
 
     def on_turn_event_message(self, message: TurnEventMessage) -> None:
         # Late fragments of a turn that is over.  Dropping them is what keeps

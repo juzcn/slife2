@@ -56,7 +56,8 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
+from typing import Any
 
 from fastmcp import Client
 
@@ -96,17 +97,27 @@ def _classify(exc: Exception) -> bool | None:
     return False if refused(exc) else None
 
 
-async def submit_to(window: Client, agent: str, text: str, channel: str) -> bool | None:
+async def submit_to(
+    window: Client,
+    agent: str,
+    text: str,
+    channel: str,
+    images: Sequence[str] = (),
+) -> bool | None:
     """One `submit`, classified: written, refused, or unknown.
 
     See the module docstring for why the last two are different answers.  The
     refusal comes back as `False` — the one result a caller may safely act on by
-    trying somewhere else.
+    trying somewhere else.  `images` are passed only when present, so a
+    text-only submit keeps its existing payload shape.
     """
+    payload: dict[str, Any] = {"agent": agent, "text": text, "channel": channel}
+    if images:
+        payload["images"] = list(images)
     try:
         await window.call_tool(
             SUBMIT,
-            {"agent": agent, "text": text, "channel": channel},
+            payload,
             timeout=_T.timeouts.transport.window,
         )
     except Exception as exc:  # noqa: BLE001 - three answers, and this is both
@@ -160,7 +171,13 @@ async def _peer(
 
 
 async def to_window(
-    config: Config, agent: str, text: str, channel: str, *, client: Client | None = None
+    config: Config,
+    agent: str,
+    text: str,
+    channel: str,
+    *,
+    client: Client | None = None,
+    images: Sequence[str] = (),
 ) -> bool | None:
     """Hand a message to the window showing this agent's conversation.
 
@@ -181,7 +198,7 @@ async def to_window(
             timeout=_T.timeouts.transport.window,
             client=client,
         ) as window:
-            return await submit_to(window, agent, text, channel)
+            return await submit_to(window, agent, text, channel, images)
     except Exception as exc:  # noqa: BLE001 - nothing written, because nothing reached
         logger.info("no window for %s could be reached: %s", agent, exc)
         return False
@@ -410,6 +427,7 @@ async def hand_over(
     *,
     what: str,
     window_client: Client | None = None,
+    images: Sequence[str] = (),
 ) -> None:
     """Put a message into the agent's conversation, or fail.
 
@@ -423,6 +441,9 @@ async def hand_over(
     function logs are the only place it appears; a caller that had to write them
     would be a caller writing this function again.
 
+    `images` are `data:` URLs the channel received with the message; they ride
+    the same `submit` and become image parts on the turn they start.
+
     **The retry below is for the window's own gap**: an agent's window attaches a
     moment after its stack comes up, and one that lost its attach takes it again
     within `pacing.reconnect`.  So a refusal is tried again at that pace — the
@@ -430,7 +451,9 @@ async def hand_over(
     since its words may be in the conversation already.
     """
     for attempt in range(1, _T.timeouts.stream.handover + 1):
-        handed = await to_window(config, agent, text, channel, client=window_client)
+        handed = await to_window(
+            config, agent, text, channel, client=window_client, images=images
+        )
         if handed is True:
             return
         if handed is None:

@@ -4609,6 +4609,20 @@ async def test_a_message_handed_over_by_another_channel_runs_as_if_typed() -> No
     assert channels == ["wechat"]
 
 
+async def test_images_handed_over_by_a_channel_travel_with_the_turn() -> None:
+    """A channel's image data URL rides `deliver` into `run_turn(images=…)`."""
+    client = FakeAgentClient(answering("看到了"))
+    app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
+    image = "data:image/png;base64,AAAA"
+    async with app.run_test(size=SIZE) as pilot:
+        app.deliver("[image]", "wechat", (image,))
+        await settle(pilot, app)
+
+    assert client.prompts == ["[image]"]
+    assert client.channels == ["wechat"]
+    assert client.images == [[image]]
+
+
 async def test_the_window_attaches_to_its_inbox_and_a_push_reaches_the_queue() -> None:
     """The half above `deliver`: the window holds a session open, and is pushed to.
 

@@ -153,6 +153,27 @@ async def test_a_handed_over_message_reaches_the_attached_window() -> None:
     assert seen == [Handover(ticket=1, text="hi", channel="wechat")]
 
 
+async def test_a_handover_carries_channel_images() -> None:
+    """An image a channel received travels with the hand-over as a data URL."""
+    server = control.build_server()
+    image = "data:image/png;base64,AAAA"
+
+    async with attached(server) as seen, Client(server) as channel:
+        await submitted(
+            channel,
+            "jack",
+            text="[image]",
+            channel="wechat",
+            images=[image],
+        )
+        await until(lambda: seen)
+        round_tripped = decode(encode(seen[0]))
+
+    assert seen[0].images == (image,)
+    assert round_tripped == seen[0]
+    assert Handover(ticket=1, text="text only", channel="wechat").images == ()
+
+
 async def test_a_signature_is_a_handover_and_the_person_s_answer_is_its_terminal() -> (
     None
 ):

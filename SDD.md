@@ -2077,6 +2077,27 @@ file and poll loop; a subagent does not, and the plugin is one shared process.
 The connection's arrival and departure are drawn as harness lines
 (`[⚡ Wechat online]`, `[✗ Wechat offline]`), not turns.
 
+**Media crosses the same bridge.** An inbound image, voice note or file arrives
+as an `item_list` media item whose bytes are encrypted (AES-128-ECB) behind a
+CDN reference; `ilink.py` downloads and decrypts it. An image becomes a `data:`
+URL carried by the hand-over and then an image part on the turn's user message
+(`[image]` in the text). A voice note uses WeChat's own `text` transcript when
+present, otherwise the bytes are staged under `agents/<agent>/wechat/` and
+transcribed through the media plugin's `transcribe_audio`; the transcript is
+the turn's text (`[voice note] …`). A file is staged the same way and copied
+into the agent's cabinet through `file_save`, and the turn names its cabinet
+path. A failure to retrieve or process one of these is named in the turn's text
+rather than dropped. Dedup keys media items by `message_id` (or their media
+reference when absent), and a staged copy is removed once it has been
+transcribed or saved.
+
+Outbound, `wechat_send_message` takes `text`, `image` and `file` (a local path
+or a `data:` URI for the latter two); the bridge's protocol sends one item per
+`sendmessage`, so a combined reply is sent in the order text, image, file. Each
+media item is encrypted, uploaded through `getuploadurl` and the CDN, and then
+sent as an `image_item` or `file_item`; a bridge or CDN refusal raises rather
+than reporting `sent`.
+
 ### 9.2 Peer agents (A2A over MQTT)
 
 `plugins/a2a/` carries agent-to-agent traffic over MQTT, using the published
@@ -3363,7 +3384,6 @@ existing capabilities that can be merged or removed.
 |---|---|---|
 | A question the person answers | An `ask_user` tool, and `_approve` routed to every channel that has a person: the window, WeChat, a peer. | **`_approve` to a post is implemented** (§10.3): a `machine` class is decided by the approver's model, a `human` class is signed at the approver's terminal, and a headless post refuses it. A general `ask_user` for a WeChat or peer turn is still absent; such a turn that asks runs unasked. |
 | An enforced approval gate | A harness-side permission policy: tool and action classes that require approval, refusal as the default on an unattended turn, an approval gate before config edits and job definitions, and a read-only/destructive classification taken from a tool's own declaration. | `_approve` is a meta-parameter the model chooses to send (§7.7), and a classic turn with no watcher runs the call unasked (§7.7, §10.3): WeChat, peer, subagent, agent-task and scheduled turns have no gate unless the model sends one. An org profile's unattended post refuses a local request rather than enforcing a policy. Config edits have none either (§11.8), `job_set` writes arbitrary code, and a configured server can do anything its tools allow. For an agent that reads untrusted web and chat content, approval must be a boundary the harness enforces, not a hint the model may follow. |
-| WeChat media | Inbound image, voice note and file become an attachment, a transcription or a cabinet document; an outbound reply can carry an image or a file. | The bridge is text-only in both directions. The media server already transcribes and the cabinet already stores images, so the missing half is the bridge. |
 | A spend budget | A `budget:` section (per turn, day or conversation), a usage ledger, and a hard stop. | Usage is measured per turn and logged (§6.5, §11.7), but nothing bounds it. Decision and compactor calls are logged under their own kinds and left out of the turn's usage (§5.3), so even the logged figure understates spend. On a paid model an unbounded loop is a bill. |
 | Retry of transient model failures | A bounded retry with backoff whose policy distinguishes a request that never left from one that may have been billed, and an optional ordered fallback model per conversation when the primary keeps failing. | Both SDK clients are built with `max_retries=0` so a repeat cannot double-bill a generation, and no caller retries: one transient network error or a rate-limit answer ends the whole turn (§6.5). The embeddings server already separates the free case — a connection that never opened — from the billable one (§8.4); the chat path does not carry the same distinction. |
 | Scheduled catch-up | A per-task policy for fires missed while no instance ran, instead of a manual `schedule_run_now`. | Cron users expect anacron-like backfill; a laptop asleep at the due moment currently loses the run. |
@@ -3402,7 +3422,7 @@ invariant it serves. The order is a suggested priority.
 | Overlapping extension paths | Keep MCP plugins as the code extension surface and skills as the instruction surface. Fold `cli:` rows into skills or environment docs, give `job` one scoped role — a deterministic workflow without its direct server backdoor — or remove it in favour of plugin tools, and keep non-callable skills and CLI entries out of the tool catalogue. | A capability can arrive as a plugin, external MCP server, REST proxy, `cli:` row, skill, job or agent task. A job's workflow half overlaps agent tasks, subagents and shell scripts; its tool half overlaps MCP tools, and its `call(server, tool)` door bypasses the hub's catalogue and any per-call approval (§2.6, §7.7). Skills and CLI rows are searchable but not callable, so the model learns to tell them apart (§7.3). |
 | Seven config-editing tool families | Replace the repeated get/set/list/remove/set-enabled verbs of `mcp_*`, `rest_api_*`, `cli_*`, `skill_*`, `job_*`, `model_*` and `organization_*` with one generic section-editing family parameterized by section and schema; keep file-level skill and job editing only where the format needs files. | More than thirty model-facing tools repeat the same CRUD shape over different sections (§3.4, §11.8). The connection families already share their implementation through `family` and `configfile`, but their schemas and wording are repeated per family; a generic tool shrinks the catalogue the model searches and gives the approval gate of §14.3 one place to stand. |
 | Three file-tunnel providers | Keep one provider behind the `expose_local_file`/`unexpose_local_file` contract, or move the other two out to external processes; reduce the built-in adapters and health monitor to the provider that is actually deployed. | `slife2-file-tunnel` carries complete provider implementations for ngrok, localhost.run and Cloudflare (§12.1) plus lifecycle and liveness probing for all three, while the machine config activates exactly one. One published-route contract with one adapter keeps the share listener, token pinning and reachability probe tested once. |
-| WeChat in the default stack | Make the WeChat bridge an optional plugin outside the default stack; keep QR login, session lifetime, typing refresh, dedup window and its text-only limit inside it, and leave the shared channel contract with source and delivery. | The bridge serves one product integration through a dedicated login and a roughly daily session (§9.1), yet it is a local server started in every default stack (§2.6). A deployment that never scans a WeChat login still carries its process; making the bridge opt-in keeps the default stack focused on the generic channel contract. |
+| WeChat in the default stack | Make the WeChat bridge an optional plugin outside the default stack; keep QR login, session lifetime, typing refresh, dedup window and its media protocol inside it, and leave the shared channel contract with source and delivery. | The bridge serves one product integration through a dedicated login and a roughly daily session (§9.1), yet it is a local server started in every default stack (§2.6). A deployment that never scans a WeChat login still carries its process; making the bridge opt-in keeps the default stack focused on the generic channel contract. |
 
 ## Appendix A. Invariants
 

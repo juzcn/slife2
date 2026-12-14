@@ -61,10 +61,14 @@ transcript.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import hashlib
 import json
 import logging
+import mimetypes
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -75,19 +79,40 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 
 import slife2.helpers.timeouts as _T
+from slife2.helpers.threads import off_loop
 from slife2.libs.harness import notes
 from slife2.libs.harness.handover import hand_over, note_to_window
 from slife2.libs.host import statefile
 from slife2.libs.host.config import (
+    CABINET_SERVER_NAME,
+    MEDIA_SERVER_NAME,
     WECHAT_SERVER_NAME,
     Config,
     for_the_call,
     load_cached,
 )
-from slife2.libs.host.paths import agent_dir, home_key, in_home, known_homes
+from slife2.libs.host.paths import (
+    agent_dir,
+    home_key,
+    in_home,
+    known_homes,
+    local_path,
+    work_dir,
+)
 from slife2.libs.host.paths import home as home_dir
-from slife2.libs.plugin.audience import FOR_THE_MODEL, unaddressed
-from slife2.libs.plugin.protocol import agent_or_blank, house_server, serve_plugin
+from slife2.libs.plugin.audience import (
+    FOR_THE_MODEL,
+    conversation_meta,
+    unaddressed,
+)
+from slife2.libs.plugin.protocol import (
+    agent_or_blank,
+    close_server,
+    house_server,
+    open_server,
+    serve_plugin,
+    tool_payload,
+)
 from slife2.libs.plugin.vocabulary import (
     WECHAT_CHANNEL,
 )
@@ -95,7 +120,7 @@ from slife2.libs.plugin.vocabulary import (
     WECHAT_MARKER as MARKER_PREFIX,
 )
 from slife2.plugins.wechat import ilink
-from slife2.plugins.wechat.ilink import Http, IlinkClient
+from slife2.plugins.wechat.ilink import Cdn, Http, IlinkClient
 
 logger = logging.getLogger(__name__)
 
@@ -264,7 +289,14 @@ class Session:
     Everything a process keeps for one login, keyed by the agent it belongs to.
     """
 
-    def __init__(self, agent: str, *, http: Http, home: str = "") -> None:
+    def __init__(
+        self,
+        agent: str,
+        *,
+        http: Http,
+        cdn: Cdn = ilink.DEFAULT_CDN,
+        home: str = "",
+    ) -> None:
         self.agent = agent
         #: The data directory this login lives in, **kept rather than looked
         #: up**.  The poll loop outlives the call that started it, so a path
@@ -272,7 +304,7 @@ class Session:
         #: whatever directory the *daemon* is in — and the cursor would be
         #: written into another home's login file (`slife2.libs.host.paths.home`).
         self.home = home
-        self.client = IlinkClient(http=http)
+        self.client = IlinkClient(http=http, cdn=cdn)
         #: Message keys seen inside the dedup window — the bridge re-serves
         #: recent messages, so this is what tells a re-delivery from somebody
         #: typing the same thing twice.
@@ -336,6 +368,47 @@ class Session:
     @property
     def polling(self) -> bool:
         return self.poll is not None and not self.poll.done()
+
+
+#: The two inbound-media seams, beside the bridge and the window: `(session,
+#: staged file path)`.  A voice note is transcribed through the media plugin
+#: and a file is copied into the cabinet through the cabinet plugin; both are
+#: injectable so a test drives the whole media path with no peer server
+#: anywhere, and both default to the real one-hop calls.
+TranscribeAudio = Callable[[Session, Path], Awaitable[str]]
+SaveCabinetFile = Callable[[Session, Path], Awaitable[dict[str, Any]]]
+
+
+def _answer_text(answer: Any) -> str:
+    """The text one scalar-returning tool call answered with."""
+    data = getattr(answer, "data", None)
+    if isinstance(data, str):
+        return data
+    blocks = getattr(answer, "content", None) or []
+    texts = [getattr(block, "text", None) for block in blocks]
+    return "\n".join(one for one in texts if isinstance(one, str))
+
+
+def _safe_filename(name: str) -> str:
+    """A bridge-supplied filename made safe for staging and the cabinet.
+
+    Only the basename survives, and characters Windows and WeChat paths treat
+    as separators or control are dropped; an empty answer falls back to
+    `file`.  The name is display and address, never a path the sender chose.
+    """
+    base = str(name or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    cleaned = "".join(
+        ch for ch in base if ch.isprintable() and ch not in '<>:"|?*'
+    ).strip(". ")
+    return cleaned[:120] or "file"
+
+
+def _shown_path(session: Session, path: Path) -> str:
+    """A staged path as the model reads paths: relative to the data directory."""
+    try:
+        return path.resolve().relative_to(Path(session.home).resolve()).as_posix()
+    except (OSError, ValueError):
+        return str(path)
 
 
 # ── The session file ────────────────────────────────────────────────────
@@ -444,9 +517,10 @@ def clear_session(agent: str) -> bool:
     return True
 
 
-#: How this plugin hands a message to the agent: `(agent, prompt)`, and it is a
-#: seam because a test drives the whole loop without an agent server anywhere.
-Deliver = Callable[[str, str], Awaitable[None]]
+#: How this plugin hands a message to the agent: `(agent, prompt)` or
+#: `(agent, prompt, images)`, and it is a seam because a test drives the whole
+#: loop without an agent server anywhere.
+Deliver = Callable[..., Awaitable[None]]
 
 #: How this plugin tells a window about its own link: `(agent, line)`, drawing a
 #: harness line rather than running a turn (`slife2.plugins.tui.server`'s `note`).  A
@@ -508,8 +582,11 @@ class Wechat:
         *,
         source: Callable[[], Config] | None = None,
         http: Http = ilink.request,
+        cdn: Cdn = ilink.DEFAULT_CDN,
         deliver: Deliver | None = None,
         note: Note | None = None,
+        transcribe: TranscribeAudio | None = None,
+        save_file: SaveCabinetFile | None = None,
         directory: Path | None = None,
     ) -> None:
         #: The config this process started on, and the reader that makes a
@@ -519,8 +596,11 @@ class Wechat:
         self._config = config
         self._source = source
         self._http = http
+        self._cdn = cdn
         self._deliver = deliver or self._deliver_to_window
         self._note = note or self._note_window
+        self._transcribe = transcribe or self._transcribe_via_media
+        self._save_file = save_file or self._save_via_cabinet
         #: The homes whose logins this process watches.  `None` means every
         #: home on the machine (`slife2.libs.host.paths.known_homes`), which is the
         #: real answer: this is one process serving every agent, so it resumes
@@ -548,7 +628,7 @@ class Wechat:
         where = _home_key(home or home_dir())
         found = self._sessions.get((where, agent))
         if found is None:
-            found = Session(agent, http=self._http, home=where)
+            found = Session(agent, http=self._http, cdn=self._cdn, home=where)
             self._sessions[(where, agent)] = found
         return found
 
@@ -960,13 +1040,17 @@ class Wechat:
     ) -> None:
         """One message off the wire: deduped, remembered, handed over.
 
-        **Text only.**  Anything that is not a text item is skipped *before* the
-        dedup key is recorded, because an image or a voice note would otherwise
-        burn the key for the conversation and take the next real message with
-        it, so the ordering is the fix.
+        A text item keeps its old key (peer, token, words) and synchronous
+        hand-over; an image, voice note or file item takes the media path below
+        and is skipped *before* its dedup key is recorded when the item is
+        malformed, so a non-text item never burns the conversation's key.
         """
         items = message.get("item_list")
         first = items[0] if isinstance(items, list) and items else {}
+        media = ilink.media_message(first) if isinstance(first, Mapping) else None
+        if media is not None:
+            self._queue_media(session, message, media, batch)
+            return
         item = first.get("text_item") if isinstance(first, Mapping) else {}
         text = str((item or {}).get("text") or "")
         if not text.strip():
@@ -995,6 +1079,235 @@ class Wechat:
         session.client.last_contact = {"from_id": peer, "context_token": token}
         session.heard_from = True
         self._hand_over(session, peer, token, text)
+
+    def _queue_media(
+        self,
+        session: Session,
+        message: Mapping[str, Any],
+        media: ilink.MediaMessage,
+        batch: set[str],
+    ) -> None:
+        """Dedup one media item and start its download-and-hand-over task."""
+        now = time.time()
+        peer = str(message.get("from_user_id") or "")
+        token = str(message.get("context_token") or "")
+        message_id = message.get("message_id")
+        if message_id is not None and str(message_id):
+            identity = f"id:{message_id}"
+        else:
+            material = (
+                json.dumps(media.media, sort_keys=True, default=str)
+                + "\0"
+                + media.filename
+                + "\0"
+                + media.text
+            )
+            identity = hashlib.sha1(material.encode("utf-8")).hexdigest()
+        key = f"{peer}::{token}::media:{media.kind}:{identity}"
+        if session.seen.has(key, now=now) and key not in batch:
+            return
+        batch.add(key)
+        session.seen.add(key, now=now)
+        session.client.last_contact = {"from_id": peer, "context_token": token}
+        session.heard_from = True
+        if len(session.inflight) >= MAX_INFLIGHT:
+            logger.warning(
+                "wechat %s: %d messages in flight already; dropping one from %s",
+                session.agent,
+                len(session.inflight),
+                peer,
+            )
+            return
+        task = self._spawn_in_home(
+            Path(session.home),
+            self._media_answer(session, peer, token, media),
+        )
+        session.inflight.add(task)
+        task.add_done_callback(session.inflight.discard)
+
+    async def _media_answer(
+        self,
+        session: Session,
+        peer: str,
+        token: str,
+        media: ilink.MediaMessage,
+    ) -> None:
+        """Retrieve one media item, then deliver what it became as a turn.
+
+        The typing indicator goes up before the download so the sender sees
+        movement while the bytes are fetched and transcribed; `_answer` keeps
+        it up while the turn runs and takes it down on its failure path too.
+        """
+        self._typing_on(session, peer, token)
+        try:
+            text, images = await self._read_media_message(session, media)
+        except BaseException:
+            self._typing_off(session, peer)
+            raise
+        prompt = f"{marker(peer, token)} {text}"
+        await self._answer(session, peer, token, prompt, images=images)
+
+    async def _read_media_message(
+        self, session: Session, media: ilink.MediaMessage
+    ) -> tuple[str, tuple[str, ...]]:
+        """An inbound media item as `(prompt text, image data URLs)`.
+
+        Image bytes become a data URL the window turns into image parts on the
+        user message; a voice note becomes a transcript (WeChat's own `text`,
+        else the media plugin's transcription); a file is copied into the
+        cabinet and the prompt names its path there.  A failure never drops
+        the message silently: the prompt says what came back and why it could
+        not be processed, so the model can tell the person.
+        """
+        try:
+            if media.kind == "image":
+                data = await session.client.download_media(
+                    media.media, aeskey=media.aeskey
+                )
+                mime = ilink.image_mime(data)
+                url = f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+                return "[image]", (url,)
+            if media.kind == "voice":
+                if media.text.strip():
+                    return f"[voice note] {media.text.strip()}", ()
+                data = await session.client.download_media(media.media)
+                suffix = ilink.VOICE_SUFFIXES.get(media.encode_type, "silk")
+                path = await self._stage_media(session, data, f"voice.{suffix}")
+                try:
+                    transcript = await self._transcribe(session, path)
+                except Exception as exc:  # noqa: BLE001 - named in the prompt
+                    logger.warning(
+                        "wechat %s: voice note could not be transcribed: %s",
+                        session.agent,
+                        exc,
+                    )
+                    return (
+                        "[voice note could not be transcribed: "
+                        f"{exc}; voice file saved at {_shown_path(session, path)}]",
+                        (),
+                    )
+                await self._discard_staged(path)
+                transcript = transcript.strip()
+                if not transcript:
+                    return "[voice note] (no speech was transcribed)", ()
+                return f"[voice note] {transcript}", ()
+            if media.kind == "file":
+                data = await session.client.download_media(media.media)
+                filename = _safe_filename(media.filename)
+                path = await self._stage_media(session, data, filename)
+                try:
+                    saved = await self._save_file(session, path)
+                except Exception as exc:  # noqa: BLE001 - named in the prompt
+                    logger.warning(
+                        "wechat %s: file %r could not be saved: %s",
+                        session.agent,
+                        filename,
+                        exc,
+                    )
+                    return (
+                        f"[file {filename} could not be saved to the cabinet: "
+                        f"{exc}; received file saved at {_shown_path(session, path)}]",
+                        (),
+                    )
+                await self._discard_staged(path)
+                where = str(saved.get("path") or saved.get("key") or "")
+                if where:
+                    return f"[file {filename} saved to the cabinet at {where}]", ()
+                return f"[file {filename} saved to the cabinet]", ()
+        except Exception as exc:  # noqa: BLE001 - named in the prompt
+            logger.warning(
+                "wechat %s: a %s message could not be retrieved: %s",
+                session.agent,
+                media.kind,
+                exc,
+            )
+            return f"[{media.kind} could not be retrieved: {exc}]", ()
+        return f"[{media.kind} is not a media kind this bridge reads]", ()
+
+    async def _stage_media(self, session: Session, data: bytes, filename: str) -> Path:
+        """Write transferred bytes under the agent's `wechat/` folder and
+        answer the staged file.  A unique directory per item keeps two files
+        of the same name apart while they are being transcribed or saved."""
+
+        def write() -> Path:
+            with in_home(Path(session.home)):
+                root = agent_dir(session.agent) / "wechat" / uuid.uuid4().hex[:12]
+            root.mkdir(parents=True, exist_ok=True)
+            path = root / filename
+            path.write_bytes(data)
+            return path
+
+        return await off_loop(write)
+
+    async def _discard_staged(self, path: Path) -> None:
+        """Remove one staged file and its unique directory, best effort."""
+
+        def remove() -> None:
+            with contextlib.suppress(OSError):
+                path.unlink()
+            with contextlib.suppress(OSError):
+                path.parent.rmdir()
+
+        await off_loop(remove)
+
+    async def _transcribe_via_media(self, session: Session, path: Path) -> str:
+        """Transcribe a staged voice file through the media plugin."""
+        config = self._call_config()
+        client = await open_server(
+            config.server("media").url,
+            name=MEDIA_SERVER_NAME,
+            fallback_tool="transcribe_audio",
+            timeout=_T.timeouts.transport.media_request,
+        )
+        try:
+            answer = await client.call_tool(
+                "transcribe_audio",
+                {"input": str(path)},
+                meta=conversation_meta(session.agent, home=session.home),
+                timeout=_T.timeouts.transport.media_request,
+            )
+        finally:
+            await close_server(client)
+        text = _answer_text(answer)
+        if not text.strip():
+            raise RuntimeError("the media server returned no transcript")
+        return text
+
+    async def _save_via_cabinet(self, session: Session, path: Path) -> dict[str, Any]:
+        """Copy a staged file into the agent's cabinet through `file_save`."""
+        config = self._call_config()
+        client = await open_server(
+            config.server("cabinet").url,
+            name=CABINET_SERVER_NAME,
+            fallback_tool="file_save",
+            timeout=_T.timeouts.work.hub,
+        )
+        try:
+            answer = await client.call_tool(
+                "file_save",
+                {"paths": [str(path)]},
+                meta=conversation_meta(session.agent, home=session.home),
+                timeout=_T.timeouts.work.hub,
+            )
+        finally:
+            await close_server(client)
+        payload = tool_payload(answer)
+        saved = payload.get("saved")
+        if isinstance(saved, list) and saved and isinstance(saved[0], dict):
+            return saved[0]
+        failed = payload.get("failed")
+        reason = "the cabinet returned no saved row"
+        if failed is not None:
+            if (
+                isinstance(failed, list)
+                and failed
+                and isinstance(failed[0], dict)
+                and failed[0].get("error")
+            ):
+                reason = str(failed[0]["error"])
+            elif isinstance(failed, str) and failed:
+                reason = failed
+        raise RuntimeError(reason)
 
     def _hand_over(self, session: Session, peer: str, token: str, text: str) -> None:
         """Give one message to the agent as a turn of its own.
@@ -1027,7 +1340,12 @@ class Wechat:
         task.add_done_callback(session.inflight.discard)
 
     async def _answer(
-        self, session: Session, peer: str, token: str, prompt: str
+        self,
+        session: Session,
+        peer: str,
+        token: str,
+        prompt: str,
+        images: tuple[str, ...] = (),
     ) -> None:
         """Hand over one prompt, with the typing indicator up while it is worked.
 
@@ -1043,7 +1361,10 @@ class Wechat:
         """
         self._typing_on(session, peer, token)
         try:
-            await self._deliver(session.agent, prompt)
+            if images:
+                await self._deliver(session.agent, prompt, images)
+            else:
+                await self._deliver(session.agent, prompt)
         except Exception as exc:  # noqa: BLE001 — one message is not the loop
             self._typing_off(session, peer)
             # **An error rather than a warning**, because this is the one outcome
@@ -1167,7 +1488,9 @@ class Wechat:
 
     # ── Handing over, for real ───────────────────────────────────────────
 
-    async def _deliver_to_window(self, agent: str, prompt: str) -> None:
+    async def _deliver_to_window(
+        self, agent: str, prompt: str, images: tuple[str, ...] = ()
+    ) -> None:
         """Hand one message over to the window showing this agent's conversation.
 
         **The window and not the agent server**, and that is the whole of what
@@ -1182,6 +1505,9 @@ class Wechat:
         window open.**  The plugin keeps a session per agent, and this says which
         one (`slife2.plugins.tui.server`).
 
+        `images` are the data URLs an inbound image became; they ride the
+        hand-over and the window hands them to `run_turn(images=…)`.
+
         **The retry and the classification are `slife2.libs.harness.handover.hand_over`'s** —
         one copy of "the window may be attaching right now" for every caller, and
         one copy of the rule that a call which did not come back may not be
@@ -1194,7 +1520,12 @@ class Wechat:
         whose whole point is the terminal must not do (`slife2.libs.harness.handover`).
         """
         await hand_over(
-            self._call_config(), agent, prompt, CONFIG_KEY, what="a WeChat message"
+            self._call_config(),
+            agent,
+            prompt,
+            CONFIG_KEY,
+            what="a WeChat message",
+            images=images,
         )
 
     # ── The QR login ─────────────────────────────────────────────────────
@@ -1673,34 +2004,102 @@ class Wechat:
         )
 
     async def send(
-        self, session: Session, peer: str, token: str, text: str
+        self,
+        session: Session,
+        peer: str,
+        token: str,
+        text: str = "",
+        *,
+        image: str = "",
+        file: str = "",
     ) -> dict[str, Any]:
-        """`wechat_send_message`: one text, to one conversation.
+        """`wechat_send_message`: text, an image, a file, or a combination.
 
         **Every way this can fail raises**, which is the whole of what makes the
         answer trustworthy: the envelope below is a `200` that says no, and a
         caller that had to read "sent" out of a returned sentence would be
-        reading a reply the bridge had thrown away as one that landed.
+        reading a reply the bridge had thrown away as one that landed.  The
+        bridge sends one item per `sendmessage`, so a reply carrying text and a
+        media item is several calls in a row, in the order text, image, file.
         """
         await self.ready(session)
         client = session.client
         if not client.is_logged_in:
             raise ToolError("WeChat is not connected — call `wechat_login` first.")
-        if not peer.strip() or not text.strip():
+        if not peer.strip() or not (text.strip() or image.strip() or file.strip()):
             raise ToolError(
-                "both `peer_wechat_id` and `text` are needed, and neither may be empty."
+                "`peer_wechat_id` and at least one of `text`, `image` or `file` "
+                "are needed; neither may be empty."
+            )
+        image_data: bytes | None = None
+        if image.strip():
+            image_data, _image_name = await self._read_outbound(
+                session, image.strip(), kind="image"
+            )
+        file_data: bytes | None = None
+        file_name = ""
+        if file.strip():
+            file_data, file_name = await self._read_outbound(
+                session, file.strip(), kind="file"
             )
 
         # The reply is going out, so the indicator comes down now rather than
         # when the turn ends — the model may have more work to do, and a person
         # who has been answered should stop being told otherwise.
         self._typing_off(session, peer)
-        try:
-            result = await client.send_message(peer, token, text)
-        except Exception as exc:  # noqa: BLE001 — a failure the model reads
-            logger.warning("wechat %s: send to %s failed: %s", session.agent, peer, exc)
-            raise ToolError(f"the message to {peer} could not be sent: {exc}") from exc
+        if text.strip():
+            try:
+                result = await client.send_message(peer, token, text)
+            except Exception as exc:  # noqa: BLE001 — a failure the model reads
+                logger.warning(
+                    "wechat %s: send to %s failed: %s", session.agent, peer, exc
+                )
+                raise ToolError(
+                    f"the message to {peer} could not be sent: {exc}"
+                ) from exc
+            self._check_send(session, result)
+        if image_data is not None:
+            try:
+                result = await client.send_image(peer, token, image_data)
+            except Exception as exc:  # noqa: BLE001 — a failure the model reads
+                logger.warning(
+                    "wechat %s: image send to %s failed: %s",
+                    session.agent,
+                    peer,
+                    exc,
+                )
+                raise ToolError(
+                    f"the image to {peer} could not be sent: {exc}"
+                ) from exc
+            self._check_send(session, result)
+        if file_data is not None:
+            try:
+                result = await client.send_file(peer, token, file_name, file_data)
+            except Exception as exc:  # noqa: BLE001 — a failure the model reads
+                logger.warning(
+                    "wechat %s: file send to %s failed: %s",
+                    session.agent,
+                    peer,
+                    exc,
+                )
+                raise ToolError(f"the file to {peer} could not be sent: {exc}") from exc
+            self._check_send(session, result)
+        with contextlib.suppress(Exception):
+            await client.send_typing(peer, token, status=2)
+        logger.debug(
+            "wechat %s: sent %d characters, %d image byte(s), %d file byte(s) to %s",
+            session.agent,
+            len(text),
+            len(image_data or b""),
+            len(file_data or b""),
+            peer,
+        )
+        return {"sent": True}
 
+    @staticmethod
+    def _check_send(session: Session, result: Mapping[str, Any]) -> None:
+        """Read one `sendmessage` acknowledgement; raise on either "no"."""
+        client = session.client
         # A rejected token comes back as a 200 carrying an error envelope, and
         # a send that reads that as success is a reply the model believes it
         # delivered.
@@ -1723,12 +2122,79 @@ class Wechat:
                 f"the server refused the send (ret={ret}); the login is still "
                 f"connected, so try again in a moment."
             )
-        with contextlib.suppress(Exception):
-            await client.send_typing(peer, token, status=2)
-        logger.debug(
-            "wechat %s: sent %d characters to %s", session.agent, len(text), peer
-        )
-        return {"sent": True}
+
+    async def _read_outbound(
+        self, session: Session, source: str, *, kind: str
+    ) -> tuple[bytes, str]:
+        """One outbound source as `(bytes, filename)`.
+
+        A local path (absolute, or relative to the data directory or the
+        agent's working directory) or a `data:` URI.  No `http(s)` fetch: a
+        reply carrying media names bytes on this machine, and fetching an
+        address a model wrote belongs to the tools that already guard it.
+        """
+        if source.startswith("data:"):
+            header, sep, payload = source.partition(",")
+            if not sep:
+                raise ToolError("the `data:` URI carries no payload.")
+            meta = header[5:]
+            is_base64 = meta.endswith(";base64")
+            mime = (meta[: -len(";base64")] if is_base64 else meta) or ("text/plain")
+            try:
+                if is_base64:
+                    data = base64.b64decode(payload, validate=True)
+                else:
+                    data = payload.encode("utf-8")
+            except Exception as exc:  # noqa: BLE001 - the source's refusal
+                raise ToolError(f"the `data:` URI could not be decoded: {exc}") from exc
+            ext = mimetypes.guess_extension(mime) or (
+                ".png" if kind == "image" else ".bin"
+            )
+            name = f"image{ext}" if kind == "image" else f"file{ext}"
+        else:
+            if source.startswith(("http://", "https://")):
+                raise ToolError(
+                    "`http(s)` sources are not fetched by WeChat send — save the "
+                    "file locally first, or pass a local path or `data:` URI."
+                )
+            path = await off_loop(self._outbound_path, session, source)
+            try:
+                data = await off_loop(path.read_bytes)
+            except OSError as exc:
+                raise ToolError(f"could not read {source!r}: {exc}") from exc
+            name = path.name
+        if not data:
+            raise ToolError(f"{source!r} is empty, so there is nothing to send.")
+        if len(data) > ilink.MAX_MEDIA_BYTES:
+            raise ToolError(
+                f"{source!r} is {len(data) / 1_048_576:.1f} MB, over the "
+                f"{ilink.MAX_MEDIA_BYTES // 1_048_576} MB limit."
+            )
+        return data, name
+
+    @staticmethod
+    def _outbound_path(session: Session, source: str) -> Path:
+        """Resolve an outbound local path in the data directory or work dir."""
+        value = source.strip()
+        with in_home(Path(session.home)):
+            try:
+                data_relative = local_path(value, base=Path(session.home))
+            except ValueError:
+                data_relative = None
+            try:
+                work_relative = local_path(value, base=work_dir(session.agent))
+            except ValueError:
+                work_relative = None
+        candidates: list[Path] = []
+        if Path(value).expanduser().is_absolute():
+            candidates = [Path(value).expanduser()]
+        else:
+            candidates = [one for one in (data_relative, work_relative) if one]
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        shown = candidates[0] if candidates else Path(value)
+        raise ToolError(f"no such file: {shown}")
 
     async def logout(self, session: Session) -> dict[str, Any]:
         """`wechat_logout`: stop watching, forget the login, forget its QR.
@@ -1787,18 +2253,31 @@ def build_server(
     *,
     source: Callable[[], Config] | None = None,
     http: Http = ilink.request,
+    cdn: Cdn = ilink.DEFAULT_CDN,
     deliver: Deliver | None = None,
     note: Note | None = None,
+    transcribe: TranscribeAudio | None = None,
+    save_file: SaveCabinetFile | None = None,
 ) -> FastMCP:
     """The server slife2 starts, wired to one :class:`Wechat`.
 
-    `http`, `deliver` and `note` are the three seams, and they are the three
-    things that reach outside this process: the bridge, the agent server, and the
-    window showing this conversation.  All have a real default and all are
-    replaceable, so a test drives the whole login, poll, delivery, reply and
+    `http`, `cdn`, `deliver`, `note`, `transcribe` and `save_file` are the seams:
+    the bridge's JSON and CDN transfers, the agent server/window, and the two
+    peer calls inbound media makes (the media plugin's transcription and the
+    cabinet's file_save).  All have a real default and all are replaceable, so a
+    test drives the whole login, poll, media, delivery, reply and
     link-announcement path with neither a socket, an agent nor a terminal.
     """
-    plugin = Wechat(config, source=source, http=http, deliver=deliver, note=note)
+    plugin = Wechat(
+        config,
+        source=source,
+        http=http,
+        cdn=cdn,
+        deliver=deliver,
+        note=note,
+        transcribe=transcribe,
+        save_file=save_file,
+    )
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP):
@@ -1862,28 +2341,42 @@ def build_server(
     async def wechat_send_message(
         ctx: Context,
         peer_wechat_id: str,
-        text: str,
+        text: str = "",
         context_token: str = "",
+        image: str = "",
+        file: str = "",
     ) -> dict[str, Any]:
         """Send a WeChat message to somebody who has written to you.
 
         An incoming message carries its peer and context token in a
         `[Wechat:{...}]` prefix: pass those back here and the reply lands in the
-        conversation it belongs to. A turn that sends nothing reaches nobody.
+        conversation it belongs to. A turn that sends nothing reaches nobody. A
+        reply may be text, an image, a file, or text beside one or both: the
+        bridge sends one item per call, so a combined reply is several messages
+        in the order text, image, file.
 
         Args:
             peer_wechat_id: The id to send to, from the message's marker or
                 `wechat_check_status`.
-            text: The message body.
+            text: The message body. Empty when sending only an image or file.
             context_token: The conversation's token, from the same place. Empty
                 starts a new thread, which a first message wants.
+            image: An image to send — a local path or a `data:` URI. A relative
+                path is relative to your data directory.
+            file: A file to send — a local path or a `data:` URI. A relative
+                path is relative to your data directory.
 
         Returns:
             `sent` — true, because a send that did not land raises.
         """
         agent = plugin.caller(ctx)
         return await plugin.send(
-            plugin.session(agent), peer_wechat_id, context_token, text
+            plugin.session(agent),
+            peer_wechat_id,
+            context_token,
+            text,
+            image=image,
+            file=file,
         )
 
     @mcp.tool(name="wechat_logout", meta=FOR_THE_MODEL)

@@ -42,13 +42,27 @@ re-serves recent messages until the cursor advances, so a client that does not
 persist it re-ingests the whole replay window after every restart.  The cursor
 is this client's state and the *file* is the plugin's business; `updates_buf`
 is where the two meet.
+
+## Media
+
+An image, voice note or file rides the bridge encrypted with AES-128-ECB and
+PKCS#7 padding, and downloaded/uploaded through the WeChat CDN rather than
+through the JSON endpoints.  The JSON calls (`getupdates`, `getuploadurl`,
+`sendmessage`) carry the metadata and a CDN reference whose `full_url` or
+`encrypt_query_param` names the bytes; the `Cdn` seam beside `Http` is where
+those transfers happen.  `media_message`, `media_url`, `media_key`,
+`encrypt_media` and `decrypt_media` are the pure protocol halves; the
+`IlinkClient` methods wrap them with the send and download envelopes.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import hashlib
 import json
 import logging
+import os
 import random
 import time
 from collections.abc import Mapping
@@ -57,12 +71,49 @@ from typing import Any, Protocol
 from urllib.parse import quote
 
 import httpx2
+from cryptography.hazmat.primitives import padding
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 import slife2.helpers.timeouts as _T
 
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://ilinkai.weixin.qq.com"
+
+#: Where media lives when the bridge has not handed out a `full_url`: the
+#: legacy CDN concatenation, and the upload endpoint built from `upload_param`.
+CDN_BASE_URL = "https://novac2c.cdn.weixin.qq.com/c2c"
+
+#: Message item types, as the protocol numbers them.
+ITEM_TEXT = 1
+ITEM_IMAGE = 2
+ITEM_VOICE = 3
+ITEM_FILE = 4
+ITEM_VIDEO = 5
+
+#: `getuploadurl`'s media types.
+MEDIA_IMAGE = 1
+MEDIA_VIDEO = 2
+MEDIA_FILE = 3
+MEDIA_VOICE = 4
+
+#: The voice `encode_type` values, as file suffixes for the transcription tool.
+VOICE_SUFFIXES: dict[int, str] = {
+    1: "pcm",
+    2: "adpcm",
+    3: "feature",
+    4: "speex",
+    5: "amr",
+    6: "silk",
+    7: "mp3",
+    8: "ogg",
+}
+
+#: The file formats the AES-128-ECB key length allows, and the ceiling on one
+#: media transfer in either direction.  100 MiB is the documented inbound limit;
+#: a larger transfer is refused before it is held in memory.
+AES_KEY_BYTES = 16
+MAX_MEDIA_BYTES = 100 * 1024 * 1024
 
 #: The client the far end is told it is talking to.  `2.4.10` is not this
 #: project's version: it is the *bridge's* protocol revision — the release the
@@ -149,6 +200,255 @@ async def request(
         response = await session.request(method, url, headers=dict(headers), **kwargs)
         logger.debug("ilink %s %s -> %s", method, url, response.status_code)
         return Answer(status=response.status_code, text=response.text)
+
+
+class Cdn(Protocol):
+    """One CDN transfer, as media needs it: ciphertext down, ciphertext up.
+
+    The media path is not JSON — the bridge's encrypted bytes ride a plain HTTP
+    body, and the upload answer is a header rather than an envelope — so it is
+    its own seam beside :class:`Http`, not a widening of that one.  A test that
+    fakes the bridge's JSON endpoints therefore stays the shape it was, and a
+    test about media fakes this one.
+    """
+
+    async def fetch(self, url: str, *, timeout: float) -> bytes: ...
+
+    async def put(
+        self,
+        url: str,
+        data: bytes,
+        *,
+        headers: Mapping[str, str],
+        timeout: float,
+    ) -> tuple[int, Mapping[str, str]]: ...
+
+
+class HttpCdn:
+    """The real :class:`Cdn`: one `httpx2` request per transfer.
+
+    Like :func:`request`, a client per call — a session bound to a loop that
+    has gone is the failure this design avoids, and media transfers are rare
+    enough that a handshake costs nothing worth holding a session for.
+    """
+
+    async def fetch(self, url: str, *, timeout: float) -> bytes:
+        async with httpx2.AsyncClient(timeout=httpx2.Timeout(timeout)) as session:
+            response = await session.get(url)
+            logger.debug("ilink cdn GET -> %s", response.status_code)
+            if not 200 <= response.status_code < 300:
+                raise RuntimeError(
+                    f"the WeChat CDN answered {response.status_code} for a download"
+                )
+            return response.content
+
+    async def put(
+        self,
+        url: str,
+        data: bytes,
+        *,
+        headers: Mapping[str, str],
+        timeout: float,
+    ) -> tuple[int, Mapping[str, str]]:
+        async with httpx2.AsyncClient(timeout=httpx2.Timeout(timeout)) as session:
+            response = await session.post(url, content=data, headers=dict(headers))
+            logger.debug("ilink cdn POST -> %s", response.status_code)
+            return response.status_code, {
+                str(key).lower(): str(value) for key, value in response.headers.items()
+            }
+
+
+#: The default CDN seam: one instance is stateless and safe to share.
+DEFAULT_CDN = HttpCdn()
+
+
+@dataclass(frozen=True)
+class MediaMessage:
+    """One inbound media item, as the bridge described it.
+
+    `kind` is `image`, `voice` or `file`; `media` is the CDN reference the
+    download and key resolution read.  `aeskey` is `image_item`'s own hex key
+    when it carried one, `filename` is `file_item.file_name`, and `text` is
+    the transcript WeChat sometimes attaches to a voice note.  `encode_type`
+    picks the suffix a saved voice file is given for the transcription tool.
+    """
+
+    kind: str
+    media: Mapping[str, Any]
+    aeskey: str = ""
+    filename: str = ""
+    text: str = ""
+    encode_type: int = 0
+
+
+def _integer(value: Any, default: int = 0) -> int:
+    """A protocol number that may arrive as a number or a numeric string."""
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def media_message(item: Mapping[str, Any]) -> MediaMessage | None:
+    """One `item_list` element as a :class:`MediaMessage`, or None.
+
+    None is the protocol's own "this item is not media this build can read" —
+    an unknown type, a container missing its field, or a media block with no
+    CDN reference.  A voice item that already carries `text` without media is
+    still readable: that is WeChat's own transcript and needs no download.
+    """
+    if not isinstance(item, Mapping):
+        return None
+    raw_type = _integer(item.get("type"))
+    if raw_type == ITEM_IMAGE:
+        body = item.get("image_item")
+        if not isinstance(body, Mapping):
+            return None
+        media = body.get("media")
+        if not isinstance(media, Mapping) or not media:
+            return None
+        return MediaMessage(
+            kind="image",
+            media=media,
+            aeskey=str(body.get("aeskey") or ""),
+        )
+    if raw_type == ITEM_VOICE:
+        body = item.get("voice_item")
+        if not isinstance(body, Mapping):
+            return None
+        media = body.get("media")
+        text = str(body.get("text") or "")
+        if not isinstance(media, Mapping) or not media:
+            if not text.strip():
+                return None
+        return MediaMessage(
+            kind="voice",
+            media=media if isinstance(media, Mapping) else {},
+            text=text,
+            encode_type=_integer(body.get("encode_type")),
+        )
+    if raw_type == ITEM_FILE:
+        body = item.get("file_item")
+        if not isinstance(body, Mapping):
+            return None
+        media = body.get("media")
+        if not isinstance(media, Mapping) or not media:
+            return None
+        return MediaMessage(
+            kind="file",
+            media=media,
+            filename=str(body.get("file_name") or "file"),
+        )
+    return None
+
+
+def media_url(media: Mapping[str, Any]) -> str:
+    """Where one media reference can be downloaded from.
+
+    `full_url` is preferred because the bridge may place media on a CDN other
+    than the documented legacy base; only when it is absent is the old
+    `{cdnBaseUrl}/download?...` concatenation used.
+    """
+    full = media.get("full_url")
+    if isinstance(full, str) and full:
+        return full
+    param = media.get("encrypt_query_param")
+    if isinstance(param, str) and param:
+        return f"{CDN_BASE_URL}/download?encrypted_query_param={quote(param, safe='')}"
+    raise ValueError("media carries neither `full_url` nor `encrypt_query_param`")
+
+
+def media_key(media: Mapping[str, Any], *, aeskey: str = "") -> bytes:
+    """The 16-byte AES-128 key for one media reference.
+
+    Three spellings exist in the protocol: `image_item.aeskey` is raw hex; a
+    `media.aes_key` is base64 of either the 16 raw bytes or the ASCII hex
+    string.  All three are resolved here once; anything else is a refusal rather
+    than a key guessed out of the wrong length.
+    """
+    if aeskey:
+        try:
+            key = bytes.fromhex(aeskey)
+        except ValueError as exc:
+            raise ValueError(f"the media aeskey is not hex: {exc}") from exc
+        if len(key) != AES_KEY_BYTES:
+            raise ValueError(
+                f"the media aeskey is {len(key)} bytes, not {AES_KEY_BYTES}"
+            )
+        return key
+    encoded = media.get("aes_key")
+    if not isinstance(encoded, str) or not encoded:
+        raise ValueError("media carries no AES key")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except Exception as exc:  # noqa: BLE001 - any decode failure is the refusal
+        raise ValueError(f"media aes_key is not base64: {exc}") from exc
+    if len(raw) == AES_KEY_BYTES:
+        return raw
+    if len(raw) == AES_KEY_BYTES * 2:
+        try:
+            key = bytes.fromhex(raw.decode("ascii"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError(
+                f"media aes_key decodes to text that is not hex: {exc}"
+            ) from exc
+        if len(key) == AES_KEY_BYTES:
+            return key
+    raise ValueError(
+        f"media aes_key is {len(raw)} bytes — neither a 16-byte key nor a "
+        "32-character hex key"
+    )
+
+
+def aes_key_header(key: bytes) -> str:
+    """A key as an outbound `media.aes_key`: base64 of the ASCII hex string."""
+    return base64.b64encode(key.hex().encode("ascii")).decode("ascii")
+
+
+def encrypt_media(data: bytes, key: bytes) -> bytes:
+    """AES-128-ECB + PKCS#7, the bridge's media encryption."""
+    padder = padding.PKCS7(128).padder()
+    padded = padder.update(data) + padder.finalize()
+    encryptor = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
+    return encryptor.update(padded) + encryptor.finalize()
+
+
+def decrypt_media(data: bytes, key: bytes) -> bytes:
+    """The inverse of :func:`encrypt_media`; bad padding is a refusal."""
+    decryptor = Cipher(algorithms.AES(key), modes.ECB()).decryptor()
+    padded = decryptor.update(data) + decryptor.finalize()
+    unpadder = padding.PKCS7(128).unpadder()
+    return unpadder.update(padded) + unpadder.finalize()
+
+
+def image_mime(data: bytes) -> str:
+    """The image media type a byte header names, or JPEG as WeChat's default.
+
+    The bridge's image item carries no MIME field, so the bytes' own signature
+    is what a data URL can honestly name.  PNG, JPEG, GIF and WebP are the
+    formats the model wires accept; anything else is named as JPEG rather than
+    sent without a type.
+    """
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def _header(headers: Mapping[str, str], name: str) -> str:
+    """One response header, case-insensitively."""
+    wanted = name.lower()
+    for key, value in headers.items():
+        if str(key).lower() == wanted:
+            return str(value)
+    return ""
 
 
 def headers(token: str | None = None) -> dict[str, str]:
@@ -266,8 +566,9 @@ class IlinkClient:
     `poll_login_status`, `start`, `get_session_dict`).
     """
 
-    def __init__(self, *, http: Http = request) -> None:
+    def __init__(self, *, http: Http = request, cdn: Cdn = DEFAULT_CDN) -> None:
         self._http = http
+        self._cdn = cdn
         self._bot_token: str = ""
         self._base_url: str = BASE_URL
         self._get_updates_buf: str = ""
@@ -563,6 +864,37 @@ class IlinkClient:
         retry by — so it is random per call rather than derived from the text,
         which would make two identical messages one message.
         """
+        return await self._send_items(
+            to_user_id,
+            context_token,
+            [{"type": ITEM_TEXT, "text_item": {"text": text}}],
+        )
+
+    async def send_image(
+        self, to_user_id: str, context_token: str, data: bytes
+    ) -> dict[str, Any]:
+        """Upload and send one image, answering the send's envelope."""
+        return await self._send_media(to_user_id, context_token, MEDIA_IMAGE, data, "")
+
+    async def send_file(
+        self,
+        to_user_id: str,
+        context_token: str,
+        filename: str,
+        data: bytes,
+    ) -> dict[str, Any]:
+        """Upload and send one file, answering the send's envelope."""
+        return await self._send_media(
+            to_user_id, context_token, MEDIA_FILE, data, filename
+        )
+
+    async def _send_items(
+        self,
+        to_user_id: str,
+        context_token: str,
+        items: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """One `sendmessage` carrying *items*; one item per call is the rule."""
         client_id = f"slife2-wechat-{random.randint(0, 0xFFFFFFFF):08x}"
         return await self._post(
             "ilink/bot/sendmessage",
@@ -574,11 +906,126 @@ class IlinkClient:
                     "message_type": 2,
                     "message_state": 2,
                     "context_token": context_token,
-                    "item_list": [{"type": 1, "text_item": {"text": text}}],
+                    "item_list": list(items),
                 },
                 "base_info": base_info(),
             },
         )
+
+    async def _send_media(
+        self,
+        to_user_id: str,
+        context_token: str,
+        media_type: int,
+        data: bytes,
+        filename: str,
+    ) -> dict[str, Any]:
+        """Encrypt, upload, and send one image or file.
+
+        The protocol's four steps, in order: `getuploadurl` with the plaintext
+        size/MD5, ciphertext AES-128-ECB with PKCS#7, a plain POST of the
+        ciphertext to the CDN whose answer header is the message's
+        `encrypt_query_param`, and a one-item `sendmessage` carrying the media
+        object.  The key travels as base64 of its ASCII hex spelling.
+        """
+        if not data:
+            raise ValueError("cannot send empty media")
+        if len(data) > MAX_MEDIA_BYTES:
+            raise ValueError(
+                f"media is {len(data) / 1_048_576:.1f} MB, over the "
+                f"{MAX_MEDIA_BYTES // 1_048_576} MB limit"
+            )
+        key = os.urandom(AES_KEY_BYTES)
+        aeskey_hex = key.hex()
+        filekey = os.urandom(AES_KEY_BYTES).hex()
+        ciphertext = await asyncio.to_thread(encrypt_media, data, key)
+        rawsize = len(data)
+        rawfilemd5 = hashlib.md5(data, usedforsecurity=False).hexdigest()
+        filesize = len(ciphertext)
+        answer = await self._post(
+            "ilink/bot/getuploadurl",
+            {
+                "filekey": filekey,
+                "media_type": media_type,
+                "to_user_id": to_user_id,
+                "rawsize": rawsize,
+                "rawfilemd5": rawfilemd5,
+                "filesize": filesize,
+                "no_need_thumb": True,
+                "aeskey": aeskey_hex,
+                "base_info": base_info(),
+            },
+        )
+        ret = answer.get("ret")
+        if error_envelope(answer) or ret not in (None, 0):
+            reason = envelope_error(answer) or f"ret={ret}"
+            raise RuntimeError(f"the bridge refused the upload: {reason}")
+        upload_url = answer.get("upload_full_url")
+        if not isinstance(upload_url, str) or not upload_url:
+            param = answer.get("upload_param")
+            if not isinstance(param, str) or not param:
+                raise RuntimeError("the bridge returned no upload URL")
+            upload_url = (
+                f"{CDN_BASE_URL}/upload?encrypted_query_param="
+                f"{quote(param, safe='')}&filekey={quote(filekey, safe='')}"
+            )
+        status, response_headers = await self._cdn.put(
+            upload_url,
+            ciphertext,
+            headers={"Content-Type": "application/octet-stream"},
+            timeout=_T.timeouts.transport.wechat_request,
+        )
+        if not 200 <= status < 300:
+            raise RuntimeError(f"the WeChat CDN answered {status} for an upload")
+        encrypted_param = _header(response_headers, "x-encrypted-param")
+        if not encrypted_param:
+            raise RuntimeError("the WeChat CDN answered without x-encrypted-param")
+        media = {
+            "encrypt_query_param": encrypted_param,
+            "aes_key": aes_key_header(key),
+            "encrypt_type": 1,
+        }
+        if media_type == MEDIA_IMAGE:
+            item: dict[str, Any] = {
+                "type": ITEM_IMAGE,
+                "image_item": {"media": media, "mid_size": filesize},
+            }
+        elif media_type == MEDIA_FILE:
+            item = {
+                "type": ITEM_FILE,
+                "file_item": {
+                    "media": media,
+                    "file_name": filename,
+                    "len": str(rawsize),
+                },
+            }
+        else:
+            raise ValueError(f"media_type {media_type} is not one this sends")
+        return await self._send_items(to_user_id, context_token, [item])
+
+    async def download_media(
+        self, media: Mapping[str, Any], *, aeskey: str = ""
+    ) -> bytes:
+        """Fetch and decrypt one inbound media reference.
+
+        The key resolution and the AES step run in a worker thread: a voice
+        note or video is megabytes, and this client shares the plugin's event
+        loop with every other agent's poll.
+        """
+        url = media_url(media)
+        key = media_key(media, aeskey=aeskey)
+        ciphertext = await self._cdn.fetch(
+            url, timeout=_T.timeouts.transport.wechat_request
+        )
+        if len(ciphertext) > MAX_MEDIA_BYTES + AES_KEY_BYTES:
+            raise ValueError(
+                f"the media is {len(ciphertext) / 1_048_576:.1f} MB, over the "
+                f"{MAX_MEDIA_BYTES // 1_048_576} MB limit"
+            )
+        try:
+            return await asyncio.to_thread(decrypt_media, ciphertext, key)
+        except Exception as exc:  # noqa: BLE001 - bad padding is a refusal
+            raise ValueError(f"the media could not be decrypted: {exc}") from exc
 
     async def send_typing(
         self, to_user_id: str, context_token: str, status: int = 1

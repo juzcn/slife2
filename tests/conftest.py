@@ -88,6 +88,7 @@ _DIALERS: dict[str, tuple[str, ...]] = {
     "slife2.plugins.agent.core": ("open_server",),
     "slife2.plugins.agent.membership": ("open_server",),
     "slife2.plugins.context.server": ("open_server",),
+    "slife2.plugins.wechat.server": ("open_server",),
     "slife2.clients.model": ("open_server",),
     "slife2.clients.embedder": ("open_server",),
     # The a2a plugin, which dials for one thing only: a subagent's turn.  A
