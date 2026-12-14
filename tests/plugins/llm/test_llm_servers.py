@@ -3547,3 +3547,120 @@ def test_responses_is_served_on_its_own_port(tmp_path, monkeypatch) -> None:
     (mcp, address, _args) = served[0]
     assert address.url == "http://127.0.0.1:24003/mcp"
     assert mcp.name == openai_responses_server.SERVER_NAME
+
+
+# --- documents and audio ------------------------------------------------------
+
+
+def test_anthropic_translates_documents_and_drops_audio(caplog) -> None:
+    """PDF and plain text become document blocks; audio has no block here."""
+    pdf = {
+        "type": "file",
+        "file": {
+            "file_data": "data:application/pdf;base64,JVBERg==",
+            "filename": "r.pdf",
+        },
+    }
+    text = {
+        "type": "file",
+        "file": {"file_data": "data:text/plain;base64,aGVsbG8="},
+    }
+    remote = {"type": "file", "file": {"file_url": "https://x.test/r.pdf"}}
+    audio = {
+        "type": "input_audio",
+        "input_audio": {"data": "UklGRg==", "format": "wav"},
+    }
+
+    with caplog.at_level(logging.WARNING):
+        blocks = to_anthropic_blocks([pdf, text, remote, audio])
+
+    assert blocks == [
+        {
+            "type": "document",
+            "source": {
+                "type": "base64",
+                "media_type": "application/pdf",
+                "data": "JVBERg==",
+            },
+            "title": "r.pdf",
+        },
+        {
+            "type": "document",
+            "source": {"type": "text", "media_type": "text/plain", "data": "hello"},
+        },
+        {"type": "document", "source": {"type": "url", "url": "https://x.test/r.pdf"}},
+    ]
+    assert any("'input_audio'" in record.getMessage() for record in caplog.records)
+
+
+def test_responses_translates_documents_and_audio() -> None:
+    content = [
+        {
+            "type": "file",
+            "file": {
+                "file_data": "data:application/pdf;base64,JVBERg==",
+                "filename": "r.pdf",
+            },
+        },
+        {"type": "file", "file": {"file_url": "https://x.test/r.pdf"}},
+        {
+            "type": "input_audio",
+            "input_audio": {"data": "UklGRg==", "format": "wav"},
+        },
+    ]
+    _, items = to_responses_input([Message(role="user", content=content)])
+
+    assert items == [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_file",
+                    "file_data": "data:application/pdf;base64,JVBERg==",
+                    "filename": "r.pdf",
+                },
+                {"type": "input_file", "file_url": "https://x.test/r.pdf"},
+                {
+                    "type": "input_audio",
+                    "input_audio": {"data": "UklGRg==", "format": "wav"},
+                },
+            ],
+        }
+    ]
+
+
+def test_chat_completions_translates_documents_and_audio(caplog) -> None:
+    messages = [
+        Message(
+            role="user",
+            content=[
+                {
+                    "type": "file",
+                    "file": {
+                        "file_data": "data:application/pdf;base64,JVBERg==",
+                        "filename": "r.pdf",
+                    },
+                },
+                {
+                    "type": "input_audio",
+                    "input_audio": {"data": "SUQ=", "format": "mp3"},
+                },
+                {"type": "file", "file": {"file_url": "https://x.test/r.pdf"}},
+            ],
+        )
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        converted = openai_provider_messages(messages, reasoning=False)
+
+    assert converted[0]["content"] == [
+        {
+            "type": "file",
+            "file": {
+                "file_data": "data:application/pdf;base64,JVBERg==",
+                "filename": "r.pdf",
+            },
+        },
+        {"type": "input_audio", "input_audio": {"data": "SUQ=", "format": "mp3"}},
+    ]
+    assert any("dropping a document" in r.getMessage() for r in caplog.records)

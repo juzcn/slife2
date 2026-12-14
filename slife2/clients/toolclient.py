@@ -31,10 +31,12 @@ A handful of harness calls — `list_tools`, `call_tool`, `tool_exists`,
   smaller answer, it is a wrong one.  `total` is the *catalogue's* count — every
   category, skills and CLI entries included, loaded or not — and not the length
   of the list beside it, which is only what the model holds now.
-* `call_tool` → `{"text": str, "ok": bool}`.  **A failure is a value, not an
-  exception**: an upstream that refused the call is one caller's bad data, which
-  the model gets to read and act on.  `ok` is carried separately so the
-  transcript can still show the call as failed — see `slife2.libs.turn.tools.ToolFailed`.
+* `call_tool` → `{"text": str, "ok": bool}`, plus optional `surface`/`blocking`
+  and `media` — the non-text content blocks the far end returned, carried as
+  media descriptors.  **A failure is a value, not an exception**: an upstream
+  that refused the call is one caller's bad data, which the model gets to read
+  and act on.  `ok` is carried separately so the transcript can still show the
+  call as failed — see `slife2.libs.turn.tools.ToolFailed`.
 * `tool_exists` → the three-value catalogue answer plus, when the row is
   present, its advertised definition.  `acquire_tool` is the one reader that
   uses the definition: the tool it builds carries the row's spec, which the
@@ -57,6 +59,7 @@ import slife2.helpers.timeouts as _T
 from slife2.libs.host.paths import catalogue_db
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.plugin.protocol import tool_payload, unreadable
+from slife2.libs.turn import attachments
 from slife2.libs.turn.messages import ToolSpec
 from slife2.libs.turn.tools import (
     CATALOGUE_MISSING,
@@ -623,16 +626,24 @@ def _proxy(client: Client, name: str, conversation_id: tuple[str, str] | None = 
             # produces text, so the only way to say "this one failed" without
             # the transcript calling it a success is to fail.
             raise ToolFailed(text or f"{name} failed without saying why")
+        try:
+            media = attachments.parse_media(payload.get("media"))
+        except ValueError:
+            raise unreadable(
+                "the toolhub", "return the media a tool answered with", payload
+            ) from None
         surface = payload.get("surface")
-        if isinstance(surface, dict):
+        if isinstance(surface, dict) or media:
             # The out-of-band half of a tool's answer: the loop decides whether
             # it blocks, and the window's registry reads its kind.  This hop
-            # carries it; it does not interpret it.
+            # carries it; it does not interpret it.  `media` is the other half
+            # the loop acts on: non-text content blocks the far end returned.
             return ToolAnswer(
                 text=text,
                 ok=True,
-                surface=surface,
+                surface=surface if isinstance(surface, dict) else None,
                 blocking=bool(payload.get("blocking")),
+                media=media,
             )
         return text
 

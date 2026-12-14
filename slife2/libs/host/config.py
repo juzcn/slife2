@@ -1245,6 +1245,14 @@ class ModelSettings:
         return "image" in self.input
 
     @property
+    def accepts_documents(self) -> bool:
+        return "document" in self.input
+
+    @property
+    def accepts_audio(self) -> bool:
+        return "audio" in self.input
+
+    @property
     def prompt_window(self) -> int:
         """The tokens a request's messages may occupy: the window minus the
         completion request.

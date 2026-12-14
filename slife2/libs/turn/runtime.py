@@ -30,7 +30,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
@@ -1513,6 +1513,10 @@ class TurnRuntime:
         | None = None,
         deliver: Deliver | None = None,
         compress: Compress | None = None,
+        media: Callable[
+            [ToolCall, Sequence[dict[str, Any]], list[Message]], Awaitable[str]
+        ]
+        | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
         background: bool = True,
     ) -> AgentLoop:
@@ -1542,6 +1546,7 @@ class TurnRuntime:
             surface=surface,
             deliver=deliver,
             compress=compress,
+            media=media,
             present=present,
             # **The conversation, for the two async tools.**  A task id is not
             # a capability: a model that learns another conversation's id must

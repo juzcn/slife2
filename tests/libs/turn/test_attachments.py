@@ -366,3 +366,155 @@ def test_the_note_names_the_source_it_knows() -> None:
 
     unnamed = attachments.image_note({"type": "image_url", "image_url": {}})
     assert "image not stored: an unnamed source" in unnamed
+
+
+# --- media-typed tool results -------------------------------------------------
+
+
+def test_a_media_descriptor_becomes_a_conversation_part() -> None:
+    image = attachments.media_part(attachments.media_item("image", "image/png", "aGk="))
+    assert image == (
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}},
+        "",
+    )
+
+    audio = attachments.media_part(
+        attachments.media_item("audio", "audio/wav", "UklGRg==")
+    )
+    assert audio == (
+        {"type": "input_audio", "input_audio": {"data": "UklGRg==", "format": "wav"}},
+        "",
+    )
+
+    document = attachments.media_part(
+        attachments.media_item("document", "application/pdf", "JVBERg==", "report.pdf")
+    )
+    assert document == (
+        {
+            "type": "file",
+            "file": {
+                "file_data": "data:application/pdf;base64,JVBERg==",
+                "filename": "report.pdf",
+            },
+        },
+        "",
+    )
+
+
+def test_an_unknown_media_type_is_refused_not_guessed() -> None:
+    part, refusal = attachments.media_part(
+        attachments.media_item("image", "image/svg+xml", "PHN2Zz4=")
+    )
+    assert part is None
+    assert "image/svg+xml" in refusal and "is not an image format" in refusal
+
+    part, refusal = attachments.media_part(
+        attachments.media_item("audio", "audio/ogg", "T2dnUw==")
+    )
+    assert part is None
+    assert "audio/ogg" in refusal and "wav or mp3" in refusal
+
+
+def test_an_oversized_media_block_is_refused_by_its_size(monkeypatch) -> None:
+    monkeypatch.setattr(attachments, "MAX_BYTES", 4)
+    part, refusal = attachments.media_part(
+        attachments.media_item("image", "image/png", "A" * 16)
+    )
+    assert part is None
+    assert "over the" in refusal
+
+
+def test_a_tools_media_lands_on_the_last_user_message() -> None:
+    messages: list[Message] = [
+        Message(role="user", content="earlier"),
+        Message(role="assistant", content="hello"),
+        Message(role="user", content="take a screenshot"),
+    ]
+    note = attachments.attach_media(
+        messages,
+        (
+            attachments.media_item("image", "image/png", "aGk="),
+            attachments.media_item("audio", "audio/mpeg", "SUQ="),
+        ),
+        accepted={"image": True, "audio": True, "document": True},
+        model="vision-model",
+    )
+
+    assert messages[0].content == "earlier"
+    assert messages[2].content == [
+        {"type": "text", "text": "take a screenshot"},
+        {
+            "type": "image_url",
+            "image_url": {"url": "data:image/png;base64,aGk="},
+        },
+        {"type": "input_audio", "input_audio": {"data": "SUQ=", "format": "mp3"}},
+    ]
+    assert "[image attached: image/png]" in note
+    assert "[audio attached: audio/mpeg]" in note
+
+
+def test_a_model_that_cannot_read_a_kind_is_told_not_handed_it() -> None:
+    messages = [Message(role="user", content="hi")]
+    note = attachments.attach_media(
+        messages,
+        (attachments.media_item("image", "image/png", "aGk="),),
+        accepted={"image": False, "audio": False, "document": True},
+        model="text-only",
+    )
+
+    assert messages[0].content == "hi", "nothing was injected"
+    assert "[image not attached: text-only cannot read images]" in note
+
+    documents = [Message(role="user", content="read this")]
+    doc_note = attachments.attach_media(
+        documents,
+        (attachments.media_item("document", "application/pdf", "JVBERg=="),),
+        accepted={"image": False, "audio": False, "document": True},
+        model="document-model",
+    )
+    assert documents[0].content[1] == {
+        "type": "file",
+        "file": {"file_data": "data:application/pdf;base64,JVBERg=="},
+    }
+    assert "[document attached: application/pdf]" in doc_note
+
+
+def test_media_wire_parsing_refuses_damage() -> None:
+    item = attachments.media_item("image", "image/png", "aGk=")
+    assert attachments.parse_media([item]) == (item,)
+    assert attachments.parse_media(None) == ()
+
+    with pytest.raises(ValueError):
+        attachments.parse_media("nope")
+    with pytest.raises(ValueError):
+        attachments.parse_media(
+            [{"kind": "video", "mime": "video/mp4", "data": "AA=="}]
+        )
+    with pytest.raises(ValueError):
+        attachments.parse_media([{"kind": "image", "mime": "", "data": "AA=="}])
+
+
+def test_dropping_a_document_or_audio_leaves_its_note() -> None:
+    messages = [
+        Message(
+            role="user",
+            content=[
+                {"type": "text", "text": "read this"},
+                {
+                    "type": "file",
+                    "file": {
+                        "file_data": "data:application/pdf;base64,JVBERg==",
+                        "filename": "a.pdf",
+                    },
+                },
+                {
+                    "type": "input_audio",
+                    "input_audio": {"data": "UklGRg==", "format": "wav"},
+                },
+            ],
+        )
+    ]
+
+    assert attachments.drop(messages) == 2
+    assert "document not stored: application/pdf" in messages[0].content[1]["text"]
+    assert "audio not stored: audio/wav" in messages[0].content[2]["text"]

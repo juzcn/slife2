@@ -137,12 +137,18 @@ class ToolAnswer:
     user's action.  A tool that produces neither returns `ToolAnswer(text, ok)`
     and behaves exactly as before — which is what keeps the surface contract an
     addition rather than a second result path.
+
+    `media` is the non-text content blocks the tool returned as
+    `attachments.media_item` descriptors.  They ride beside the text to the
+    agent's media handler, which decides whether the turn's model can receive
+    them as conversation attachments.
     """
 
     text: str
     ok: bool = True
     surface: dict[str, Any] | None = None
     blocking: bool = False
+    media: tuple[dict[str, Any], ...] = ()
 
 
 #: How a tool is implemented: arguments in, and **the answer** out — text, or an

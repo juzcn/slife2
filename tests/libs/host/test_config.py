@@ -429,6 +429,26 @@ providers:
     assert provider.model("blind").accepts_images is False
 
 
+def test_document_and_audio_input_are_declared_the_same_way(tmp_path) -> None:
+    path = write(
+        tmp_path,
+        """
+providers:
+  p:
+    api: openai-completions
+    base_url: https://example.test/v1
+    models:
+      - model: reads
+        input: [text, document, audio]
+        context_window: 1000
+""",
+    )
+    model = load(path).provider("p").model("reads")
+    assert model.accepts_documents is True
+    assert model.accepts_audio is True
+    assert model.accepts_images is False
+
+
 def test_the_responses_store_flag_is_tri_state(tmp_path) -> None:
     """Absent must stay distinguishable from `false`.
 

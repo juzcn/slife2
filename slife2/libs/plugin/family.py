@@ -44,6 +44,7 @@ from fastmcp.exceptions import ToolError
 
 import slife2.helpers.timeouts as _T
 from slife2.clients.gateway import (
+    CallAnswer,
     ClientFactory,
     Connection,
     proxied_name,
@@ -478,19 +479,29 @@ class Held:
         if self.link is not None:
             self.link.connection.connecting()
 
+    async def call_result(
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        meta: dict[str, Any] | None = None,
+    ) -> CallAnswer:
+        """Run one tool of this entry's server.  `CallAnswer`, never raises.
+
+        The caller has already refused a switched-off entry (`Family.call`), which
+        is the only way there is no link to run it on.
+        """
+        assert self.link is not None
+        return await self.link.connection.call_result(tool, arguments, meta)
+
     async def call(
         self,
         tool: str,
         arguments: dict[str, Any],
         meta: dict[str, Any] | None = None,
     ) -> tuple[str, bool]:
-        """Run one tool of this entry's server.  `(text, ok)`, never raises.
-
-        The caller has already refused a switched-off entry (`Family.call`), which
-        is the only way there is no link to run it on.
-        """
-        assert self.link is not None
-        return await self.link.connection.call(tool, arguments, meta)
+        """Run one tool of this entry's server.  `(text, ok)`, never raises."""
+        answer = await self.call_result(tool, arguments, meta)
+        return answer.text, answer.ok
 
     async def release(self) -> None:
         """Let go of this entry's server, closing it if this home was the last.
@@ -755,7 +766,7 @@ class Family:
         await self.settle()
         return {"sources": [one.declaration() for one in self._held.values()]}
 
-    async def call(
+    async def call_result(
         self,
         source: str,
         tool: str,
@@ -763,8 +774,8 @@ class Family:
         meta: dict[str, Any] | None = None,
         *,
         words: FamilyWords,
-    ) -> tuple[str, bool]:
-        """Run one tool of one held entry.  `(text, ok)`, never raises.
+    ) -> CallAnswer:
+        """Run one tool of one held entry.  `CallAnswer`, never raises.
 
         **A switched-off entry refuses, and this is the one place that has to
         say so.**  A disabled source's rows stay in the catalogue so a search
@@ -786,21 +797,38 @@ class Family:
         **A sentence, and not JSON like the tools' own answers**, because this
         is not one of ours: it is the *result* of somebody else's tool, and the
         hub hands it to the model as the `text` of a call it made.  The
-        contract that carries it is `call_source`'s (`{"text", "ok"}`), which the
-        model never sees and which every call in this system keeps.
+        contract that carries it is `call_source`'s (`{"text", "ok"}`, plus the
+        non-text `media` blocks when there are any), which the model never sees
+        and which every call in this system keeps.
         """
         one = self._held.get(source)
         if one is None:
             # The hub routes by what it was told, so this is a hub that has a row
             # this family did not declare — an entry removed in the last moment,
             # or a name it invented.  Said as what it is.
-            return f"{source!r} is not a server this plugin holds any more", False
+            return CallAnswer(
+                f"{source!r} is not a server this plugin holds any more", False
+            )
         if not one.settings.enabled:
-            return (
+            return CallAnswer(
                 f"{source!r} is switched off, so nothing was run. Its "
-                f"`{words.enable_tool}` tool turns it on."
-            ), False
-        return await one.call(tool, arguments, meta)
+                f"`{words.enable_tool}` tool turns it on.",
+                False,
+            )
+        return await one.call_result(tool, arguments, meta)
+
+    async def call(
+        self,
+        source: str,
+        tool: str,
+        arguments: dict[str, Any],
+        meta: dict[str, Any] | None = None,
+        *,
+        words: FamilyWords,
+    ) -> tuple[str, bool]:
+        """Run one tool of one held entry.  `(text, ok)`, never raises."""
+        answer = await self.call_result(source, tool, arguments, meta, words=words)
+        return answer.text, answer.ok
 
     def start(self) -> None:
         """Begin connecting to every entry that is switched on.
@@ -1677,14 +1705,17 @@ def build_family_server(
         the conversation a call is for is a fact only the far end can act on, and
         this process is a second hop on the way there rather than a reader.
         """
-        text, ok = await family.current().call(
+        answer = await family.current().call_result(
             source,
             tool,
             arguments,
             forwarded_conversation(request_meta(ctx)),
             words=words,
         )
-        return {"text": text, "ok": ok}
+        payload: dict[str, Any] = {"text": answer.text, "ok": answer.ok}
+        if answer.media:
+            payload["media"] = list(answer.media)
+        return payload
 
     if management is not None:
         management(mcp, family)

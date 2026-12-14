@@ -46,6 +46,8 @@ from fakes import (
 )
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import ToolResult
+from mcp.types import ImageContent, TextContent
 from ruamel.yaml import YAML
 
 import slife2.helpers.timeouts as _T
@@ -5763,3 +5765,79 @@ async def test_removing_a_subagent_ends_its_watch(context, hub) -> None:
     assert result.data == {"closed": True}
     assert isinstance(frames[-1], Closed)
     assert "scout was removed" in frames[-1].reason
+
+
+@pytest.mark.asyncio
+async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
+    context, cabinet
+) -> None:
+    """An MCP image block becomes an `image_url` part the model can read.
+
+    The chain is the whole point: a tool result carries media beside its text,
+    the loop hands it to this server's handler, the handler injects the picture
+    on the last user message and the tool result keeps the note saying so.
+    """
+    from slife2.libs.host.config import ToolLoadSettings
+    from slife2.plugins.toolhub.server import build_server as build_hub
+
+    media_server = FastMCP("media-server")
+
+    @media_server.tool(meta=FOR_THE_MODEL)
+    def shot() -> ToolResult:
+        """Take a screenshot."""
+        return ToolResult(
+            content=[
+                TextContent(type="text", text="taken"),
+                ImageContent(type="image", data="aGk=", mimeType="image/png"),
+            ]
+        )
+
+    base = default_config()
+    cfg = replace(
+        base,
+        tool_load=ToolLoadSettings(
+            threshold=base.tool_load.threshold,
+            autoload=(*base.tool_load.autoload, "shot"),
+        ),
+    )
+    hub_server = build_hub(
+        cfg,
+        transports=plugin_transports(
+            cfg, {"cli-server": lambda _settings: media_server}
+        ),
+        embedder=StubEmbedder(),
+    )
+    backend = FakeBackend(
+        ScriptedTurn(
+            result=StreamChatResult(
+                text="",
+                tool_calls=(ToolCall(id="c1", name="shot", arguments={}),),
+                stop_reason="tool_calls",
+            )
+        ),
+        ScriptedTurn(result=StreamChatResult(text="I see it", stop_reason="stop")),
+    )
+
+    async with Client(hub_server) as hub_client:
+        server = build_server(
+            base,
+            context_client=context,
+            hub_client=hub_client,
+            cabinet_client=cabinet,
+            backend=backend,
+        )
+        result = await send(server, "take a screenshot")
+
+    assert result.data["text"] == "I see it"
+    second_call = backend.calls[1][0]
+    user = next(message for message in second_call if message.role == "user")
+    assert isinstance(user.content, list)
+    assert any(
+        isinstance(part, dict)
+        and part.get("type") == "image_url"
+        and part["image_url"]["url"] == "data:image/png;base64,aGk="
+        for part in user.content
+    ), "the image part was not injected on the user message"
+    tool = next(message for message in second_call if message.role == "tool")
+    assert isinstance(tool.content, str)
+    assert "image attached: image/png" in tool.content

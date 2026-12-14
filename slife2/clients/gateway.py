@@ -101,6 +101,7 @@ from slife2.libs.host.config import ToolServerSettings
 from slife2.libs.host.runtime import entry_log_path, truncate_if_huge
 from slife2.libs.plugin.audience import with_home
 from slife2.libs.plugin.vocabulary import BLOCKING_META_KEY, SURFACE_META_KEY
+from slife2.libs.turn.attachments import media_item
 
 logger = logging.getLogger(__name__)
 
@@ -327,6 +328,76 @@ def make_client(transport: Any, handler: MessageHandler) -> Client:
     )
 
 
+def _described(block: Any) -> str:
+    """One non-text block as the sentence that says it was there."""
+    mime = getattr(block, "mime_type", None) or "unknown type"
+    payload = getattr(block, "data", None)
+    if getattr(block, "type", None) == "resource":
+        resource = getattr(block, "resource", None)
+        mime = getattr(resource, "mime_type", None) or mime
+        payload = getattr(resource, "blob", None)
+    size = f", {len(payload)} characters" if isinstance(payload, str) else ""
+    return f"[{type(block).__name__}: {mime}{size}]"
+
+
+def _media_of(block: Any) -> dict[str, Any] | None:
+    """One non-text content block as a media descriptor, or `None`.
+
+    MCP's `ImageContent` and `AudioContent` are the two typed media blocks; an
+    `EmbeddedResource` carrying blob bytes is classified by its MIME type, so a
+    PDF or image a tool embeds travels the same path as a screenshot.  A text
+    resource keeps its description — its payload is text, not media.
+    """
+    kind = getattr(block, "type", None)
+    mime = getattr(block, "mime_type", None)
+    data = getattr(block, "data", None)
+    if kind in ("image", "audio"):
+        if not isinstance(mime, str) or not isinstance(data, str):
+            return None
+        return media_item(kind, mime, data)
+    if kind == "resource":
+        resource = getattr(block, "resource", None)
+        blob = getattr(resource, "blob", None)
+        resource_mime = getattr(resource, "mime_type", None)
+        if not isinstance(blob, str) or not isinstance(resource_mime, str):
+            return None
+        if resource_mime.startswith("image/"):
+            media_kind = "image"
+        elif resource_mime.startswith("audio/"):
+            media_kind = "audio"
+        else:
+            media_kind = "document"
+        uri = getattr(resource, "uri", None)
+        name = uri.rsplit("/", 1)[-1] if isinstance(uri, str) else ""
+        return media_item(media_kind, resource_mime, blob, name)
+    return None
+
+
+def split_content(content: Any) -> tuple[str, tuple[dict[str, Any], ...]]:
+    """A call result's blocks as `(text, media)`.
+
+    Text is joined; a media block is returned as the descriptor the hops carry
+    *and* described in the text, so a caller that cannot attach it still sees
+    that an image or recording came back — and a model that can read it sees
+    both the description and the part.  A result with no blocks at all comes
+    back as a note saying so, so that an empty string is never mistaken for
+    "the tool returned nothing".
+    """
+    blocks = content if isinstance(content, list) else [content]
+    parts: list[str] = []
+    media: list[dict[str, Any]] = []
+    for block in blocks:
+        text = getattr(block, "text", None)
+        if isinstance(text, str):
+            parts.append(text)
+            continue
+        found = _media_of(block)
+        if found is not None:
+            media.append(found)
+        parts.append(_described(block))
+    return "\n".join(parts) or "(the tool returned nothing)", tuple(media)
+
+
 def flatten(content: Any) -> str:
     """A call result's content blocks as text.
 
@@ -335,18 +406,7 @@ def flatten(content: Any) -> str:
     A result with no blocks at all comes back as a note saying so, so that an
     empty string is never mistaken for "the tool returned nothing".
     """
-    blocks = content if isinstance(content, list) else [content]
-    parts: list[str] = []
-    for block in blocks:
-        text = getattr(block, "text", None)
-        if isinstance(text, str):
-            parts.append(text)
-            continue
-        mime = getattr(block, "mime_type", None) or "unknown type"
-        payload = getattr(block, "data", None)
-        size = f", {len(payload)} characters" if isinstance(payload, str) else ""
-        parts.append(f"[{type(block).__name__}: {mime}{size}]")
-    return "\n".join(parts) or "(the tool returned nothing)"
+    return split_content(content)[0]
 
 
 async def abandon(client: Client) -> None:
@@ -387,12 +447,18 @@ class CallAnswer:
     text is the tool's own answer, while a surface rides beside it for the
     window's registry.  The gateway reads the two `ToolResult.meta` keys and
     nothing else about the payload — a surface kind is the renderer's business.
+
+    `media` is the non-text content blocks the result carried — images, audio,
+    embedded blobs — as `attachments.media_item` descriptors.  The gateway does
+    not interpret them; the hops above carry them and the agent decides whether
+    its model can read them.
     """
 
     text: str
     ok: bool
     surface: dict[str, Any] | None = None
     blocking: bool = False
+    media: tuple[dict[str, Any], ...] = ()
 
 
 def _surface_of(meta: Any) -> tuple[dict[str, Any] | None, bool]:
@@ -994,9 +1060,8 @@ class Connection:
                 False,
             )
         surface, blocking = _surface_of(getattr(result, "meta", None))
-        return CallAnswer(
-            flatten(result.content), not result.is_error, surface, blocking
-        )
+        text, media = split_content(result.content)
+        return CallAnswer(text, not result.is_error, surface, blocking, media)
 
     async def close(self) -> None:
         if self._attempt is not None:

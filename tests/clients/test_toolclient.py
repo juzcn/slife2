@@ -803,3 +803,37 @@ async def test_a_tool_result_carries_its_surface_to_the_registry() -> None:
     assert whole.surface == {"kind": "test", "payload": {"x": 1}}
     assert whole.blocking is True
     assert (text, ok) == ("shown", True)
+
+
+@pytest.mark.asyncio
+async def test_a_tool_result_carries_its_media_to_the_registry() -> None:
+    """The hub's `media` rides beside the text into `ToolAnswer.media`."""
+    item = {"kind": "image", "mime": "image/png", "data": "aGk="}
+
+    class MediaHub(FakeHub):
+        async def call_tool(self, name: str, arguments: Any = None, **_: Any) -> Any:
+            if name == CALL_TOOL:
+                self.calls.append((name, arguments or {}))
+                return answer({"text": "taken", "ok": True, "media": [item]})
+            return await super().call_tool(name, arguments)
+
+    registry = ToolRegistry(await remote_tools(MediaHub()))
+    whole = await registry.execute_answer(ToolCall(id="c1", name="fake__echo"))
+
+    assert isinstance(whole, ToolAnswer)
+    assert whole.text == "taken"
+    assert whole.media == (item,)
+    assert (await registry.execute(ToolCall(id="c2", name="fake__echo"))) == (
+        "taken",
+        True,
+    )
+
+    class BrokenMedia(FakeHub):
+        async def call_tool(self, name: str, arguments: Any = None, **_: Any) -> Any:
+            if name == CALL_TOOL:
+                return answer({"text": "taken", "ok": True, "media": "not-a-list"})
+            return await super().call_tool(name, arguments)
+
+    broken = ToolRegistry(await remote_tools(BrokenMedia()))
+    with pytest.raises(UnreadableAnswer):
+        await broken.execute_answer(ToolCall(id="c3", name="fake__echo"))

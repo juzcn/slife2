@@ -25,6 +25,7 @@ from fakes import (
 import slife2.libs.harness.async_tasks as async_tasks
 from slife2.libs.harness.async_tasks import cancel_async
 from slife2.libs.model.base import Chunk, ToolCallDelta
+from slife2.libs.turn import attachments
 from slife2.libs.turn.events import (
     PREVIEW_CHARS,
     MessageCutIn,
@@ -47,6 +48,7 @@ from slife2.libs.turn.tools import (
     INTERRUPTED,
     CatalogueAnswer,
     Tool,
+    ToolAnswer,
     ToolRegistry,
 )
 
@@ -1184,3 +1186,49 @@ async def test_cancelling_a_finished_background_call_keeps_its_result() -> None:
     assert reply["result"] == "the retry policy is three tries", (
         "the undelivered result was dropped"
     )
+
+
+async def test_a_tool_results_media_is_handed_to_the_loops_media_callback() -> None:
+    """A media-bearing result stays text on the wire and gains parts via its callback.
+
+    The loop knows nothing about conversations or models: it hands the media
+    descriptors and the live message list to the server's handler and appends
+    the handler's note to the tool result so the model reads what happened.
+    """
+    media = (attachments.media_item("image", "image/png", "aGk="),)
+
+    async def shot(_arguments: dict[str, Any]) -> ToolAnswer:
+        return ToolAnswer(
+            "taken\n[ImageContent: image/png, 4 characters]", True, media=media
+        )
+
+    seen: list[tuple[ToolCall, tuple[dict[str, Any], ...]]] = []
+
+    async def attach(call, items, messages) -> str:
+        seen.append((call, items))
+        return attachments.attach_media(
+            messages,
+            items,
+            accepted={"image": True, "audio": False, "document": False},
+            model="vision-model",
+        )
+
+    backend = FakeBackend(
+        tool_turn(ToolCall(id="c1", name="shot", arguments={})),
+        text_turn("I see the shot."),
+    )
+    messages: list[Message] = []
+    loop = AgentLoop(backend, ToolRegistry([a_tool("shot", shot)]), media=attach)
+
+    await loop.run_turn(messages, "take a screenshot")
+
+    assert [call.id for call, _items in seen] == ["c1"]
+    assert seen[0][1] == media
+    assert messages[0].role == "user"
+    assert any(
+        isinstance(part, dict) and part.get("type") == "image_url"
+        for part in messages[0].content
+    )
+    tool_result = next(message for message in messages if message.role == "tool")
+    assert isinstance(tool_result.content, str)
+    assert "image attached: image/png" in tool_result.content

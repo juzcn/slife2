@@ -248,6 +248,7 @@ from slife2.libs.store.catalogue import (
 )
 from slife2.libs.store.index import Embedder
 from slife2.libs.store.textindex import terms
+from slife2.libs.turn import attachments
 from slife2.libs.turn.tools import FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD
 from slife2.libs.turn.tools import as_tool_text
 
@@ -1008,7 +1009,9 @@ class Catalogue:
         self._stores.clear()
 
 
-def _unpacked(text: str, ok: bool) -> tuple[str, bool, dict[str, Any] | None, bool]:
+def _unpacked(
+    text: str, ok: bool
+) -> tuple[str, bool, dict[str, Any] | None, bool, tuple[dict[str, Any], ...]]:
     """A delegated call's answer, unpacked into the shape this call returns.
 
     A plugin reports a call the way the hub does — `text` and `ok` — and MCP
@@ -1017,11 +1020,11 @@ def _unpacked(text: str, ok: bool) -> tuple[str, bool, dict[str, Any] | None, bo
     caller above this line, and a plugin that answered with something else is
     reported as the failure it is rather than passed on as text nobody can read.
 
-    `surface` and `blocking` are optional additions from a declared source; a
-    plugin that does not produce surfaces simply omits them.
+    `surface`, `blocking` and `media` are optional additions from a declared
+    source; a plugin that does not produce them simply omits them.
     """
     if not ok:
-        return text, False, None, False
+        return text, False, None, False, ()
     try:
         answer = json.loads(text)
     except ValueError:
@@ -1030,15 +1033,33 @@ def _unpacked(text: str, ok: bool) -> tuple[str, bool, dict[str, Any] | None, bo
             False,
             None,
             False,
+            (),
         )
     if not isinstance(answer, dict) or "text" not in answer:
-        return f"the plugin answered without a result: {text}", False, None, False
+        return (
+            f"the plugin answered without a result: {text}",
+            False,
+            None,
+            False,
+            (),
+        )
     surface = answer.get("surface")
+    try:
+        media = attachments.parse_media(answer.get("media"))
+    except ValueError as exc:
+        return (
+            f"the plugin answered with unreadable media ({exc}): {text}",
+            False,
+            None,
+            False,
+            (),
+        )
     return (
         str(answer.get("text") or ""),
         bool(answer.get("ok")),
         surface if isinstance(surface, dict) else None,
         bool(answer.get("blocking")),
+        media,
     )
 
 
@@ -3653,22 +3674,23 @@ def build_server(
         remote = str(row.get("remote_name") or name)
         surface: dict[str, Any] | None = None
         blocking = False
+        media: tuple[dict[str, Any], ...] = ()
         if source in declarations().holders:
             # **Declared, so somebody else holds the link.**  The hub owns the
             # set and not the connection: what it knows is which plugin to ask,
             # and the far end's own name for the tool travels with the call,
             # because the plugin is not the one that named it.
-            text, ok, surface, blocking = _unpacked(
-                *await upstream.call(
-                    CALL_SOURCE,
-                    {"source": source, "tool": remote, "arguments": arguments},
-                    forwarded,
-                )
+            delegated = await upstream.call_result(
+                CALL_SOURCE,
+                {"source": source, "tool": remote, "arguments": arguments},
+                forwarded,
             )
+            text, ok, surface, blocking, media = _unpacked(delegated.text, delegated.ok)
         else:
             answer = await upstream.call_result(remote, arguments, forwarded)
             text, ok = answer.text, answer.ok
             surface, blocking = answer.surface, answer.blocking
+            media = answer.media
         # Recency, for the budget — **and this is where it is learned**.  The hub
         # calls the tools, so the stamp belongs beside the call rather than on a
         # notification from the loop, which would be a second mechanism for a fact
@@ -3689,6 +3711,10 @@ def build_server(
             # this process never reads its kind.
             answer["surface"] = surface
             answer["blocking"] = blocking
+        if media:
+            # **The non-text half**: MCP content blocks the far end returned,
+            # carried beside the text so the agent can make them attachments.
+            answer["media"] = [dict(one) for one in media]
         return answer
 
     async def unknown_tool(name: str) -> str:

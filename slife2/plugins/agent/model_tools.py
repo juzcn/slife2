@@ -182,7 +182,8 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
         Returns:
             `models`, one row per model: `ref` (the `provider/model` reference),
             `provider`, `model`, `name`, whether it is the `default`, and
-            whether it reasons or reads images, under `marks`; `context_window`,
+            whether it reasons or reads images, documents or audio, under
+            `marks`; `context_window`,
             the window its entry declares — `null` for a row the loader would
             refuse; and `max_tokens`, `0` when the config does not say.  Plus
             `total`, how many models there are, and `default`, the reference the
@@ -214,8 +215,9 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
                     marks.append("default")
                 if spec.get("reasoning"):
                     marks.append("reasoning")
-                if "image" in (spec.get("input") or []):
-                    marks.append("image")
+                for modality in ("image", "document", "audio"):
+                    if modality in (spec.get("input") or []):
+                        marks.append(modality)
                 models.append(
                     {
                         "ref": f"{provider}/{model}",
@@ -543,6 +545,8 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
             loop.api = endpoint.api
             loop.model_id = settings.model
             loop.accepts_images = settings.accepts_images
+            loop.accepts_documents = settings.accepts_documents
+            loop.accepts_audio = settings.accepts_audio
             loop.prompt_window = settings.prompt_window
 
         return {"default": reference, "previous": old or None, "moved": len(mine)}

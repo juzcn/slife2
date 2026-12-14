@@ -190,6 +190,8 @@ class TurnModel:
     model_id: str = ""
     prompt_window: int = 0
     accepts_images: bool = True
+    accepts_documents: bool = False
+    accepts_audio: bool = False
 
 
 @dataclass
@@ -376,6 +378,8 @@ class Loop:
     api: str = ""
     model_id: str = ""
     accepts_images: bool = True
+    accepts_documents: bool = False
+    accepts_audio: bool = False
     #: **The turn's own copy of every fact `model_switch` moves.**  A switch is
     #: deliberately allowed mid-turn (it is the way out of a model that stopped
     #: answering), and the turn keeps the model it started on — one snapshot,
@@ -400,6 +404,16 @@ class Loop:
     def turn_accepts_images(self) -> bool:
         """Whether the model this turn started on reads images."""
         return self.turn.accepts_images
+
+    @property
+    def turn_accepts_documents(self) -> bool:
+        """Whether the model this turn started on reads documents."""
+        return self.turn.accepts_documents
+
+    @property
+    def turn_accepts_audio(self) -> bool:
+        """Whether the model this turn started on reads audio."""
+        return self.turn.accepts_audio
 
     #: The live images whose pixels the record already keeps, by their part URL,
     #: each mapped to the `[Image:…]` reference the row holds.  **The failed-turn

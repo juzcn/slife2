@@ -46,7 +46,7 @@ API_PROTOCOLS = (
 )
 
 Api = Literal["openai-completions", "anthropic-messages", "openai-responses"]
-Modality = Literal["text", "image"]
+Modality = Literal["text", "image", "document", "audio"]
 Thinking = Literal["enabled", "disabled", "omit"]
 StreamUsage = Literal["omit"]
 CacheControl = Literal["ephemeral", "5m", "1h"]
@@ -112,7 +112,9 @@ class ModelConfig(BaseModel):
     reasoning: bool = Field(
         description="The model thinks natively, and its reasoning is kept on the turn."
     )
-    input: list[Modality] = Field(description="What it reads: `text` and/or `image`.")
+    input: list[Modality] = Field(
+        description="What it reads: `text`, `image`, `document` and/or `audio`."
+    )
     context_window: int = Field(
         gt=0,
         description="Its context window, in tokens; a model entry must state it.",

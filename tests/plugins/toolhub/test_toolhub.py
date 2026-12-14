@@ -26,6 +26,7 @@ from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from mcp import MCPError
+from mcp.types import ImageContent, TextContent
 
 import slife2.helpers.timeouts as _T
 from slife2.clients.gateway import (
@@ -53,7 +54,7 @@ from slife2.libs.plugin.audience import (
     with_turn,
 )
 from slife2.libs.plugin.family import Family, Link, Links
-from slife2.libs.plugin.protocol import LIST_SOURCES
+from slife2.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES
 from slife2.libs.store.answer import MATCH_FLOOR, WEAK_FLOOR, confidence
 from slife2.libs.store.catalogue import DEFAULT_TOOL_PAGE, LOADED, UNLOADED, ToolStore
 from slife2.plugins.cli.server import build_server as build_cli
@@ -4251,3 +4252,72 @@ async def test_a_surface_rides_beside_the_text() -> None:
     assert answer["ok"] is True
     assert answer["surface"] == {"kind": "test", "payload": {"x": 1}}
     assert answer["blocking"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_tools_media_rides_beside_its_text() -> None:
+    """Non-text blocks cross the hub as media, not only as a description."""
+    server = FastMCP("media-server")
+
+    @server.tool(meta=FOR_THE_MODEL)
+    def shot() -> ToolResult:
+        return ToolResult(
+            content=[
+                TextContent(type="text", text="taken"),
+                ImageContent(type="image", data="aGk=", mimeType="image/png"),
+            ]
+        )
+
+    async with Client(
+        hub_for(
+            connected={"cli-server": lambda _settings: server},
+            autoload=("shot",),
+        )
+    ) as hub:
+        answer = await call(hub, "shot")
+
+    assert answer["ok"] is True
+    assert answer["text"] == "taken\n[ImageContent: image/png, 4 characters]"
+    assert answer["media"] == [{"kind": "image", "mime": "image/png", "data": "aGk="}]
+
+
+@pytest.mark.asyncio
+async def test_a_declared_sources_media_is_unpacked_from_its_json_answer() -> None:
+    """`call_source` carries media inside its JSON answer, under the same key."""
+    server = FastMCP("declaring-media")
+
+    @server.tool(name=LIST_SOURCES)
+    def list_sources() -> dict[str, Any]:
+        return one_source(
+            name="somewhere",
+            category="mcp",
+            rows=[
+                {
+                    "name": "somewhere__shot",
+                    "description": "Take a shot.",
+                    "status": "enabled",
+                }
+            ],
+        )
+
+    @server.tool(name=CALL_SOURCE)
+    def call_source(
+        source: str, tool: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        return {
+            "text": "taken",
+            "ok": True,
+            "media": [{"kind": "image", "mime": "image/png", "data": "aGk="}],
+        }
+
+    async with Client(
+        hub_for(
+            connected={"cli-server": lambda _settings: server},
+            autoload=("somewhere__shot",),
+        )
+    ) as hub:
+        answer = await call(hub, "somewhere__shot")
+
+    assert answer["ok"] is True
+    assert answer["text"] == "taken"
+    assert answer["media"] == [{"kind": "image", "mime": "image/png", "data": "aGk="}]

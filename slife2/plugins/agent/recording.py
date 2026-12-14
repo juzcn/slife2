@@ -200,7 +200,10 @@ class Recorder:
     async def keep_images(
         self, agent: str, subagent: str, messages: list[dict[str, Any]]
     ) -> dict[str, str]:
-        """Replace every image part in *messages* with its cabinet reference.
+        """Replace every attachment part in *messages* for the record.
+
+        Images become their cabinet `[Image:…]` reference; documents and audio
+        have no cabinet row and become the note naming what was sent.
 
         **The record copies only, and new lists.**  `to_record` shares a
         message's content list with the live `Message`, so replacing a part in
@@ -234,6 +237,19 @@ class Recorder:
             for part in content:
                 source = attachments.image_url(part)
                 if source is None:
+                    if attachments.attachment_kind(part) in ("document", "audio"):
+                        # **No cabinet row for a document or audio part**:
+                        # `image_save` stores pictures only, so the record copy
+                        # keeps a note naming what the part was, like the
+                        # `[Image:…]` reference an unkept picture leaves.
+                        parts.append(
+                            {
+                                "type": "text",
+                                "text": attachments.attachment_note(part),
+                            }
+                        )
+                        changed = True
+                        continue
                     parts.append(part)
                     continue
                 if client is None:

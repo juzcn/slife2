@@ -18,8 +18,9 @@ so nothing above this hop has to know:
    An assistant turn's calls become `function_call` items beside its text, and a
    tool result becomes a `function_call_output` item addressed by `call_id`.
    This is the part with no analogue in the other two backends.
-4. **Content parts are renamed** — `text` is `input_text`, and an image nests a
-   bare data URL rather than an `image_url` object.
+4. **Content parts are renamed** — `text` is `input_text`, an image nests a
+   bare data URL rather than an `image_url` object, and a document/audio part
+   becomes `input_file`/`input_audio`.
 
 What is *not* here is equally deliberate: the server is stateless, keeps nothing
 between calls, and never sends `previous_response_id`.  The caller owns the
@@ -38,10 +39,12 @@ from typing import Any
 
 from slife2.libs.host.config import ModelSettings, plugin
 from slife2.libs.model.base import Chunk, Finish, ProviderEvent, Streamer, ToolCallDelta
+from slife2.libs.turn.attachments import AUDIO_FORMATS
 from slife2.libs.turn.messages import Message, ToolSpec, Usage
 from slife2.plugins.llm.server_common import (
     Translate,
     WireParts,
+    _data_url,
     build_backend_server,
     content_parts,
     forced_tool,
@@ -86,13 +89,92 @@ def _image_fields(url: str) -> dict[str, Any]:
     return {"image_url": url, "detail": DEFAULT_IMAGE_DETAIL}
 
 
-#: This wire's part names, and the one part field that is its own: an
-#: `input_image` part carries the whole URL, not Anthropic's split source.
+def _document_fields(document: dict[str, Any]) -> dict[str, Any] | None:
+    """An accepted document source as the fields of an `input_file` part.
+
+    A data URL goes as `file_data`; an `http(s)` URL goes as `file_url`, which
+    this API fetches on its own side — the same pass-through rule images
+    follow, for the same reason.  Any other source is dropped and named.
+    """
+    name = document.get("filename")
+    filename = name if isinstance(name, str) and name else ""
+    file_url = document.get("file_url")
+    if isinstance(file_url, str) and file_url:
+        if not file_url.startswith(("http://", "https://")):
+            logger.warning(
+                "openai-responses: dropping a document from %r source — an "
+                "input_file takes an inline data URL or an http(s) URL, so the "
+                "caller's document goes with it",
+                file_url.partition(":")[0] or file_url,
+            )
+            return None
+        fields: dict[str, Any] = {"file_url": file_url}
+    else:
+        url = document.get("file_data")
+        if not isinstance(url, str) or not url:
+            logger.warning(
+                "openai-responses: dropping a document with no source — an "
+                "input_file needs `file_data` or `file_url`, so the caller's "
+                "document goes with it"
+            )
+            return None
+        parsed = _data_url(url)
+        if parsed is None:
+            logger.warning(
+                "openai-responses: dropping a document from %r source — an "
+                "input_file takes a data URL or an http(s) URL, so the "
+                "caller's document goes with it",
+                url.partition(":")[0] or url,
+            )
+            return None
+        media_type, payload = parsed
+        if not payload:
+            logger.warning(
+                "openai-responses: dropping a document whose `data:` source "
+                "claims to be %s but carries no payload — there are no bytes "
+                "to send, and the caller's document goes with it",
+                media_type,
+            )
+            return None
+        fields = {"file_data": url}
+    if filename:
+        fields["filename"] = filename
+    return fields
+
+
+def _audio_fields(audio: dict[str, Any]) -> dict[str, Any] | None:
+    """An accepted audio source as the fields of an `input_audio` part.
+
+    The wire takes base64 bytes and a format word (`wav` or `mp3`), so an
+    unknown format or an empty payload is dropped and named rather than sent
+    mislabelled.
+    """
+    data = audio.get("data")
+    fmt = audio.get("format")
+    if not isinstance(data, str) or not data or fmt not in set(AUDIO_FORMATS.values()):
+        logger.warning(
+            "openai-responses: dropping an audio part with format %r — this "
+            "wire takes wav or mp3 audio with a payload, so the caller's audio "
+            "goes with it",
+            fmt,
+        )
+        return None
+    return {"input_audio": {"data": data, "format": fmt}}
+
+
+#: This wire's part names, and the fields each non-text part carries beside its
+#: type.  An `input_image` part carries the whole URL, not Anthropic's split
+#: source; `input_file` takes one of `file_data`/`file_url`; `input_audio` is
+#: the same base64-plus-format shape as chat completions.
 _WIRE = WireParts(
     server="openai-responses",
     text="input_text",
     image="input_image",
     image_fields=_image_fields,
+    document="input_file",
+    document_fields=_document_fields,
+    audio="input_audio",
+    audio_fields=_audio_fields,
 )
 
 

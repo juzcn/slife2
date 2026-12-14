@@ -30,10 +30,14 @@ from typing import Any
 
 from slife2.libs.host.config import ModelSettings, plugin
 from slife2.libs.model.base import Chunk, Finish, ProviderEvent, Streamer, ToolCallDelta
+from slife2.libs.turn.attachments import AUDIO_FORMATS
 from slife2.libs.turn.messages import Message, ToolSpec, Usage
 from slife2.plugins.llm.server_common import (
     THINKING_BUDGET_SHARE,
+    WireParts,
+    _data_url,
     build_backend_server,
+    content_parts,
     forced_tool,
     sdk_client_factory,
     sdk_streamer,
@@ -47,6 +51,70 @@ logger = logging.getLogger(__name__)
 API = "openai-completions"
 
 SERVER_NAME = plugin(API).name
+
+
+def _file_fields(document: dict[str, Any]) -> dict[str, Any] | None:
+    """An accepted document source as the fields of this wire's `file` part.
+
+    Chat completions takes document bytes inline (`file_data` is a base64 data
+    URL); it has no field for a remote file URL, so one is dropped and named —
+    a `file_data` holding a URL would be a 400 on every call that carried it.
+    """
+    url = document.get("file_data")
+    parsed = _data_url(url) if isinstance(url, str) and url else None
+    if parsed is None or not parsed[1]:
+        source = (
+            document.get("file_url")
+            if isinstance(document.get("file_url"), str)
+            else url
+        )
+        logger.warning(
+            "openai-completions: dropping a document from %r source — this wire "
+            "takes `file_data` as an inline data URL with a payload, so the "
+            "caller's document goes with it",
+            (str(source or "").partition(":")[0] or str(source or "")),
+        )
+        return None
+    file: dict[str, Any] = {"file_data": url}
+    name = document.get("filename")
+    if isinstance(name, str) and name:
+        file["filename"] = name
+    return {"file": file}
+
+
+def _audio_fields(audio: dict[str, Any]) -> dict[str, Any] | None:
+    """An accepted audio source as the fields of this wire's `input_audio` part.
+
+    The wire names a format (`wav` or `mp3`) beside raw base64 bytes, so an
+    unknown format or an empty payload is dropped and named rather than sent
+    mislabelled.
+    """
+    data = audio.get("data")
+    fmt = audio.get("format")
+    if not isinstance(data, str) or not data or fmt not in set(AUDIO_FORMATS.values()):
+        logger.warning(
+            "openai-completions: dropping an audio part with format %r — this "
+            "wire takes wav or mp3 audio with a payload, so the caller's audio "
+            "goes with it",
+            fmt,
+        )
+        return None
+    return {"input_audio": {"data": data, "format": fmt}}
+
+
+#: This wire's part names and the fields each non-text part carries beside its
+#: type.  The neutral shape is the chat-completions shape, so text, images,
+#: documents and audio pass through when their sources are ones this wire reads.
+_WIRE = WireParts(
+    server="openai-completions",
+    text="text",
+    image="image_url",
+    image_fields=lambda url: {"image_url": {"url": url}},
+    document="file",
+    document_fields=_file_fields,
+    audio="input_audio",
+    audio_fields=_audio_fields,
+)
 
 
 def thinking_parameter(settings: ModelSettings) -> dict[str, Any] | None:
@@ -135,6 +203,11 @@ def to_provider_messages(
             wire["reasoning_content"] = thinking
         elif reasoning and message.role == "assistant":
             wire["reasoning_content"] = ""
+        content = wire.get("content")
+        if isinstance(content, list) and message.role != "tool":
+            # Documents and audio are neutral parts the chat wire spells
+            # differently; text and images come out identical to what was there.
+            wire["content"] = content_parts(content, _WIRE)
         converted.append(wire)
     return converted
 

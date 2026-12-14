@@ -209,9 +209,12 @@ class Message:
 
     It is a string *or* a list of content parts — the OpenAI shape, where a
     message carrying an image is a list of `{"type": "text"}` and
-    `{"type": "image_url"}` blocks.  Keeping that as the neutral form means a
-    plain message stays plain (the common case, and the one that has to stay
-    readable), and only a message with an attachment pays for the structure.
+    `{"type": "image_url"}` blocks, and the neutral document and audio parts are
+    `{"type": "file"}` and `{"type": "input_audio"}` blocks carrying their
+    sources and format.
+    Keeping that as the neutral form means a plain message stays plain (the
+    common case, and the one that has to stay readable), and only a message with
+    an attachment pays for the structure.
     """
 
     role: Role

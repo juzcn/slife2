@@ -1,4 +1,4 @@
-"""Attaching images to a turn: three kinds of source, and where they land.
+"""Attaching media to a turn: images, documents and audio, and where they land.
 
 An image reaches the model one way and one way only — `attach_image`, the tool
 the model calls for itself:
@@ -31,6 +31,15 @@ conversation is text plus that address and `attach_image` is how the picture
 comes back.  `image_note` is the fallback for a part that reached the store
 without being kept: a failed turn whose provider refused it, or a caller of the
 store that is not the agent server.
+
+**A media-typed tool result becomes the same kind of attachment.**  An MCP
+result's `ImageContent`, `AudioContent` or blob `EmbeddedResource` is carried
+beside its text as a descriptor (`media_item` → `parse_media` → `media_part`)
+and, where the turn's model declares that input, injected onto the last user
+message as an image, document or audio part.  The tool result keeps a note
+saying whether it was attached; a kind the model does not declare is named and
+not sent.  Document and audio parts have no cabinet row: the record keeps a
+note naming what was sent, while images still go through `keep_images`.
 
 **And a turn that dies at the provider drops them.**  A picture a provider
 refuses is refused again on every request that carries it, and a failed turn's
@@ -74,6 +83,25 @@ MEDIA_TYPES: dict[str, str] = {
 #: any screenshot and below anything that makes a request unreasonable; those
 #: two bounds are what set the number.
 MAX_BYTES = 20 * 1024 * 1024
+
+#: The image media types the wires here can decode — the values `MEDIA_TYPES`
+#: names, and the one set a non-text MCP image block is admitted against.
+IMAGE_MIMES = frozenset(MEDIA_TYPES.values())
+
+#: Audio media types and the `format` an OpenAI audio input part names.  The two
+#: wire protocols that accept audio input take base64 bytes with a format word,
+#: and both know only wav and mp3; an unknown type is refused rather than
+#: mislabelled, for the reason `MEDIA_TYPES` states for images.
+AUDIO_FORMATS: dict[str, str] = {
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/wave": "wav",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+}
+
+#: The kinds a non-text MCP content block or a chat content part can carry.
+MEDIA_KINDS = ("image", "audio", "document")
 
 
 def _encode(source: str, base: Path | None = None) -> tuple[str, str]:
@@ -295,6 +323,26 @@ def inject(messages: MutableSequence[Any], images: Sequence[str]) -> bool:
     """
     if not images:
         return False
+    return inject_parts(messages, [_image_part(url) for url in images])
+
+
+def inject_parts(
+    messages: MutableSequence[Any], parts: Sequence[dict[str, Any]]
+) -> bool:
+    """Put already-built content *parts* on the last user message.
+
+    The general form `inject` and a tool result's media share: an image, a
+    document and an audio part all land on the **last user message** because
+    that is the one place every wire here carries a non-text part.  A tool
+    result is text on all three wires, so a media-bearing tool result is
+    represented by its text beside an attachment injected here — the same
+    mechanism `attach_image` uses mid-turn.
+
+    A message whose content is already parts is extended; a string becomes text
+    parts first.  Returns whether anything was placed.
+    """
+    if not parts:
+        return False
     for message in reversed(messages):
         role = message.get("role") if isinstance(message, dict) else message.role
         if role != "user":
@@ -307,7 +355,7 @@ def inject(messages: MutableSequence[Any], images: Sequence[str]) -> bool:
             if isinstance(content, str)
             else list(content or [])
         )
-        built += [_image_part(url) for url in images]
+        built += list(parts)
         if isinstance(message, dict):
             message["content"] = built
         else:
@@ -327,6 +375,223 @@ def _image_part(url: str) -> dict[str, Any]:
     about anything yet; the next field that joins it is where they would.
     """
     return {"type": "image_url", "image_url": {"url": url}}
+
+
+def _document_part(url: str, name: str = "") -> dict[str, Any]:
+    """One document content part: the OpenAI `file` shape adapters translate.
+
+    Inline bytes live in `file_data` as a data URL; a remote source lives in
+    `file_url` because chat completions has no URL file source and the two
+    adapters that do take one need to see which form they were handed.  The
+    filename rides when the source knows one.
+    """
+    body: dict[str, Any] = (
+        {"file_url": url}
+        if url.startswith(("http://", "https://"))
+        else {"file_data": url}
+    )
+    if name:
+        body["filename"] = name
+    return {"type": "file", "file": body}
+
+
+def _audio_part(data: str, fmt: str) -> dict[str, Any]:
+    """One audio content part, in the OpenAI `input_audio` shape.
+
+    Both OpenAI wires take this exact shape: raw base64 and a format word
+    (`wav` or `mp3`), not a data URL.  Anthropic has no audio part and drops it
+    by name in `content_parts`.
+    """
+    return {"type": "input_audio", "input_audio": {"data": data, "format": fmt}}
+
+
+def media_item(
+    kind: str, mime: str, data: str, name: str = ""
+) -> dict[str, Any] | None:
+    """One non-text MCP content block as the media descriptor the hops carry.
+
+    `data` is the block's base64 payload, exactly as the MCP SDK hands it over.
+    `None` for a block whose fields do not make a media item, so the caller
+    keeps its description instead of carrying a half-built value.
+    """
+    if (
+        kind not in MEDIA_KINDS
+        or not isinstance(mime, str)
+        or not mime
+        or not isinstance(data, str)
+        or not data
+    ):
+        return None
+    item: dict[str, Any] = {"kind": kind, "mime": mime, "data": data}
+    if isinstance(name, str) and name:
+        item["name"] = name
+    return item
+
+
+def parse_media(raw: Any) -> tuple[dict[str, Any], ...]:
+    """Validate the media list one hop carried, or raise `ValueError`.
+
+    The list is optional on every hop (empty defaults to absent), and a value
+    that *is* present must be the exact shape `media_item` builds.  A damaged
+    list is a build mismatch, not a tool that returned no media; the caller
+    turns the error into its own unreadable-answer refusal.
+    """
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(f"media is not a list but {type(raw).__name__}")
+    items: list[dict[str, Any]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ValueError(f"a media entry is not an object: {type(entry).__name__}")
+        kind = entry.get("kind")
+        mime = entry.get("mime")
+        data = entry.get("data")
+        name = entry.get("name", "")
+        if (
+            kind not in MEDIA_KINDS
+            or not isinstance(mime, str)
+            or not mime
+            or not isinstance(data, str)
+            or not data
+            or not isinstance(name, str)
+        ):
+            raise ValueError("a media entry is malformed")
+        item = media_item(kind, mime, data, name)
+        if item is None:
+            raise ValueError("a media entry is malformed")
+        items.append(item)
+    return tuple(items)
+
+
+def media_part(item: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """One media descriptor as a conversation part, or `(None, refusal)`.
+
+    The same rules as `_encode` apply to bytes that arrived as a content block
+    rather than a path: a known media type or a refusal, and the size cap the
+    inlined bytes already live under.  A refusal is a value the tool result can
+    carry beside its text; it must not turn a tool call into a turn failure.
+    """
+    kind = str(item.get("kind") or "")
+    mime = str(item.get("mime") or "")
+    data = str(item.get("data") or "")
+    name = str(item.get("name") or "")
+    size = len(data) * 3 // 4
+    if size > MAX_BYTES:
+        return None, (
+            f"{mime}: {size / 1_048_576:.1f} MB, over the "
+            f"{MAX_BYTES // 1_048_576} MB limit"
+        )
+    url = f"data:{mime};base64,{data}"
+    match kind:
+        case "image":
+            if mime not in IMAGE_MIMES:
+                return None, (
+                    f"{mime} is not an image format this knows "
+                    f"({', '.join(sorted(IMAGE_MIMES))}) — the bytes would arrive "
+                    "at the provider under a guessed type it cannot decode"
+                )
+            return _image_part(url), ""
+        case "audio":
+            fmt = AUDIO_FORMATS.get(mime)
+            if fmt is None:
+                return None, (
+                    f"{mime} is not an audio format this knows "
+                    f"({', '.join(sorted(set(AUDIO_FORMATS.values())))}) — audio "
+                    "input carries wav or mp3 bytes"
+                )
+            return _audio_part(data, fmt), ""
+        case "document":
+            if not mime:
+                return None, "a document needs a media type"
+            return _document_part(url, name), ""
+    return None, f"{kind or 'an unnamed kind'} is not a media kind this knows"
+
+
+def attach_media(
+    messages: MutableSequence[Any],
+    media: Sequence[Mapping[str, Any]],
+    *,
+    accepted: Mapping[str, bool],
+    model: str,
+) -> str:
+    """Attach a tool result's media to the conversation; answer the note.
+
+    `accepted` maps each media kind to whether the turn's model declares that
+    input.  An item the model cannot read — or one the encoder refuses — is
+    **named** in the note the tool result carries, never silently dropped: model
+    and person both need to know a picture or recording came back.
+
+    The note is the half the tool message keeps.  The parts themselves go on the
+    last user message (`inject_parts`), which is the one place every wire this
+    system speaks carries non-text content.
+    """
+    notes: list[str] = []
+    chosen: list[tuple[Mapping[str, Any], dict[str, Any]]] = []
+    plural = {"image": "images", "audio": "audio", "document": "documents"}
+    for item in media:
+        kind = str(item.get("kind") or "")
+        if not accepted.get(kind, False):
+            notes.append(
+                f"[{kind} not attached: {model} cannot read {plural.get(kind, kind)}]"
+            )
+            continue
+        part, refusal = media_part(item)
+        if part is None:
+            notes.append(f"[{kind} not attached: {refusal}]")
+            continue
+        chosen.append((item, part))
+    if not chosen:
+        return "\n".join(notes)
+    if not inject_parts(messages, [part for _item, part in chosen]):
+        notes.extend(
+            f"[{item.get('kind')} not attached: there is no user message to "
+            "attach it to]"
+            for item, _part in chosen
+        )
+        return "\n".join(notes)
+    notes.extend(
+        f"[{item.get('kind')} attached: {item.get('mime') or 'unknown type'}]"
+        for item, _part in chosen
+    )
+    return "\n".join(notes)
+
+
+#: The media kinds a content part carries; `None` for every non-attachment part.
+def attachment_kind(part: Any) -> str | None:
+    """Whether *part* is an attachment part this module manages, and its kind.
+
+    One reader for the three neutral shapes, so the recorder, the store and the
+    failed-turn repair cannot disagree about what counts as an attachment.
+    """
+    if not isinstance(part, dict):
+        return None
+    match part.get("type"):
+        case "image_url":
+            return "image"
+        case "file":
+            return "document" if isinstance(part.get("file"), dict) else None
+        case "input_audio":
+            return "audio" if isinstance(part.get("input_audio"), dict) else None
+    return None
+
+
+def attachment_url(part: Any) -> str | None:
+    """The URL of one attachment part, or None for any other part."""
+    kind = attachment_kind(part)
+    if kind is None:
+        return None
+    if kind == "image":
+        return image_url(part)
+    if kind == "document":
+        body = part.get("file")
+        url = (
+            (body.get("file_data") or body.get("file_url"))
+            if isinstance(body, dict)
+            else None
+        )
+        return url if isinstance(url, str) and url else None
+    return None
 
 
 def parts(prompt: str, urls: Sequence[str]) -> list[dict[str, Any]]:
@@ -414,6 +679,41 @@ def image_note(part: dict[str, Any]) -> str:
     size = f", ~{len(payload) * 3 // 4 // 1024} KB" if payload else ""
     return (
         f"[image not stored: {media_type}{size} — the source is in this turn, "
+        f"and attaching it again sends it]"
+    )
+
+
+def attachment_note(part: dict[str, Any]) -> str:
+    """What any attachment part leaves behind when its bytes are not kept.
+
+    An image keeps `image_note`'s exact sentence.  A document or an audio part
+    has no cabinet row: the record keeps the same kind of note, naming the kind
+    and media type it knows, so a restored turn still says what was sent.
+    """
+    kind = attachment_kind(part)
+    if kind == "image":
+        return image_note(part)
+    if kind == "audio":
+        body = part.get("input_audio") if isinstance(part, dict) else None
+        fmt = str(body.get("format") or "") if isinstance(body, dict) else ""
+        media_type = (
+            {"mp3": "audio/mpeg"}.get(fmt, f"audio/{fmt}")
+            if fmt
+            else "an unnamed source"
+        )
+        payload = str(body.get("data") or "") if isinstance(body, dict) else ""
+        size = f", ~{len(payload) * 3 // 4 // 1024} KB" if payload else ""
+        return (
+            f"[audio not stored: {media_type}{size} — the source is in this "
+            "turn, and attaching it again sends it]"
+        )
+    url = str(attachment_url(part) or "")
+    media_type, _, payload = url.partition(";base64,")
+    media_type = media_type.removeprefix("data:") or "an unnamed source"
+    size = f", ~{len(payload) * 3 // 4 // 1024} KB" if payload else ""
+    label = kind or "attachment"
+    return (
+        f"[{label} not stored: {media_type}{size} — the source is in this turn, "
         f"and attaching it again sends it]"
     )
 
@@ -520,13 +820,14 @@ def drop(
         if not isinstance(content, list):
             continue
         for index, part in enumerate(content):
-            url = image_url(part)
-            if url is None:
+            kind = attachment_kind(part)
+            if kind is None:
                 continue
-            reference = kept.get(url) if kept is not None else None
+            url = attachment_url(part) if kind == "image" else None
+            reference = kept.get(url) if kept is not None and url else None
             content[index] = {
                 "type": "text",
-                "text": reference or image_note(part),
+                "text": reference or attachment_note(part),
             }
             dropped += 1
     return dropped

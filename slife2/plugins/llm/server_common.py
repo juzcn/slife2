@@ -409,15 +409,14 @@ def read_int(source: Any, attribute: str) -> int:
 
 @dataclass(frozen=True)
 class WireParts:
-    """What one wire calls the two parts a neutral content value is made of.
+    """What one wire calls the content parts a neutral content value is made of.
 
-    **Two of the three chat backends build a request field by field, and both
-    walk a content value the same way.**  A part the wire cannot carry is
-    dropped and *named* — passing it on is a 400 on every call that carries
-    one, and dropping it with no word loses the caller's attachment with
-    nothing anywhere saying so — and an image source neither wire can read is
-    refused the same way.  What differs is only what the wire calls the two
-    kinds and what surrounds an image URL inside its part, so that is all an
+    **All three chat backends walk a content value the same way.**  A part the
+    wire cannot carry is dropped and *named* — passing it on is a 400 on every
+    call that carries one, and dropping it with no word loses the caller's
+    attachment with nothing anywhere saying so — and a source neither wire can
+    read is refused the same way.  What differs is only what the wire calls the
+    kinds and what surrounds a source URL inside its part, so that is all an
     adapter supplies here; `content_parts` is the walk, and the rest of the
     translation stays where the SDK is.
     """
@@ -434,19 +433,46 @@ class WireParts:
     #: this wire owns — an empty `data:` payload has no bytes to read as
     #: Anthropic's base64 source.
     image_fields: Callable[[str], dict[str, Any] | None]
+    #: This wire's `type` for a document part (neutral `file`), or empty when
+    #: the wire takes none.
+    document: str = ""
+    #: The fields a document part carries beside its `type`, built from the
+    #: neutral `file` mapping (`file_data`/`file_url`/`filename`).  None drops
+    #: the part, for a rule this wire owns.
+    document_fields: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None
+    #: This wire's `type` for an audio part (neutral `input_audio`), or empty
+    #: when the wire takes none.
+    audio: str = ""
+    #: The fields an audio part carries beside its `type`, built from the
+    #: neutral `input_audio` mapping (`data`/`format`).
+    audio_fields: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None
+
+
+def _data_url(url: str) -> tuple[str, str] | None:
+    """A `data:` URL as `(media_type, payload)`, or None for any other form."""
+    if not url.startswith("data:"):
+        return None
+    header, sep, payload = url.partition(",")
+    if not sep:
+        return None
+    meta = header[5:]
+    if meta.endswith(";base64"):
+        meta = meta[: -len(";base64")]
+    return meta or "application/octet-stream", payload
 
 
 def content_parts(content: Any, wire: WireParts) -> list[dict[str, Any]]:
-    """Neutral content — a string or OpenAI content parts — as one wire's parts.
+    """Neutral content — a string or neutral content parts — as one wire's parts.
 
-    **One walk, two wires.**  The parts this build produces are the neutral
-    ones (`slife2.libs.turn.attachments.parts`), and each protocol that builds
-    a request field by field renames them: a text part is `text` or
-    `input_text`, an image is `image` or `input_image`.  The *rules* around the
-    rename are not per-protocol — a part the wire cannot carry is dropped
-    rather than passed through, and is named when it is dropped, for the reason
-    SDD Appendix C gives about every silent degrade — so they are stated here
-    once and `wire` says only what this wire calls its parts.
+    **One walk, every wire.**  The parts this build produces are the neutral
+    ones (`slife2.libs.turn.attachments`), and each protocol renames them: a
+    text part is `text` or `input_text`, an image is `image` or `input_image`,
+    a document is `document` or `input_file`, audio is `input_audio`.  The
+    *rules* around the rename are not per-protocol — a part the wire cannot
+    carry is dropped rather than passed through, and is named when it is
+    dropped, for the reason SDD Appendix C gives about every silent degrade —
+    so they are stated here once and `wire` says only what this wire calls its
+    parts.
 
     **Both forms of an image URL go on, and neither is fetched here.**  A
     `data:` URL is inline bytes and an `http(s)` one is downloaded by the
@@ -455,6 +481,14 @@ def content_parts(content: Any, wire: WireParts) -> list[dict[str, Any]]:
     `file:` URL, a bare word — is a source the wire has no part to read it as,
     so it is dropped and named by its scheme: an attachment that vanishes
     without a word is the failure this module cannot see from inside.
+
+    Documents and audio have per-wire source rules in the same shape:
+    `document_fields(file)` and `audio_fields(input_audio)` return the part's
+    own fields or None to drop it (logging why), and a wire that declares no
+    document/audio part drops the part through the unrecognised-type branch.
+    The neutral shapes are the OpenAI chat-completions ones: `file` with
+    `file_data`/`file_url` and `filename`, and `input_audio` with base64 `data`
+    and a `format` word.
     """
     if content is None:
         return []
@@ -483,6 +517,32 @@ def content_parts(content: Any, wire: WireParts) -> list[dict[str, Any]]:
                     fields = wire.image_fields(url)
                     if fields is not None:
                         parts.append({"type": wire.image, **fields})
+            case "file" if wire.document and wire.document_fields:
+                document = part.get("file")
+                if not isinstance(document, dict):
+                    logger.warning(
+                        "%s: dropping a malformed file part — its `file` is not "
+                        "an object, so there is no source to read and the "
+                        "caller's document goes with it",
+                        wire.server,
+                    )
+                    continue
+                fields = wire.document_fields(document)
+                if fields is not None:
+                    parts.append({"type": wire.document, **fields})
+            case "input_audio" if wire.audio and wire.audio_fields:
+                audio = part.get("input_audio")
+                if not isinstance(audio, dict):
+                    logger.warning(
+                        "%s: dropping a malformed input_audio part — its "
+                        "`input_audio` is not an object, so there is no source "
+                        "to read and the caller's audio goes with it",
+                        wire.server,
+                    )
+                    continue
+                fields = wire.audio_fields(audio)
+                if fields is not None:
+                    parts.append({"type": wire.audio, **fields})
             case other:
                 logger.warning(
                     "%s: dropping a content part of type %r — it is not a part "

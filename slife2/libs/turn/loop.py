@@ -214,6 +214,10 @@ class AgentLoop:
         | None = None,
         deliver: Deliver | None = None,
         compress: Compress | None = None,
+        media: Callable[
+            [ToolCall, Sequence[dict[str, Any]], list[Message]], Awaitable[str]
+        ]
+        | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
         background_scope: ConversationKey | None = None,
         background: bool = True,
@@ -277,6 +281,15 @@ class AgentLoop:
         #: the cost of that answer is a turn that carries whatever the tool
         #: returned, which is a fact about the tool and not about this decision.
         self._compress = compress
+        #: How non-text media a tool returned becomes conversation attachments,
+        #: or None for a loop with no conversation behind it.  **Handed in for
+        #: the same reason `compress` is**: the loop does not know which
+        #: conversation's message list it is advancing or which model that
+        #: conversation's turn runs on — the server does, and it injects the
+        #: part into the last user message and answers the note the tool result
+        #: keeps.  None leaves the content-block description in the result text
+        #: alone, which is the old behaviour.
+        self._media = media
         #: How the list the model is sent is projected from the list the
         #: conversation holds, or None for the two being one list.  **Handed in
         #: for the fourth time and the same reason**: the loop is handed a list
@@ -691,7 +704,9 @@ class AgentLoop:
                 answered: list[tuple[str, bool]] = []
                 before = injected() if injected is not None else 0
                 try:
-                    text, _ok = await self._one(call, observer, iteration, answered)
+                    text, _ok = await self._one(
+                        call, observer, iteration, answered, messages
+                    )
                     fitted = await self._fit(call, text)
                 except asyncio.CancelledError:
                     # **The batch is completed on the way out, not dropped.**
@@ -813,6 +828,7 @@ class AgentLoop:
         observer: TurnObserver,
         iteration: int,
         answered: list[tuple[str, bool]],
+        messages: list[Message],
     ) -> tuple[str, bool]:
         """Run one call the way its own meta-parameters asked, and report it.
 
@@ -951,6 +967,20 @@ class AgentLoop:
                 text, ok = await self._surface(call, answer.surface)
                 answer = ToolAnswer(text, ok)
         text, ok = answer.text, answer.ok
+        if answer.media and self._media is not None:
+            # **The non-text half of the result.**  A media-bearing tool result
+            # stays text on the wire; its parts go on the last user message
+            # through the server's handler and the handler's note is appended
+            # to the tool result so the model reads what happened to them.
+            try:
+                note = await self._media(dispatch, answer.media, messages)
+            except Exception as exc:  # noqa: BLE001 - an attachment must not lose a result
+                logger.warning(
+                    "tool %s: media could not be attached: %s", dispatch.name, exc
+                )
+                note = f"[attachment not attached: {type(exc).__name__}: {exc}]"
+            if note:
+                text = f"{text}\n{note}" if text else note
         # Recorded before the event, because the event can be cancelled: the
         # call has returned, and the interruption's repair reads this.
         answered.append((text, ok))

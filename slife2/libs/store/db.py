@@ -540,14 +540,15 @@ class StaleSchema(RuntimeError):
 
 
 def strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Replace an image part that reached the store with a note saying it was there.
+    """Replace an attachment part that reached the store with a note saying it was there.
 
     **The fallback, not the usual path.**  The agent server keeps every image a
     recorded turn carried in the cabinet and replaces the part in the row with
     an `[Image:…]` reference before calling here (`record`'s `keep_images`), so a
     kept picture never reaches this function.  What does is a part from a caller
     that did not keep it — a failed turn whose provider refused it (the repair
-    replaced it in place first), or a direct caller of this store.
+    replaced it in place first), a document or audio part (no cabinet row), or a
+    direct caller of this store.
 
     **The bytes are not kept, and the name is not needed.**  An attachment
     arrives as a base64 data URL — up to ten megabytes of it (`slife2.tui.
@@ -575,8 +576,10 @@ def strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         parts: list[dict[str, Any]] = []
         for part in content:
-            if isinstance(part, dict) and part.get("type") == "image_url":
-                parts.append({"type": "text", "text": attachments.image_note(part)})
+            if attachments.attachment_kind(part) is not None:
+                parts.append(
+                    {"type": "text", "text": attachments.attachment_note(part)}
+                )
             else:
                 parts.append(part)
         stripped.append({**message, "content": parts})

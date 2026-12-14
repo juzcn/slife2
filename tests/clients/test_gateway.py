@@ -19,7 +19,15 @@ from typing import Any
 import pytest
 from fastmcp import FastMCP
 from fastmcp.client.transports import StdioTransport
+from fastmcp.tools import ToolResult
 from mcp import MCPError
+from mcp.types import (
+    AudioContent,
+    BlobResourceContents,
+    EmbeddedResource,
+    ImageContent,
+    TextContent,
+)
 
 import slife2.helpers.timeouts as _T
 from slife2.clients import gateway
@@ -400,6 +408,78 @@ async def test_a_listing_that_is_fresh_is_not_read_again() -> None:
         assert link.attempt is None, "a current listing is not due for another"
 
     assert len(seen.listings) == 1
+    await link.close()
+
+
+@pytest.mark.asyncio
+async def test_non_text_blocks_ride_beside_the_text() -> None:
+    """A picture or a recording is media, not only a sentence about it.
+
+    The text still describes what came back — a model that cannot read it, and
+    a caller that drops media, must not see a blank result — and the same block
+    arrives as the descriptor the hops above carry to the agent.
+    """
+    mcp = FastMCP("media")
+
+    @mcp.tool
+    def shot() -> ToolResult:
+        """Take a shot."""
+        return ToolResult(
+            content=[
+                TextContent(type="text", text="screenshot"),
+                ImageContent(type="image", data="aGk=", mimeType="image/png"),
+            ]
+        )
+
+    @mcp.tool
+    def sound() -> ToolResult:
+        """Record a clip."""
+        return ToolResult(
+            content=[AudioContent(type="audio", data="UklG", mimeType="audio/wav")]
+        )
+
+    @mcp.tool
+    def report() -> ToolResult:
+        """Return a document."""
+        return ToolResult(
+            content=[
+                EmbeddedResource(
+                    type="resource",
+                    resource=BlobResourceContents(
+                        uri="file:///tmp/report.pdf",
+                        blob="JVBERg==",
+                        mimeType="application/pdf",
+                    ),
+                )
+            ]
+        )
+
+    link = Connection(settings(), transport=lambda _settings: mcp)
+    assert await link.ready() is True
+
+    shot_answer = await link.call_result("shot", {})
+    assert shot_answer.ok is True
+    assert shot_answer.text == "screenshot\n[ImageContent: image/png, 4 characters]"
+    assert shot_answer.media == (
+        {"kind": "image", "mime": "image/png", "data": "aGk="},
+    )
+
+    sound_answer = await link.call_result("sound", {})
+    assert sound_answer.media == (
+        {"kind": "audio", "mime": "audio/wav", "data": "UklG"},
+    )
+    assert "[AudioContent: audio/wav, 4 characters]" in sound_answer.text
+
+    report_answer = await link.call_result("report", {})
+    assert report_answer.media == (
+        {
+            "kind": "document",
+            "mime": "application/pdf",
+            "data": "JVBERg==",
+            "name": "report.pdf",
+        },
+    )
+    assert "[EmbeddedResource: application/pdf, 8 characters]" in report_answer.text
     await link.close()
 
 

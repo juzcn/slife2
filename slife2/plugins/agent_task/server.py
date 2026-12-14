@@ -89,7 +89,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from functools import partial
@@ -409,6 +409,10 @@ class TaskTurn:
     #: against what a request can actually carry.  Required: the config entry
     #: states a window.
     prompt_window: int
+    #: The rest of what it declares it reads, beside images.  A tool-result
+    #: media part is gated on these the same way `attach_image` is.
+    accepts_documents: bool = False
+    accepts_audio: bool = False
     #: The turns `messages` is made of, and how many of them the prefix accounts
     #: for.  The restored live-context list; a private `_context_rebuild`
     #: replaces them, and the opening after `covered` is the carried tail.
@@ -950,6 +954,8 @@ def build_server(
             messages=restored.messages,
             model=model.reference,
             accepts_images=settings.accepts_images,
+            accepts_documents=settings.accepts_documents,
+            accepts_audio=settings.accepts_audio,
             prompt_window=settings.prompt_window,
             compact_at=current.agent.compact_at,
             turn_ids=restored.turn_ids,
@@ -990,6 +996,21 @@ def build_server(
                 home=task.home,
             )
 
+        async def attach_media(
+            call: ToolCall, media: Sequence[dict[str, Any]], messages: list[Message]
+        ) -> str:
+            """Attach a tool result's non-text media to the task's own turn."""
+            return attachments.attach_media(
+                messages,
+                media,
+                accepted={
+                    "image": turn.accepts_images,
+                    "audio": turn.accepts_audio,
+                    "document": turn.accepts_documents,
+                },
+                model=turn.model,
+            )
+
         loop = await runtime.make_loop(
             task.identity,
             model,
@@ -1011,6 +1032,7 @@ def build_server(
             compress=runtime.compress_for(
                 task.identity, home=task.home, budget=current.tool_result.bytes
             ),
+            media=attach_media,
             # **No `deliver` and no background calls.**  A task is one turn, so
             # a result arriving after it would have nowhere to land — and the
             # `check_async` the prompt used to rely on is served by the *agent

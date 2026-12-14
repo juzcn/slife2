@@ -357,6 +357,8 @@ def register_tools(
                             live_loop.api = provider.api
                             live_loop.model_id = settings.model
                             live_loop.accepts_images = settings.accepts_images
+                            live_loop.accepts_documents = settings.accepts_documents
+                            live_loop.accepts_audio = settings.accepts_audio
                             live_loop.prompt_window = settings.prompt_window
                             head = opening_messages(
                                 maker, directory.name, core.current(), spec

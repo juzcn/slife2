@@ -28,7 +28,14 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, ItemsView, Iterator
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Coroutine,
+    ItemsView,
+    Iterator,
+    Sequence,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -700,6 +707,27 @@ class AgentCore:
         display to tell yet, and the refresh with it, so the catalogue's size
         follows the hub rather than a snapshot from boot (`registry`).
         """
+
+        async def attach_media(
+            call: ToolCall, media: Sequence[dict[str, Any]], messages: list[Message]
+        ) -> str:
+            """Make a tool result's non-text blocks attachments on this turn.
+
+            The loop knows a result carried media; only this process knows which
+            model the turn started on and which message list is the live
+            conversation, so the gate and the injection both live here.
+            """
+            return attachments.attach_media(
+                messages,
+                media,
+                accepted={
+                    "image": loop.turn_accepts_images,
+                    "audio": loop.turn_accepts_audio,
+                    "document": loop.turn_accepts_documents,
+                },
+                model=loop.turn_model,
+            )
+
         # **The snapshot, not the live fields.**  `model_switch` may have run
         # while this turn awaited something before reaching here; the turn
         # keeps the backend it started on, and only the next turn reads the
@@ -727,6 +755,7 @@ class AgentCore:
             # caller did not ask for one, and a result then goes in as it came —
             # see `AgentLoop._fit`.
             compress=None if compressor is None else compressor(conversation_id),
+            media=attach_media,
             # **The projection and the state are both this loop's.**  A turn's
             # compaction hides messages from `loop.hidden`; the list the loop
             # advances, the record and the store never see that view.
@@ -842,6 +871,8 @@ class AgentCore:
             api=provider.api,
             model_id=settings.model,
             accepts_images=settings.accepts_images,
+            accepts_documents=settings.accepts_documents,
+            accepts_audio=settings.accepts_audio,
             prompt_window=settings.prompt_window,
             # A direct read before the first turn sees the model this
             # conversation was built on; `run_turn_into` refreshes the whole
@@ -853,6 +884,8 @@ class AgentCore:
                 model_id=settings.model,
                 prompt_window=settings.prompt_window,
                 accepts_images=settings.accepts_images,
+                accepts_documents=settings.accepts_documents,
+                accepts_audio=settings.accepts_audio,
             ),
             max_iterations=live.agent.max_iterations,
             # The compaction threshold is a term of the conversation in the same
@@ -1226,6 +1259,8 @@ class AgentCore:
             model_id=loop.model_id,
             prompt_window=loop.prompt_window,
             accepts_images=loop.accepts_images,
+            accepts_documents=loop.accepts_documents,
+            accepts_audio=loop.accepts_audio,
         )
         # **The turn's view starts whole.**  A compaction is the turn's own: a
         # message it hid must not outlive it, and the next turn's rebuild is

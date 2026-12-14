@@ -1362,6 +1362,16 @@ request that carries it. **A picture the record already kept leaves its
 model can attach it again; one that was never kept leaves the record's note,
 and the error says so. A turn with no kept picture is therefore text-only.
 
+**A media-typed tool result follows the same path.** A non-text MCP content
+block — `ImageContent`, `AudioContent` or a blob `EmbeddedResource` — crosses the
+gateway, hub and agent as a media descriptor beside the tool result's text. The
+agent attaches it to the last user message as an image, document or audio part
+when the turn's model declares that input (`image`, `document` or `audio` in its
+`input`), and the tool result says whether it was attached; a kind the model does
+not declare is named and not sent. The tool result itself stays text on every
+wire. Image bytes are kept in the cabinet as above; documents and audio have no
+cabinet row, so the record keeps a note naming what was sent.
+
 ## 6. Model backends
 
 ### 6.1 One process per wire protocol
@@ -1443,7 +1453,7 @@ A model entry declares its capabilities in its own configuration row:
 
 | Field | Meaning |
 |---|---|
-| `input` | Modalities the model accepts; `text` and `image`. |
+| `input` | Modalities the model accepts: `text`, `image`, `document`, `audio`. |
 | `context_window` | The model's window. **Required**: the loader refuses an entry that omits it or states a number that is not positive. A request's prompt and its completion request share it, so the prompt's own space is `context_window - max_tokens` (`ModelSettings.prompt_window`), and every context fraction and status percentage is measured against that. |
 | `reasoning` | Whether the model exposes reasoning. |
 | `compat.thinking` | Provider-specific thinking setting. |
@@ -1455,8 +1465,20 @@ A model entry declares its capabilities in its own configuration row:
 
 The `compat.*` keys sit under the model's own `compat:` mapping; the others sit
 beside `model:` in the same entry. The terminal reads the same entry for its
-status bar and image support. A model that does not declare `image` is not
-offered image attachment.
+status bar and image support. Attachment routes check the declared kinds: image
+attachment needs `image`, and a tool result's document or audio attachment needs
+`document` or `audio`.
+
+A chat request carries a document as a neutral `file` part (`file_data` inline
+as a data URL, or `file_url` for a remote address) and audio as an `input_audio`
+part (base64 `data` and a `format` word). Each chat adapter translates those to
+its wire: chat completions passes a `file` with `file_data` through and
+drops-and-names a remote `file_url`; Responses maps it to `input_file`
+(`file_data` or `file_url`); Anthropic maps it to a `document` block (PDF or
+plain text, inline or URL). `input_audio` is accepted by both OpenAI wires and
+dropped-and-named by Anthropic, which has no audio content block. A source a
+wire cannot read — a remote document on chat completions, an unknown audio
+format — is dropped and named for the same reason.
 
 ### 6.5 Usage and cache accounting
 
@@ -3342,7 +3364,6 @@ existing capabilities that can be merged or removed.
 | A question the person answers | An `ask_user` tool, and `_approve` routed to every channel that has a person: the window, WeChat, a peer. | **`_approve` to a post is implemented** (§10.3): a `machine` class is decided by the approver's model, a `human` class is signed at the approver's terminal, and a headless post refuses it. A general `ask_user` for a WeChat or peer turn is still absent; such a turn that asks runs unasked. |
 | An enforced approval gate | A harness-side permission policy: tool and action classes that require approval, refusal as the default on an unattended turn, an approval gate before config edits and job definitions, and a read-only/destructive classification taken from a tool's own declaration. | `_approve` is a meta-parameter the model chooses to send (§7.7), and a classic turn with no watcher runs the call unasked (§7.7, §10.3): WeChat, peer, subagent, agent-task and scheduled turns have no gate unless the model sends one. An org profile's unattended post refuses a local request rather than enforcing a policy. Config edits have none either (§11.8), `job_set` writes arbitrary code, and a configured server can do anything its tools allow. For an agent that reads untrusted web and chat content, approval must be a boundary the harness enforces, not a hint the model may follow. |
 | WeChat media | Inbound image, voice note and file become an attachment, a transcription or a cabinet document; an outbound reply can carry an image or a file. | The bridge is text-only in both directions. The media server already transcribes and the cabinet already stores images, so the missing half is the bridge. |
-| Media-typed tool results and input | Non-text MCP content blocks (image, audio) become conversation attachments — image bytes stored in the cabinet and sent to the model as parts where the model declares image input — and a chat request carries document or audio parts where the model declares that input. | The gateway's `flatten` describes an image block as `[ImageContent: image/png, N characters]`, so a screenshot from a browser, PDF render or devtools tool is invisible to the model; pixels reach it only through `attach_image` on a path or URL somebody already named (§5.7). The three chat adapters carry text and image parts only (§6.4), so document and audio input depends on a separate tool. |
 | A spend budget | A `budget:` section (per turn, day or conversation), a usage ledger, and a hard stop. | Usage is measured per turn and logged (§6.5, §11.7), but nothing bounds it. Decision and compactor calls are logged under their own kinds and left out of the turn's usage (§5.3), so even the logged figure understates spend. On a paid model an unbounded loop is a bill. |
 | Retry of transient model failures | A bounded retry with backoff whose policy distinguishes a request that never left from one that may have been billed, and an optional ordered fallback model per conversation when the primary keeps failing. | Both SDK clients are built with `max_retries=0` so a repeat cannot double-bill a generation, and no caller retries: one transient network error or a rate-limit answer ends the whole turn (§6.5). The embeddings server already separates the free case — a connection that never opened — from the billable one (§8.4); the chat path does not carry the same distinction. |
 | Scheduled catch-up | A per-task policy for fires missed while no instance ran, instead of a manual `schedule_run_now`. | Cron users expect anacron-like backfill; a laptop asleep at the due moment currently loses the run. |
@@ -3374,7 +3395,7 @@ invariant it serves. The order is a suggested priority.
 |---|---|---|
 | Subagent networking as a peer mirror | Keep `subagent_create`/`subagent_remove` and a small local mailbox — send, task response, task list, cancel — and replace the subagent network's A2A-over-MQTT stack, second MQTT identity, full task state machine and mirrored `subagent_*` direct tools with a local delegation handle owned by the maker's agent server; the subagent-side group tools go with the group row below. | §4.5 defines a subagent as a conversation under its maker, with no external identity and reached only locally, yet the implementation reuses the peer mesh (§9.2) on a separate broker identity: the model carries two vocabularies for the same tasks and continuations, and the code maintains cards, persistence and the requester ladder for a member nobody outside the machine can address. A local mailbox carries the same delegation with one set of task outcomes. |
 | Organization mode as an optional layer | Move profiles, post charters, staffing, `peer_agent_take_post`/`peer_agent_leave_post`, the organization document and its publisher, and the five `organization_*` tools out of the core into an opt-in plugin; the core approval path keeps the local watcher and one delegated approval hook. | Organization mode adds a second identity, roster and permission vocabulary beside `_approve`, peer identity and groups (§4.3, §9.2 rules 19–22, §11.1), and branches the system prompt, `_approve` schema, approval routing and wake-up handling on every turn. Profiles, posts and machine/human classes are a domain layer; §2.3 goal 6 asks for a minimum harness, which one approval boundary serves better than a second organizational model. |
-| Group chat and broadcast on both networks | Drop the six `peer_agent_group_*` and six `subagent_group_*` tools and `peer_agent_broadcast`, or keep one implementation for the peer network only; direct task requests cover the work that needs an answer. | Group messages are directed, fire-and-forget QoS 0 events: an offline member misses them, `sent` confirms publication only, and an answer needs a separate direct task (§9.2 rule 13). Owner transfer, `@name`/`@all` parsing and per-member roster persistence are maintained twice for a casual contract that adds little over direct sends. |
+| Group chat and broadcast on both networks | Drop the six `peer_agent_group_*` and six `subagent_group_*` tools and `peer_agent_broadcast`, or keep one implementation for the peer network only; direct task requests cover the work that needs an answer. | Group messages are directed, fire-and-forget QoS 0 events: an offline member misses them, `sent` confirms publication only, and an answer needs a separate direct task (§9.2 rule 13). One implementation serves both networks, but owner transfer, `@name`/`@all` parsing and per-member roster persistence still surface as two tool families, two model-facing vocabularies, local-only roster checks and per-network stores for a casual contract that adds little over direct sends. |
 | The A2UI catalog and renderer | Replace the A2UI catalog, its ten-component terminal renderer and the blocking surface lifecycle (§10.6) with one schema-driven `ask`/form tool — text, enum, boolean, multi-select — that any watched channel draws; keep A2UI as an optional renderer only where interoperation with external A2UI producers is a goal. | The layer exists for confirmations, short forms and choices and still restricts them to `action.event`, no media or icons, and watched TUI turns (§10.6). The general primitive the agent lacks is a question to a person on every channel that has one (§14.3, "A question the person answers"); the catalog, component model and renderer add a protocol without providing that primitive. |
 | The cabinet's document kinds and duplicate readers | Collapse `note`, `diary` and `report` into one document store with a kind or tag field and one CRUD family; keep `file`, `dump` and `image` as artifact kinds behind the same read, grep and search tools; remove the parallel `dump_read`/`dump_grep` and `file_read`/`file_grep` surfaces. | The three text kinds have identical CRUD verbs, markdown mirrors and semantic indexing (§8.3); the dump readers duplicate the file readers under a second address scheme and share their streaming, binary rendering and encoding rules. One corpus is exposed through four writing and reading families today, growing the model's tool list, while saved files and dumps still lack semantic search (§14.3, "Retrieval over files and dumps"). A unified artifact store gives that candidate one index to extend. |
 | Three context-editing mechanisms | Converge the automatic per-turn decision, `_context_rebuild` and `_turn_compact` on one context-editing operation: choose turns at a boundary when a threshold is crossed or the model asks, keep one durable selection, and keep an in-turn hide only where a measured case needs it. Let the decision be disabled and bill its calls to the turn. | Every turn spends a forced decision model call, while the model also has a durable rebuild and a transient compact whose lifetimes differ — `_turn_compact` resets at turn end, `_context_rebuild` changes the stored live list (§5.5, §5.3). Decision and compactor calls are silent and excluded from turn usage (§5.3), and two mechanisms must be explained and tested twice. §5.5's rule — no switch, because an append-only context is bounded by nothing — is the design question this candidate revisits: a threshold decision keeps the bound without paying for a call on every turn. |

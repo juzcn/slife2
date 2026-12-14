@@ -17,12 +17,17 @@ handled here:
    a single `user` turn, and a user text that follows it merged in — strict
    endpoints (Bedrock, Bailian) return 400 on two `user` turns in a row.
 
+A document part becomes a `document` block (PDF or plain text, inline or URL);
+the Messages API has no audio content block, so `content_parts` drops and names
+an audio part.
+
 Because all of that is translation between the neutral model and one SDK, it
 belongs on this side of the wire: the agent loop stays free of it.
 """
 
 from __future__ import annotations
 
+import base64
 import logging
 from collections.abc import Iterable
 from dataclasses import replace
@@ -35,6 +40,7 @@ from slife2.plugins.llm.server_common import (
     THINKING_BUDGET_SHARE,
     Translate,
     WireParts,
+    _data_url,
     build_backend_server,
     content_parts,
     forced_tool,
@@ -114,10 +120,90 @@ def _image_fields(url: str) -> dict[str, Any] | None:
     return {"source": {"type": "base64", "media_type": media_type, "data": data}}
 
 
-#: This wire's part names, and the one part field that is its own: what an
-#: `image` block carries beside its type.
+def _document_fields(document: dict[str, Any]) -> dict[str, Any] | None:
+    """An accepted document source as the fields of an Anthropic `document` block.
+
+    The Messages API takes a PDF or plain-text document — inline as a base64 PDF
+    source or a decoded text source, or as a remote PDF URL the provider
+    fetches itself.  Anything else has no document source here, so it is dropped
+    and named rather than sent under a guessed media type.
+    """
+    name = document.get("filename")
+    title: dict[str, Any] = {"title": name} if isinstance(name, str) and name else {}
+    file_url = document.get("file_url")
+    if isinstance(file_url, str) and file_url:
+        if not file_url.startswith(("http://", "https://")):
+            logger.warning(
+                "anthropic: dropping a document from %r source — a document "
+                "source is an inline data URL or an http(s) URL, so the "
+                "caller's document goes with it",
+                file_url.partition(":")[0] or file_url,
+            )
+            return None
+        return {"source": {"type": "url", "url": file_url}, **title}
+    url = document.get("file_data")
+    if not isinstance(url, str) or not url:
+        logger.warning(
+            "anthropic: dropping a document with no source — a document block "
+            "needs `file_data` or `file_url`, so the caller's document goes "
+            "with it"
+        )
+        return None
+    parsed = _data_url(url)
+    if parsed is None:
+        logger.warning(
+            "anthropic: dropping a document from %r source — a document source "
+            "is an inline data URL or an http(s) URL, so the caller's document "
+            "goes with it",
+            url.partition(":")[0] or url,
+        )
+        return None
+    media_type, payload = parsed
+    if not payload:
+        logger.warning(
+            "anthropic: dropping a document whose `data:` source claims to be "
+            "%s but carries no payload — there are no bytes to read, and the "
+            "caller's document goes with it",
+            media_type,
+        )
+        return None
+    if media_type == "application/pdf":
+        return {
+            "source": {"type": "base64", "media_type": media_type, "data": payload},
+            **title,
+        }
+    if media_type == "text/plain":
+        try:
+            text = base64.b64decode(payload, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            logger.warning(
+                "anthropic: dropping a text/plain document whose payload is "
+                "not valid base64 UTF-8 — there is no text to read, and the "
+                "caller's document goes with it"
+            )
+            return None
+        return {
+            "source": {"type": "text", "media_type": media_type, "data": text},
+            **title,
+        }
+    logger.warning(
+        "anthropic: dropping a document of type %r — this wire reads PDF and "
+        "plain-text documents, so the caller's document goes with it",
+        media_type,
+    )
+    return None
+
+
+#: This wire's part names, and the fields each non-text part carries beside its
+#: type.  The Messages API has no audio content block, so audio is left empty
+#: and `content_parts` drops-and-names it through the unrecognised-type branch.
 _WIRE = WireParts(
-    server="anthropic", text="text", image="image", image_fields=_image_fields
+    server="anthropic",
+    text="text",
+    image="image",
+    image_fields=_image_fields,
+    document="document",
+    document_fields=_document_fields,
 )
 
 

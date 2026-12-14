@@ -545,7 +545,12 @@ async def test_the_set_schema_is_the_prompt(isolated_runtime) -> None:
         "top_p",
         "compat",
     ]
-    assert model["properties"]["input"]["items"]["enum"] == ["text", "image"]
+    assert model["properties"]["input"]["items"]["enum"] == [
+        "text",
+        "image",
+        "document",
+        "audio",
+    ]
 
     compat = model["properties"]["compat"]
     assert compat["required"] == [
