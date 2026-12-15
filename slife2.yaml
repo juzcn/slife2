@@ -245,14 +245,6 @@ mcp:
       - -y
       - '@wonderwhy-er/desktop-commander@latest'
     description: 'Swiss-army-knife for your own machine: run terminal commands with streaming output, drive long-running and interactive processes, and read/write/search/edit files (diff-based surgical edits, ripgrep search, Excel/PDF/DOCX).'
-  deepseek-search:
-    command: npx
-    args:
-      - -y
-      - deepseek-websearch-mcp
-    env:
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
-    description: 'DeepSeek 官方 Search / Fetch API 的 MCP server（社区实现，MIT）。webSearch：联网搜索，支持 site:/after:/before: 等操作符与 freshness 时效过滤，结果附带发布日期、权威度(0-4)、相关性分；webFetch：抓取网页返回 Markdown。需在 platform.deepseek.com 申请 Key，经环境变量 DEEPSEEK_API_KEY 注入。'
   baidu-search:
     url: https://qianfan.baidubce.com/v2/ai_search/mcp
     headers:
@@ -282,6 +274,14 @@ mcp:
     description: 'Trycua Cua Driver — background computer use over MCP: window state (accessibility tree + screenshot), clicks, typing, keys.'
 
 # OpenAPI documents exposed as tools; `spec` expands, `command` proxies.
+  deepseek-tools:
+    command: npx
+    args:
+      - -y
+      - deepseek-tools-mcp
+    env:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+    description: DeepSeek 独立工具 API（Search / Fetch / OCR / ASR / TTS）的社区 MCP 封装（非官方，npm deepseek-tools-mcp 0.1.0）。工具：deepseek_search、deepseek_fetch、deepseek_ocr（PDF/Word/PPT/图片，按页返回文本）、deepseek_asr（16-bit PCM WAV 或 Ogg Opus，≤8MiB/≤120s）、deepseek_tts（stella/tide，wav/pcm 写到本地文件）。
 rest-api:
   github:
     spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json

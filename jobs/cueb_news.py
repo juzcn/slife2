@@ -235,33 +235,61 @@ async def _fetch(keyword: str) -> tuple[list[dict[str, Any]], list[str]]:
         await serper(q)
 
     ds = await call_tool(
-        "deepseek-search__webSearch",
-        {"query": f"{keyword} 近期新闻", "count": 8, "need_content": False},
+        "deepseek-tools__deepseek_search",
+        {"query": f"{keyword} 近期新闻", "count": 8},
     )
     if not ds.ok:
         warnings.append(f"deepseek: {ds.text}")
     else:
-        for block in re.split(r"\n(?=Title:)", ds.text or ""):
-            title = re.search(r"Title:\s*(.+)", block)
-            link = re.search(r"URL:\s*(\S+)", block)
-            if not (title and link):
-                continue
-            body = block.split("Content:", 1)[-1].split("URL:", 1)[0].strip()
-            meta = re.search(r"Meta:\s*(.+)", block)
-            date_text = ""
-            if meta:
-                d = re.search(r"发布于\s*([\d年月日\-/.]+)", meta.group(1))
-                if d:
-                    date_text = d.group(1)
-            raw.append(
-                {
-                    "title": title.group(1).strip(),
-                    "url": link.group(1).strip(),
-                    "snippet": re.sub(r"\s+", " ", body)[:180],
-                    "date": date_text,
-                }
-            )
+        found = _parse_deepseek_search(ds.text or "")
+        if not found and (ds.text or "").strip() not in ("", "No results found."):
+            warnings.append("deepseek: 返回无法解析")
+        raw.extend(found)
     return raw, warnings
+
+
+def _parse_deepseek_search(text: str) -> list[dict[str, Any]]:
+    """Parse `deepseek_search`'s numbered text results into raw items.
+
+    Each result block is ``N. title / url / excerpt / date: … | authority: …``
+    separated by a blank line; an excerpt and the meta line may be absent.
+    """
+    text = (text or "").strip()
+    if not text or text.startswith("No results found"):
+        return []
+    found: list[dict[str, Any]] = []
+    for block in re.split(r"\n\s*\n(?=\d+\.\s)", text):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        head = re.match(r"^\d+\.\s+(.*)$", lines[0])
+        if head is None:
+            continue
+        title = head.group(1).strip()
+        link = ""
+        date_text = ""
+        snippet_lines: list[str] = []
+        for line in lines[1:]:
+            if not link and re.match(r"^https?://\S+$", line):
+                link = line
+                continue
+            if line.startswith("date:"):
+                date_text = line[len("date:") :].split("|", 1)[0].strip()
+                continue
+            if line.startswith("authority:"):
+                continue
+            snippet_lines.append(line)
+        if not title or not link:
+            continue
+        found.append(
+            {
+                "title": title,
+                "url": link,
+                "snippet": re.sub(r"\s+", " ", " ".join(snippet_lines))[:180],
+                "date": date_text,
+            }
+        )
+    return found
 
 
 def _collect(
