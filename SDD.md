@@ -1027,13 +1027,13 @@ calls a model.
 `_context_rebuild` makes one more forced call when the recall funnel returns
 candidates — `_recall_screen` (`SCREEN_REPLY`), under `kind=screen`: the
 complete context — the turns kept in hand and the recalled turns together, full
-turns in time order — is the message list, and `SCREEN_REPLY` asks for the plain
-list of turn ids to keep, not the first decision's `keep` object: the context
-carries the first decision's own `_context_rebuild` call, and a provider that
-copies an argument shape from history (`deepseek-flash`) echoed its
-`{"keep": {"action": "clear"}}` back when the screen reused that shape. That
-list is authoritative, and the call is consumed inside the plugin and never
-written into a conversation. The agent never sees it: it is not in the turn's
+turns in time order — is the message list, and `SCREEN_REPLY` is the first
+decision's own schema (`RECALL_REPLY`): the same `keep` object and the same
+required `recall` half, which the screen fills and ignores. The required
+`recall` half is deliberate: with a keep-only copy of `_KEEP`, `deepseek-flash`
+echoed the complete context's historical `_context_rebuild` `keep: clear` back
+instead of judging the turns. That keep is authoritative, and the call is
+consumed inside the plugin and never written into a conversation. The agent never sees it: it is not in the turn's
 tool list and the agent cannot call it; the decision model sees its name,
 description and schema only as that forced call's advertised tool. It has its
 own name because it has no real tool and no pair to echo; its tokens are silent
@@ -1214,20 +1214,21 @@ Rules:
   no question, keeps its time order. The catalogue and cabinet searches keep
   their own page order; their rerank is deferred (§14.2).
 - **Recall is coarse; the second keep is authoritative.** A recall that returns
-  candidates gets one more decision call (`_recall_screen`, `SCREEN_REPLY`),
-  answering a plain list of the turn ids to keep over the **complete context**:
-  the turns kept in hand and the recalled turns together, full turns in time
-  order, plus the running message; the actual material, not previews or a
-  condition block. Its keep is the context the turn runs on: it names every
-  turn to keep, so a recalled turn stays only when named and a turn the first
-  keep kept may be left out (the answer is not merged with the first keep); an
-  empty list keeps none of them. A named id outside the shown context is
-  dropped, and a non-empty keep-list naming none of it is unreadable. A failed
-  or unreadable second keep **falls back to the recall pool** — the turns kept
-  in hand plus the recalled candidates as retrieval returned them — and rides
-  the report (`screen` is `failed` or `unreadable`). The call is internal to
-  `_context_rebuild` and adds no tool to the agent's turn; the schema asks no
-  `recall` at all.
+  candidates gets one more decision call (`_recall_screen`, `RECALL_REPLY`'s
+  schema — the same `keep` object as the first decision, its `recall` half
+  filled and ignored), answering over the **complete context**: the turns kept
+  in hand and the recalled turns together, full turns in time order, plus the
+  running message; the actual material, not previews or a condition block. Its
+  keep is the context the turn runs on: it names every turn to keep, so a
+  recalled turn stays only when named and a turn the first keep kept may be
+  left out (the answer is not merged with the first keep); `"clear"` keeps none
+  of them. A named id outside the shown context is dropped, and a keep-list
+  naming none of it is unreadable. A failed or unreadable second keep **falls
+  back to the recall pool** — the turns kept in hand plus the recalled
+  candidates as retrieval returned them — and rides the report (`screen` is
+  `failed` or `unreadable`). The call is internal to `_context_rebuild` and
+  adds no tool to the agent's turn; the schema is the first decision's own
+  because a keep-only one let `deepseek-flash` copy a historical `clear`.
 - **The live-context list's order is authoritative.** Reads replay it as written
   and never re-sort or re-slice it.
 - **`send_message` answers with every key present**, including `refused` where
