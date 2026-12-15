@@ -406,10 +406,9 @@ async def _ask_screen(
 
     **The same keep question as the first decision, over the assembled
     context**: the conversation sent is the turns kept in hand and the recalled
-    turns together — each as its exchange (no tool exchanges,
-    `without_tool_exchanges`), in time order, with their `[TURN:…]` footnotes —
-    plus the current message, so the model judges from what was asked and
-    answered and its sequence.  The forced tool is the screen's own (`RECALL_SCREEN`),
+    turns together — full turns, in time order, with their `[TURN:…]` footnotes
+    — plus the current message, so the model judges from the actual material
+    and its sequence.  The forced tool is the screen's own (`RECALL_SCREEN`),
     whose `SCREEN_REPLY` schema asks only the `keep` field — no recall half to
     fill and ignore.  Its call is consumed by `_screen_into` and is never
     written into a conversation.  The call rules are `_ask_tool`'s.
@@ -1547,9 +1546,8 @@ def build_server(
         **A recall that returns candidates gets a second keep.**  The decision
         model is asked once more — the screen forced call (`_recall_screen`,
         keep-only `SCREEN_REPLY`), on the complete context: the turns kept in
-        hand and the recalled turns together, each as its exchange (no tool
-        calls or results), in time order (`_screen_into`).  That answer is
-        authoritative: it is the context the
+        hand and the recalled turns together, full turns in time order
+        (`_screen_into`).  That answer is authoritative: it is the context the
         turn runs on, so it may drop a turn the first keep kept and a recalled
         turn stays only if named.  The agent's tool list does not change: the
         screen is internal to this tool and only the decision model sees its
@@ -2132,9 +2130,8 @@ def build_server(
         **Recall is the coarse half; this is the fine half.**  The decision
         model is asked once more — the screen forced call (`_recall_screen`,
         keep-only `SCREEN_REPLY`) — over the complete context: the turns kept
-        in hand and the recalled turns together, each as its exchange (no tool
-        calls or results), in time order, plus the current message.  Its keep
-        is authoritative: the returned selection
+        in hand and the recalled turns together, full turns in time order, plus
+        the current message.  Its keep is authoritative: the returned selection
         is the context the turn runs on, so it may drop a turn the first keep
         kept, and `clear` empties the context.  A recalled turn stays only when
         this keep names it.
@@ -2149,19 +2146,9 @@ def build_server(
         """
         shown = decisions.union(base, recalled)
         records = await off_loop(_strict_records, store, shown)
-        turns = []
-        for record in records:
-            row = record.to_wire()
-            # **The turn's words only, no tool exchanges.**  A stored row is
-            # mostly tool calls and results; a provider that echoes a shape
-            # from a tool-dense history (`deepseek-flash`) answered this
-            # keep-only call with a past `keep: clear` instead of judging the
-            # turns (`without_tool_exchanges`).
-            row["messages"] = decisions.without_tool_exchanges(
-                row.get("messages") or []
-            )
-            turns.append(row)
-        context = decisions.messages_from_turns(turns, head=_head(messages))
+        context = decisions.messages_from_turns(
+            [record.to_wire() for record in records], head=_head(messages)
+        )
         if carried > 0:
             context.extend(dict(message) for message in messages[-carried:])
         try:

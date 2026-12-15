@@ -1026,11 +1026,8 @@ calls a model.
 **The recall screen is the one internal forced call, not a conversation pair.**
 `_context_rebuild` makes one more forced call when the recall funnel returns
 candidates — `_recall_screen` (`SCREEN_REPLY`), under `kind=screen`: the
-complete context — the turns kept in hand and the recalled turns together, in
-time order, each rendered as its exchange only (`without_tool_exchanges`: the
-questions and answers, no tool calls or results — a tool-dense history made
-`deepseek-flash` echo a past `keep: clear` and empty the kept context) — is the
-message list, and `SCREEN_REPLY` asks only the same
+complete context — the turns kept in hand and the recalled turns together, full
+turns in time order — is the message list, and `SCREEN_REPLY` asks only the same
 `keep` field as the first decision (no recall half to fill and ignore); that
 keep is authoritative, and the call is consumed inside the plugin and never
 written into a conversation. The agent never sees it: it is not in the turn's
@@ -1212,10 +1209,9 @@ Rules:
 - **Recall is coarse; the second keep is authoritative.** A recall that returns
   candidates gets one more decision call (`_recall_screen`, `SCREEN_REPLY`),
   answering the same `keep` field as the first decision over the **complete
-  context**: the turns kept in hand and the recalled turns together, in time
-  order, each as its exchange only (`without_tool_exchanges`), plus the running
-  message; not previews or a condition block. Its
-  keep is the context the turn runs on: it names every
+  context**: the turns kept in hand and the recalled turns together, full turns
+  in time order, plus the running message; the actual material, not previews or
+  a condition block. Its keep is the context the turn runs on: it names every
   turn to keep, so a recalled turn stays only when named and a turn the first
   keep kept may be left out (the answer is not merged with the first keep);
   `clear` empties the context. A named id outside the shown context is dropped,
