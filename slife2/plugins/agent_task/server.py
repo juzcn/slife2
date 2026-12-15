@@ -839,7 +839,7 @@ def build_server(
             rebuilt = applied.rebuilt
             logger.info(
                 "agent task %s: context_rebuild changed=%s kept=%d in_hand=%d "
-                "outside=%d recalled=%d rerank=%s screen=%s decision=%s",
+                "outside=%d recalled=%d rerank=%s decision=%s",
                 task.name,
                 rebuilt.changed,
                 rebuilt.kept,
@@ -847,7 +847,6 @@ def build_server(
                 rebuilt.outside,
                 rebuilt.recalled,
                 rebuilt.rerank or "-",
-                rebuilt.screen or "-",
                 rebuilt.decision or "-",
             )
             return applied.text

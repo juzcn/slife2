@@ -276,7 +276,7 @@ call is the approval point.
 | Decision | Choice | Consequence |
 |---|---|---|
 | Prompt and harness | Trust the model; keep the harness small | The harness adds a marked address and tool pairs, not instructions or hidden policy. |
-| Context | Choose the context a turn runs on | A decision call per turn decides what to keep and what to recall — and, when a recall returns candidates, one internal authoritative second keep over the complete context; the log is the permanent record. |
+| Context | Choose the context a turn runs on | One model call per turn decides what to keep and what to recall; the log is the permanent record. |
 | Person work vs machine work | Conversation for model work; code for deterministic work | Scheduling is an expression code reads; delegation is a tool the model calls. |
 | Plugin vs library | A process if it holds a credential, SDK, or connection | The agent loop never holds a provider key; files are opened in-process. |
 | Configuration | One file, read per turn | An edit reaches the next turn rather than the next restart. |
@@ -992,8 +992,8 @@ shape.
    not prose; 0 overrides the model's configured temperature for this call only.
 3. **The call is silent.** No progress handler, so no decision call reaches the
    transcript or an observer. The model server's usage line names the call's
-   `kind` (`decision`, `compactor`, `screen`), and its tokens are not added to
-   the turn's bill.
+   `kind` (`decision`, `compactor`), and its tokens are not added to the turn's
+   bill.
 4. **It has no clock of its own.** The waits are the model service's; a slow
    provider makes the turn late, and a failed call is no decision rather than a
    failed turn.
@@ -1022,19 +1022,6 @@ there is no private reply name. The three wire adapters share `forced_tool` — 
 forced choice naming a tool the call does not send is refused — and
 `call_options`. The model chooses; the harness applies. No other harness tool
 calls a model.
-
-**The recall screen is the one internal forced call, not a conversation pair.**
-`_context_rebuild` makes one more forced call when the recall funnel returns
-candidates — `_recall_screen` (`SCREEN_REPLY`), under `kind=screen`: the
-complete context — the turns kept in hand and the recalled turns together, full
-turns in time order — is the message list, and `SCREEN_REPLY` asks only the same
-`keep` field as the first decision (no recall half to fill and ignore); that
-keep is authoritative, and the call is consumed inside the plugin and never
-written into a conversation. The agent never sees it: it is not in the turn's
-tool list and the agent cannot call it; the decision model sees its name,
-description and schema only as that forced call's advertised tool. It has its
-own name because it has no real tool and no pair to echo; its tokens are silent
-and outside the turn's bill like the decision call's.
 
 `_check_new_input` is deliberately not a user message. The loop re-reads the list
 at every iteration, so a user message would be read as the turn's own input; in
@@ -1206,21 +1193,6 @@ Rules:
   missing or failing reranker keeps the fused order; a period recall, which has
   no question, keeps its time order. The catalogue and cabinet searches keep
   their own page order; their rerank is deferred (§14.2).
-- **Recall is coarse; the second keep is authoritative.** A recall that returns
-  candidates gets one more decision call (`_recall_screen`, `SCREEN_REPLY`),
-  answering the same `keep` field as the first decision over the **complete
-  context**: the turns kept in hand and the recalled turns together, full turns
-  in time order, plus the running message; the actual material, not previews or
-  a condition block. Its keep is the context the turn runs on: it names every
-  turn to keep, so a recalled turn stays only when named and a turn the first
-  keep kept may be left out (the answer is not merged with the first keep);
-  `clear` empties the context. A named id outside the shown context is dropped,
-  and a keep-list naming none of it is unreadable. A failed or unreadable
-  second keep **falls back to the recall pool** — the turns kept in hand plus
-  the recalled candidates as retrieval returned them — and rides the report
-  (`screen` is `failed` or `unreadable`). The call is internal to
-  `_context_rebuild` and adds no tool to the agent's turn; the schema asks no
-  `recall` at all.
 - **The live-context list's order is authoritative.** Reads replay it as written
   and never re-sort or re-slice it.
 - **`send_message` answers with every key present**, including `refused` where
@@ -1521,8 +1493,7 @@ adapters accept either shape; an adapter that handles only the documented OpenAI
 shape reports zero tokens against a real DeepSeek endpoint.
 
 `stream_chat` takes a `kind` word: `turn` for the loop's own calls, `decision`
-for the recall decision, `compactor` for the live-view selector, and `screen`
-for the recall screen. One line is
+for the recall decision, and `compactor` for the live-view selector. One line is
 logged per call with the breakdown and the call's `elapsed`, because a cache hit
 rate distinguishes a rebuild from an append. A call that raises logs
 `stream_chat_failed` with the provider, model, conversation, kind and the

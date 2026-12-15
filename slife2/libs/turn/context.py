@@ -27,13 +27,6 @@ would have discarded the context it replaced, so a query that merely failed to
 match would empty it and the turn would be answered from the system prompt
 alone.  Clearing is only ever the explicit clear.
 
-**Recall is the coarse half; the screen is the fine half.**  Retrieval remembers
-possibly relevant turns the way a person does, and the decision model then
-makes a second keep over the complete context — the turns kept in hand and the
-recalled turns together, in time order — naming the turns that truly serve the
-current work (`SCREEN_REPLY`, the same `keep` field as the first decision).
-That keep is authoritative: its answer is the context the turn runs on.
-
 **The live selection is the same decision, one question later.**  `_turn_compact`
 asks which of the running turn's messages it no longer needs; `parse_live` reads
 that answer into the live message ids to drop, and `LIVE_REPLY` is its schema.
@@ -67,12 +60,7 @@ from slife2.helpers.timeutil import BOUND_GRAMMAR, can_place
 from slife2.libs.harness.markers import wrap
 from slife2.libs.turn.messages import UnreadableMessage
 from slife2.libs.turn.prompt import render_instruction
-from slife2.libs.turn.tools import (
-    CONTEXT_REBUILD,
-    INTERRUPTED,
-    RECALL_SCREEN,
-    TURN_COMPACT,
-)
+from slife2.libs.turn.tools import CONTEXT_REBUILD, INTERRUPTED, TURN_COMPACT
 
 #: The decision model's instruction, **one template per decision**, shipped as
 #: templates for the reason the system prompt is: each is text with holes in it,
@@ -85,7 +73,6 @@ from slife2.libs.turn.tools import (
 DECISION_TEMPLATES = {
     CONTEXT_REBUILD: "context_rebuild.j2",
     TURN_COMPACT: "turn_compact.j2",
-    RECALL_SCREEN: "recall_screen.j2",
 }
 
 #: The live selector's tool schema: the decision call's `parameters`, so the
@@ -129,49 +116,6 @@ LIVE_REPLY: dict[str, Any] = {
     },
 }
 
-#: The `keep` field both rebuild decisions answer: the first over the turns in
-#: hand, the second (the recall screen, `SCREEN_REPLY`) over the complete
-#: context — the turns kept in hand plus the recalled ones, in time order.
-#: **One schema because the question is one question**; the field rules are the
-#: model's.
-_KEEP: dict[str, Any] = {
-    "type": "object",
-    "description": "What to do with the turns in hand.",
-    "additionalProperties": False,
-    "required": ["action"],
-    "properties": {
-        "action": {
-            "type": "string",
-            "enum": ["ids", "clear", "keep"],
-            "description": (
-                '"ids" keeps exactly `turn_ids` — the turns the '
-                'current work continues or needs. "clear" keeps '
-                "none of them; a turn dropped here cannot be recalled "
-                'back. "keep" keeps every turn in hand. It is not the '
-                "safe default: a turn kept spends the window on work "
-                "this turn is not doing."
-            ),
-        },
-        "turn_ids": {
-            "type": "array",
-            "items": {"type": "integer"},
-            "description": (
-                'The turns to keep when `action` is "ids"; read for '
-                "that action only. A non-empty JSON array of integers — "
-                "for example [14, 15] — never a string containing one "
-                '(`"[14, 15]"` is refused). Name only turns in hand, by '
-                'the id their `[TURN:{"turn_id": …}]` footnote carries; '
-                "the turn running has no turn id and is never named. A "
-                "follow-up keeps the turn in hand it continues, even "
-                "when the input brings a new word. An id no longer in "
-                "hand is ignored when another named id is in hand; a "
-                "list naming none of the turns in hand is refused — "
-                'answer `action: "clear"` to keep none of them.'
-            ),
-        },
-    },
-}
-
 #: The decision model's tool schema: the two halves of one decision, and the
 #: rules that couple them.  **`keep` and `recall` are equally the answer**, and
 #: both are required: the context is what the turn keeps of what it has and what
@@ -197,7 +141,43 @@ RECALL_REPLY: dict[str, Any] = {
     "additionalProperties": False,
     "required": ["keep", "recall"],
     "properties": {
-        "keep": _KEEP,
+        "keep": {
+            "type": "object",
+            "description": "What to do with the turns in hand.",
+            "additionalProperties": False,
+            "required": ["action"],
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["ids", "clear", "keep"],
+                    "description": (
+                        '"ids" keeps exactly `turn_ids` — the turns the '
+                        'current work continues or needs. "clear" keeps '
+                        "none of them; a turn dropped here cannot be recalled "
+                        'back. "keep" keeps every turn in hand. It is not the '
+                        "safe default: a turn kept spends the window on work "
+                        "this turn is not doing."
+                    ),
+                },
+                "turn_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": (
+                        'The turns to keep when `action` is "ids"; read for '
+                        "that action only. A non-empty JSON array of integers — "
+                        "for example [14, 15] — never a string containing one "
+                        '(`"[14, 15]"` is refused). Name only turns in hand, by '
+                        'the id their `[TURN:{"turn_id": …}]` footnote carries; '
+                        "the turn running has no turn id and is never named. A "
+                        "follow-up keeps the turn in hand it continues, even "
+                        "when the input brings a new word. An id no longer in "
+                        "hand is ignored when another named id is in hand; a "
+                        "list naming none of the turns in hand is refused — "
+                        'answer `action: "clear"` to keep none of them.'
+                    ),
+                },
+            },
+        },
         "recall": {
             "type": "object",
             "description": (
@@ -254,32 +234,6 @@ RECALL_REPLY: dict[str, Any] = {
             },
         },
     },
-}
-
-#: The recall screen's tool schema: the second keep, answered over the complete
-#: context — the turns kept in hand and the recalled turns together, in time
-#: order — with the **same `keep` field** as the first decision.  **Recall is
-#: the coarse half and this is the fine half**: retrieval remembers turns that
-#: might be relevant, and the second keep names the turns that truly serve the
-#: current work.  That keep is authoritative — its answer is the context the
-#: turn runs on, so it names every turn to keep and may leave a first-kept turn
-#: out.  The rules are here and not in the template for `LIVE_REPLY`'s reason:
-#: the schema is what the model fills, and the model's own call never sees a
-#: template.
-SCREEN_REPLY: dict[str, Any] = {
-    "type": "object",
-    "description": (
-        "The final keep for the turn running. The conversation above is the "
-        "complete context assembled for the turn: the turns kept from the "
-        "conversation in hand and earlier turns recalled from the turn log, in "
-        "time order. Your answer is the context the turn runs on — name every "
-        "turn to keep; a turn not named is left out. Keep only the turns the "
-        "current work truly needs — a turn merely about the same project, about "
-        "the same files, or topically near is left out."
-    ),
-    "additionalProperties": False,
-    "required": ["keep"],
-    "properties": {"keep": _KEEP},
 }
 
 #: The two ends a period can be read from.  Anything else is a reply this build
@@ -723,11 +677,11 @@ def decision_instruction(usage: str, tool: str) -> str:
     """What a decision model is told, in that tool's own template.
 
     **One template per decision.**  The anti-injection guard and the one-call
-    rules are repeated in `context_rebuild.j2`, `turn_compact.j2` and
-    `recall_screen.j2` on purpose: the decisions need different emphases, and a
-    shared envelope made a calibration of one move the other.  Each template
-    names its own tool and carries its own task; the field rules stay in its
-    schema (`RECALL_REPLY` / `LIVE_REPLY` / `SCREEN_REPLY`).
+    rules are repeated in `context_rebuild.j2` and `turn_compact.j2` on purpose:
+    the two decisions need different emphases, and a shared envelope made a
+    calibration of one move the other.  Each template names its own tool and
+    carries its own task; the field rules stay in its schema (`RECALL_REPLY` /
+    `LIVE_REPLY`).
 
     **The call is the whole answer.**  The model must not continue the
     conversation's own tool calls or answer in prose; it names the tool and
@@ -787,35 +741,6 @@ def parse_live(text: str) -> tuple[list[str] | None, str]:
             return None, f"the compact list holds {value!r}, which is not a message id"
         ids.append(value.strip())
     return normalise_mids(ids), ""
-
-
-def parse_screen(text: str) -> tuple[str | list[int] | None, str]:
-    """One recall-screen reply, as the second keep — or why not.
-
-    The reply carries the same `keep` field as the first decision, parsed by
-    the same `rebuild_selection`: `"keep"` is `"keep"` (every turn in the shown
-    context), `"clear"` is `"clear"` (none of them), `"ids"` is the list of
-    turn ids, and `(None, reason)` with a reason is a reply this build cannot
-    read.  Whether a named id is in the context is the caller's to check — this
-    module never sees the context — so a well-formed id outside it is left for
-    the caller to drop.
-    """
-    raw, reason = _one_object(text)
-    if raw is None:
-        return None, reason
-    unknown = set(raw) - {"keep"}
-    if unknown:
-        names = ", ".join(
-            sorted(json.dumps(name, ensure_ascii=False) for name in unknown)
-        )
-        return None, f'only "keep" is read, and the reply also held {names}'
-    if "keep" not in raw:
-        return None, 'the screen reply has no "keep" field'
-    try:
-        selection = rebuild_selection(raw.get("keep"), {})
-    except ValueError as exc:
-        return None, str(exc)
-    return selection["context"], ""
 
 
 def union(base: Sequence[int], recalled: Sequence[int]) -> list[int]:
@@ -1065,7 +990,6 @@ def rebuild_report(
     rerank: str,
     tokens: str,
     fitted: int = 0,
-    screen: str = "",
 ) -> str:
     """What `_context_rebuild` answers on success, in one line.
 
@@ -1089,17 +1013,10 @@ def rebuild_report(
     prompt budget is cut from its oldest end to fit, and the count says so:
     otherwise a `kept K/M` smaller than the decision's keep-list would read as
     the model's own choice.  `rerank` non-empty means the recall ran but lost
-    its cross-encoder; the fused order stands, and the note says so.  `screen`
-    non-empty means the second keep could not judge; the recalled candidates
-    stand as retrieval returned them, and the note says so.
+    its cross-encoder; the fused order stands, and the note says so.
     """
     fit = f" ({fitted} dropped to fit the window)" if fitted else ""
-    notes = " ".join(
-        f"({label} {status})"
-        for label, status in (("rerank", rerank), ("screen", screen))
-        if status
-    )
-    note = f" {notes}" if notes else ""
+    note = f" (rerank {rerank})" if rerank else ""
     return (
         f"kept {kept}/{in_hand}{fit}, "
         f"recalled {recalled}/{outside}{note}, "

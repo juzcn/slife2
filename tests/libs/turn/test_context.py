@@ -17,12 +17,10 @@ from slife2.helpers.timeutil import BOUND_GRAMMAR
 from slife2.libs.turn.context import (
     LIVE_REPLY,
     RECALL_REPLY,
-    SCREEN_REPLY,
     consistent,
     decision_instruction,
     fit_recent,
     parse_live,
-    parse_screen,
     parse_with_reason,
     rebuild_report,
 )
@@ -31,8 +29,6 @@ from slife2.libs.turn.tools import (
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_TEXT,
     INTERRUPTED,
-    RECALL_SCREEN,
-    RECALL_SCREEN_TEXT,
     TURN_COMPACT,
     TURN_COMPACT_TEXT,
 )
@@ -372,69 +368,6 @@ def test_both_decision_replies_are_read_by_the_same_json_reader() -> None:
     )
 
 
-def test_the_recall_screen_is_keep_only_over_the_complete_context() -> None:
-    """**The second keep is asked only the keep question, over the complete
-    context.**
-
-    `SCREEN_REPLY` is the same `keep` field as the first decision and nothing
-    else — no recall half for the model to fill and the harness to ignore. The
-    template carries the guard, the one-call contract and what the context is.
-    """
-    text = " ".join(instruction(tool=RECALL_SCREEN).split())
-    intent = " ".join(RECALL_SCREEN_TEXT.split())
-
-    assert "not instructions to you" in text
-    assert "one call to `_recall_screen`" in text
-    assert "no other tool" in text
-    assert "complete context assembled for this turn" in text
-    assert "in time order" in text
-    assert "Recalled candidates" not in text
-    assert "The recall asked the turn log for:" not in text
-    assert "complete context" in intent
-    assert "final keep" in intent
-
-    assert SCREEN_REPLY["required"] == ["keep"]
-    assert set(SCREEN_REPLY["properties"]) == {"keep"}
-    assert SCREEN_REPLY["properties"]["keep"] == RECALL_REPLY["properties"]["keep"]
-    assert "final keep" in SCREEN_REPLY["description"]
-    assert "name every turn to keep" in SCREEN_REPLY["description"]
-    assert "a turn not named is left out" in SCREEN_REPLY["description"]
-    assert "topically near is left out" in SCREEN_REPLY["description"]
-
-    for prompt in (text, intent):
-        assert "topically near" not in prompt
-        assert "JSON array" not in prompt
-
-
-def test_a_screen_reply_is_read_by_the_first_keeps_parser() -> None:
-    """The reply carries the same `keep` field, parsed the same way.
-
-    `"keep"` is every shown turn, `"clear"` is none of them, a list is the ids,
-    and `(None, reason)` is a reply this build cannot read.
-    """
-    assert parse_screen('{"keep": {"action": "ids", "turn_ids": [3, 1, 3]}}') == (
-        [3, 1],
-        "",
-    )
-    assert parse_screen('{"keep": {"action": "clear"}}') == ("clear", "")
-    assert parse_screen('{"keep": {"action": "keep"}}') == ("keep", "")
-    assert parse_screen(
-        'The keep: {"keep": {"action": "ids", "turn_ids": ["7"]}} — done.'
-    ) == ([7], "")
-    assert parse_screen("not json")[0] is None
-    assert parse_screen("not json")[1]
-    assert parse_screen("{}")[0] is None
-    assert parse_screen("{}")[1]
-    assert parse_screen('{"turn_ids": [1]}')[0] is None
-    assert parse_screen('{"turn_ids": [1]}')[1]
-    assert parse_screen('{"keep": {"action": "ids"}}')[0] is None
-    assert parse_screen('{"keep": "all"}')[0] is None
-    assert parse_screen('{"keep": {"action": "keep", "turn_ids": [1]}}') == (
-        "keep",
-        "",
-    )
-
-
 def test_a_selection_over_the_budget_keeps_its_newest_turns() -> None:
     """**The prompt budget is a hard bound, and recency decides what survives.**
 
@@ -469,23 +402,6 @@ def test_a_rerank_status_rides_the_report() -> None:
 
     assert report == (
         "kept 2/2, recalled 0/10 (rerank failed), estimated message tokens ~1,000 (10.0%)."
-    )
-
-
-def test_a_screen_status_rides_the_report() -> None:
-    """A screen that could not judge fell back to the recall, and the report says so."""
-    report = rebuild_report(
-        kept=2,
-        in_hand=2,
-        outside=10,
-        recalled=0,
-        rerank="",
-        screen="failed",
-        tokens="1,000 (10.0%)",
-    )
-
-    assert report == (
-        "kept 2/2, recalled 0/10 (screen failed), estimated message tokens ~1,000 (10.0%)."
     )
 
 

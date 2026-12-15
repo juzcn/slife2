@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import sqlite3
 from dataclasses import replace
 from typing import Any
@@ -34,7 +33,6 @@ from slife2.libs.store.index import MAX_PAGE
 from slife2.libs.turn.context import (
     LIVE_REPLY,
     RECALL_REPLY,
-    SCREEN_REPLY,
     turn_footnote,
     turn_note,
 )
@@ -42,12 +40,10 @@ from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
 from slife2.libs.turn.tools import (
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_TEXT,
-    RECALL_SCREEN,
-    RECALL_SCREEN_TEXT,
     TURN_COMPACT,
     TURN_COMPACT_TEXT,
 )
-from slife2.plugins.context.server import _ask_model, _ask_screen, build_server
+from slife2.plugins.context.server import _ask_model, build_server
 from tests.fakes import StubEmbedder, config_file
 
 pytestmark = pytest.mark.unit
@@ -149,50 +145,6 @@ class Replies:
             if self.replies
             else '{"keep": {"action": "keep"}, "recall": {}}'
         )
-
-
-def _shown_turn_ids(messages: list[dict[str, Any]]) -> list[int]:
-    """The turn ids the [TURN:{…}] footnotes in those messages carry."""
-    found: list[int] = []
-    for message in messages:
-        content = message.get("content")
-        if not isinstance(content, str):
-            continue
-        for match in re.finditer(r"\[TURN:(\{[^}]*\})", content):
-            try:
-                found.append(int(json.loads(match.group(1))["turn_id"]))
-            except (ValueError, KeyError, json.JSONDecodeError):
-                continue
-    return found
-
-
-class Screen:
-    """A recall screen that answers from a script.
-
-    With no replies left it keeps every turn shown — the pre-screen outcome — so
-    the recall-funnel tests keep testing the funnel.  It records the complete
-    context it was handed: the turns kept in hand and the recalled turns, in
-    time order, plus the running message.
-    """
-
-    def __init__(self, *replies: str) -> None:
-        self.replies = list(replies)
-        self.calls: list[list[dict[str, Any]]] = []
-
-    async def __call__(
-        self,
-        agent: str,
-        subagent: str,
-        model: str,
-        messages: list[dict[str, Any]],
-    ) -> str:
-        self.calls.append(messages)
-        if self.replies:
-            return self.replies.pop(0)
-        ids = _shown_turn_ids(messages)
-        if ids:
-            return json.dumps({"keep": {"action": "ids", "turn_ids": ids}})
-        return '{"keep": {"action": "keep"}}'
 
 
 async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list[int]:
@@ -1169,7 +1121,6 @@ async def test_the_recall_policy_comes_from_the_callers_home() -> None:
         ask=Replies(
             '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
         ),
-        screen=Screen(),
     )
 
     async with Client(server) as client:
@@ -1223,7 +1174,6 @@ async def test_the_recall_budget_is_the_headroom_below_the_ceiling() -> None:
             config,
             embedder=EMBEDDER,
             ask=Replies('{"keep": {"action": "keep"}, "recall": {"query": "trump"}}'),
-            screen=Screen(),
         )
     ) as client:
         await _seed(client, "jack", ("trump " + "word " * 10, "1"), (candidate, "2"))
@@ -1251,7 +1201,6 @@ async def test_a_context_over_the_ceiling_is_fitted_and_the_recall_spends_it() -
             config,
             embedder=EMBEDDER,
             ask=Replies('{"keep": {"action": "keep"}, "recall": {"query": "trump"}}'),
-            screen=Screen(),
         )
     ) as client:
         await _seed(client, "jack", (kept, "1"), (candidate, "2"))
@@ -1340,7 +1289,6 @@ async def test_a_candidate_below_the_rerank_floor_is_not_recalled() -> None:
             ask=Replies(
                 '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
             ),
-            screen=Screen(),
         )
     ) as client:
         await _seed(client, "jack", ("trump high", "1"), ("trump low", "2"))
@@ -1371,7 +1319,6 @@ async def test_a_failing_reranker_keeps_the_fused_order() -> None:
             ask=Replies(
                 '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
             ),
-            screen=Screen(),
         )
     ) as client:
         await _seed(client, "jack", ("trump high", "1"), ("trump low", "2"))
@@ -1400,7 +1347,6 @@ async def test_the_shipped_rerank_floor_drops_a_keyword_incidental() -> None:
             ask=Replies(
                 '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
             ),
-            screen=Screen(),
         )
     ) as client:
         await _seed(client, "jack", ("trump real", "1"), ("trump noise", "2"))
@@ -1426,7 +1372,6 @@ async def test_a_recall_has_no_count_cap() -> None:
             ask=Replies(
                 '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
             ),
-            screen=Screen(),
         )
     ) as client:
         ids = await _seed(
@@ -1455,7 +1400,6 @@ async def test_the_similarity_floor_drops_a_diluted_candidate() -> None:
             config,
             embedder=EMBEDDER,
             ask=Replies('{"keep": {"action": "clear"}, "recall": {"query": "trump"}}'),
-            screen=Screen(),
         )
     ) as client:
         await client.call_tool(
@@ -1523,7 +1467,6 @@ async def test_a_provider_without_a_cross_encoder_reports_it_in_the_answer() -> 
             ask=Replies(
                 '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
             ),
-            screen=Screen(),
         )
     ) as client:
         await _seed(client, "jack", ("trump one", "1"))
@@ -1531,286 +1474,6 @@ async def test_a_provider_without_a_cross_encoder_reports_it_in_the_answer() -> 
 
     assert answer.data["recalled"] == 1
     assert answer.data["rerank"] == "unavailable"
-
-
-# --- the second keep ----------------------------------------------------------
-
-
-def _kept_with_opening() -> list[dict[str, Any]]:
-    """Turn 1 in hand plus the running turn's opening message (carried=1)."""
-    return [
-        SYSTEM,
-        {"role": "user", "content": "one"},
-        {"role": "assistant", "content": "1"},
-        {"role": "user", "content": "the current question"},
-    ]
-
-
-_FIRST_KEEP = (
-    '{"keep": {"action": "ids", "turn_ids": [1]}, "recall": {"sentences": ["trump"]}}'
-)
-
-
-@pytest.mark.asyncio
-async def test_the_second_keep_sees_the_complete_context_in_time_order(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """**Recall remembers possibly relevant turns; the second keep keeps the
-    truly relevant ones.**  It is a keep-only screen call over the complete
-    context — the turns kept in hand and the recalled turns together, full
-    turns in time order — plus the running message.  Its keep is authoritative.
-    """
-    caplog.set_level(logging.INFO, logger=CONTEXT_LOGGER)
-    long_answer = "trump detail " * 100
-    screened = Screen('{"keep": {"action": "ids", "turn_ids": [1]}}')
-
-    async with Client(
-        build_server(
-            default_config(),
-            embedder=EMBEDDER,
-            ask=Replies(_FIRST_KEEP),
-            screen=screened,
-        )
-    ) as client:
-        await _seed(client, "jack", ("one", "1"), ("trump one", long_answer))
-        answer = await client.call_tool(
-            "rebuild",
-            {
-                "agent": "jack",
-                "messages": _kept_with_opening(),
-                "turn_ids": [1],
-                "carried": 1,
-            },
-        )
-
-    assert answer.data["turn_ids"] == [1]
-    assert answer.data["recalled"] == 0
-    assert answer.data["screen"] == "", "the screen answered"
-    context = screened.calls[0]
-    text = "\n".join(str(message.get("content") or "") for message in context)
-    assert _shown_turn_ids(context) == [1, 2], "kept then recalled, in time order"
-    assert "one" in text
-    assert long_answer in text, "the recalled turn travels whole, not as a preview"
-    assert "the current question" in text, "the opening message is carried last"
-    assert text.index("trump one") < text.index("the current question")
-    said = [record.getMessage() for record in caplog.records]
-    assert "recall_screened candidates=1 kept=0" in said
-
-
-@pytest.mark.asyncio
-async def test_the_second_keep_is_authoritative() -> None:
-    """No merge: the second keep's answer is the context the turn runs on.
-
-    It may drop a turn the first keep kept and leave a recalled turn out; the
-    result's `kept`/`recalled` counts describe the final selection.
-    """
-    screened = Screen('{"keep": {"action": "ids", "turn_ids": [2]}}')
-
-    async with Client(
-        build_server(
-            default_config(),
-            embedder=EMBEDDER,
-            ask=Replies(_FIRST_KEEP),
-            screen=screened,
-        )
-    ) as client:
-        await _seed(
-            client, "jack", ("one", "1"), ("trump two", "2"), ("trump three", "3")
-        )
-        answer = await client.call_tool(
-            "rebuild",
-            {
-                "agent": "jack",
-                "messages": _kept_with_opening(),
-                "turn_ids": [1],
-                "carried": 1,
-            },
-        )
-
-    assert answer.data["turn_ids"] == [2], "first-kept 1 is dropped by the second keep"
-    assert answer.data["kept"] == 0, "no in-hand turn survived"
-    assert answer.data["recalled"] == 1
-    assert answer.data["screen"] == ""
-    assert _shown_turn_ids(screened.calls[0]) == [1, 2, 3]
-
-
-@pytest.mark.asyncio
-async def test_the_second_keep_clear_empties_the_context() -> None:
-    """`clear` over the complete context keeps none of it, authoritatively."""
-    screened = Screen('{"keep": {"action": "clear"}}')
-
-    async with Client(
-        build_server(
-            default_config(),
-            embedder=EMBEDDER,
-            ask=Replies(_FIRST_KEEP),
-            screen=screened,
-        )
-    ) as client:
-        await _seed(client, "jack", ("one", "1"), ("trump one", "2"))
-        answer = await client.call_tool(
-            "rebuild",
-            {
-                "agent": "jack",
-                "messages": _kept_with_opening(),
-                "turn_ids": [1],
-                "carried": 1,
-            },
-        )
-        assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == []
-
-    assert answer.data["turn_ids"] == []
-    assert answer.data["changed"] is True
-    assert (answer.data["kept"], answer.data["recalled"]) == (0, 0)
-
-
-@pytest.mark.asyncio
-async def test_the_second_keep_keep_action_keeps_every_shown_turn() -> None:
-    """`keep` over the complete context keeps every shown turn, recalled ones
-    included."""
-    screened = Screen('{"keep": {"action": "keep"}}')
-
-    async with Client(
-        build_server(
-            default_config(),
-            embedder=EMBEDDER,
-            ask=Replies(_FIRST_KEEP),
-            screen=screened,
-        )
-    ) as client:
-        await _seed(client, "jack", ("one", "1"), ("trump one", "2"))
-        answer = await client.call_tool(
-            "rebuild",
-            {
-                "agent": "jack",
-                "messages": _kept_with_opening(),
-                "turn_ids": [1],
-                "carried": 1,
-            },
-        )
-
-    assert answer.data["turn_ids"] == [1, 2]
-    assert answer.data["recalled"] == 1
-
-
-@pytest.mark.parametrize(
-    ("kind", "expected", "turn_ids"),
-    [
-        ("down", "failed", [1, 2]),
-        ("unreadable", "unreadable", [1, 2]),
-        ("unknown", "unreadable", [1, 2]),
-    ],
-)
-@pytest.mark.asyncio
-async def test_a_failed_or_unreadable_second_keep_falls_back_to_the_recall(
-    kind: str, expected: str, turn_ids: list[int]
-) -> None:
-    """A failed or unreadable second keep keeps the recall pool.
-
-    The fallback is the turns kept in hand plus the recalled candidates as
-    retrieval returned them; the answer names it (`screen`).
-    """
-
-    async def down(agent, subagent, model, messages) -> str:
-        raise RuntimeError("screen down")
-
-    if kind == "down":
-        screen: Any = down
-    elif kind == "unreadable":
-        screen = Screen("not json")
-    else:
-        screen = Screen('{"keep": {"action": "ids", "turn_ids": [99]}}')
-
-    async with Client(
-        build_server(
-            default_config(),
-            embedder=EMBEDDER,
-            ask=Replies(_FIRST_KEEP),
-            screen=screen,
-        )
-    ) as client:
-        await _seed(client, "jack", ("one", "1"), ("trump one", "2"))
-        answer = await client.call_tool(
-            "rebuild",
-            {
-                "agent": "jack",
-                "messages": _kept_with_opening(),
-                "turn_ids": [1],
-                "carried": 1,
-            },
-        )
-
-    assert answer.data["turn_ids"] == turn_ids
-    assert answer.data["recalled"] == len(turn_ids) - 1
-    assert answer.data["screen"] == expected
-
-
-@pytest.mark.asyncio
-async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
-    """The screen is a structured forced call: keep-only schema, own kind."""
-    seen: list[dict[str, Any]] = []
-
-    async def capture(
-        config: Any,
-        clients: Any,
-        opening: Any,
-        agent: str,
-        subagent: str,
-        model: str,
-        asked: list[dict[str, Any]],
-        *,
-        tools: list[dict[str, Any]],
-        tool_choice: str,
-        thinking: str,
-        kind: str,
-    ) -> StreamChatResult:
-        seen.append(
-            {
-                "asked": asked,
-                "tools": tools,
-                "tool_choice": tool_choice,
-                "thinking": thinking,
-                "kind": kind,
-            }
-        )
-        return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_1",
-                    name=RECALL_SCREEN,
-                    arguments={"keep": {"action": "ids", "turn_ids": [7]}},
-                ),
-            ),
-            stop_reason="tool_calls",
-        )
-
-    monkeypatch.setattr(context_server, "_stream_chat", capture)
-    context = [
-        SYSTEM,
-        {"role": "user", "content": '[TURN:{"turn_id": 7}]trump one'},
-        {"role": "assistant", "content": "high"},
-        {"role": "user", "content": "the current question"},
-    ]
-
-    answer = await _ask_screen(object(), {}, asyncio.Lock(), "jack", "", "m", context)
-
-    assert answer == '{"keep": {"action": "ids", "turn_ids": [7]}}'
-    call = seen[0]
-    assert call["kind"] == "screen"
-    assert call["asked"][:-1] == context, "the complete context is the message list"
-    assert call["asked"][-1]["role"] == "system"
-    instruction = call["asked"][-1]["content"]
-    assert "one call to `_recall_screen`" in instruction
-    assert "complete context assembled for this turn" in instruction
-    assert "in time order" in instruction
-    assert "Recalled candidates" not in instruction
-    assert "The recall asked the turn log for:" not in instruction
-    tool = call["tools"][0]["function"]
-    assert tool["name"] == RECALL_SCREEN
-    assert tool["description"] == RECALL_SCREEN_TEXT
-    assert tool["parameters"] == SCREEN_REPLY
-    assert call["tool_choice"] == RECALL_SCREEN
-    assert call["thinking"] == "disabled"
 
 
 @pytest.mark.asyncio
@@ -1860,15 +1523,9 @@ async def test_a_recall_that_finds_nothing_says_which_no_op_it_was() -> None:
     """
     hold = [SYSTEM, {"role": "user", "content": "工具"}]
     reply = '{"keep": {"action": "keep"}, "recall": {"sentences": ["计算"]}}'
-    screened = Screen()
 
     async with Client(
-        build_server(
-            default_config(),
-            embedder=EMBEDDER,
-            ask=Replies(reply),
-            screen=screened,
-        )
+        build_server(default_config(), embedder=EMBEDDER, ask=Replies(reply))
     ) as client:
         ids = await _seed(client, "jack", ("工具", "1"), ("trump", "2"))
         answer = await client.call_tool(
@@ -1881,7 +1538,6 @@ async def test_a_recall_that_finds_nothing_says_which_no_op_it_was() -> None:
     assert answer.data["reason"] == "recalled"
     assert answer.data["recalled"] == 0
     assert answer.data["outside"] == 1, "the search had a turn to draw from"
-    assert screened.calls == [], "nothing recalled costs no second keep call"
 
 
 @pytest.mark.asyncio
@@ -2052,7 +1708,6 @@ async def test_a_recall_adds_to_what_was_kept() -> None:
             ask=Replies(
                 '{"keep": {"action": "keep"}, "recall": {"query": "the very first"}}'
             ),
-            screen=Screen(),
         )
     ) as client:
         ids = await _seed(
@@ -2091,7 +1746,7 @@ async def test_a_recall_does_not_bring_back_a_turn_already_kept() -> None:
     reply = '{"keep": {"action": "ids", "turn_ids": [1]}, "recall": {"query": "工具"}}'
 
     async with Client(
-        build_server(config, embedder=EMBEDDER, ask=Replies(reply), screen=Screen())
+        build_server(config, embedder=EMBEDDER, ask=Replies(reply))
     ) as client:
         ids = await _seed(client, "jack", (kept, "1"), (wanted, "2"))
         answer = await client.call_tool(
@@ -2129,9 +1784,7 @@ async def test_a_recall_does_not_bring_back_a_turn_the_decision_dropped() -> Non
     reply = '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
 
     async with Client(
-        build_server(
-            default_config(), embedder=EMBEDDER, ask=Replies(reply), screen=Screen()
-        )
+        build_server(default_config(), embedder=EMBEDDER, ask=Replies(reply))
     ) as client:
         ids = await _seed(client, "jack", ("trump one", "1"), ("trump two", "2"))
         answer = await client.call_tool(
@@ -2161,9 +1814,7 @@ async def test_a_sentence_recall_reads_the_decisions_sentences() -> None:
     reply = '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
 
     async with Client(
-        build_server(
-            default_config(), embedder=EMBEDDER, ask=Replies(reply), screen=Screen()
-        )
+        build_server(default_config(), embedder=EMBEDDER, ask=Replies(reply))
     ) as client:
         ids = await _seed(client, "jack", ("工具", "1"), ("trump", "2"))
         answer = await client.call_tool(
@@ -2189,9 +1840,7 @@ async def test_a_keyword_recall_keeps_the_query_as_its_one_meaning_question() ->
     reply = '{"keep": {"action": "clear"}, "recall": {"query": "trump"}}'
 
     async with Client(
-        build_server(
-            default_config(), embedder=EMBEDDER, ask=Replies(reply), screen=Screen()
-        )
+        build_server(default_config(), embedder=EMBEDDER, ask=Replies(reply))
     ) as client:
         ids = await _seed(client, "jack", ("工具", "1"), ("trump", "2"))
         answer = await client.call_tool(
@@ -2213,9 +1862,7 @@ async def test_a_period_recall_is_not_narrowed_by_the_input() -> None:
     reply = '{"keep": {"action": "clear"}, "recall": {"since": "yesterday"}}'
 
     async with Client(
-        build_server(
-            default_config(), embedder=EMBEDDER, ask=Replies(reply), screen=Screen()
-        )
+        build_server(default_config(), embedder=EMBEDDER, ask=Replies(reply))
     ) as client:
         ids = await _seed(client, "jack", ("工具", "1"), ("trump", "2"))
         answer = await client.call_tool(
@@ -2243,9 +1890,7 @@ async def test_a_recall_runs_on_a_sentence_when_the_query_has_no_term() -> None:
     reply = '{"keep": {"action": "keep"}, "recall": {"query": "***", "sentences": ["the very first thing"]}}'
 
     async with Client(
-        build_server(
-            default_config(), embedder=EMBEDDER, ask=Replies(reply), screen=Screen()
-        )
+        build_server(default_config(), embedder=EMBEDDER, ask=Replies(reply))
     ) as client:
         ids = await _seed(
             client, "jack", ("the very first thing", "1"), ("something else", "2")
@@ -2381,15 +2026,9 @@ async def test_a_recall_query_with_no_term_is_dropped_rather_than_widened() -> N
     reply = (
         '{"keep": {"action": "keep"}, "recall": {"query": "***", "anchor": "oldest"}}'
     )
-    screened = Screen()
 
     async with Client(
-        build_server(
-            default_config(),
-            embedder=EMBEDDER,
-            ask=Replies(reply),
-            screen=screened,
-        )
+        build_server(default_config(), embedder=EMBEDDER, ask=Replies(reply))
     ) as client:
         ids = await _seed(client, "jack", ("one", "1"), ("two", "2"))
         answer = await client.call_tool(
@@ -2400,7 +2039,6 @@ async def test_a_recall_query_with_no_term_is_dropped_rather_than_widened() -> N
     assert answer.data["changed"] is False
     assert answer.data["messages"] == hold
     assert answer.data["turn_ids"] == [ids[1]]
-    assert screened.calls == [], "a recall that found nothing costs no second keep"
 
 
 @pytest.mark.asyncio

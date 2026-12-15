@@ -2855,7 +2855,7 @@ class AgentCore:
         rebuilt = applied.rebuilt
         logger.info(
             "context_rebuilt %s changed=%s kept=%d in_hand=%d outside=%d "
-            "recalled=%d rerank=%s screen=%s decision=%s",
+            "recalled=%d rerank=%s decision=%s",
             describe((loop.agent, loop.subagent)),
             rebuilt.changed,
             rebuilt.kept,
@@ -2863,7 +2863,6 @@ class AgentCore:
             rebuilt.outside,
             rebuilt.recalled,
             rebuilt.rerank or "-",
-            rebuilt.screen or "-",
             rebuilt.decision or "-",
         )
         return applied.text
