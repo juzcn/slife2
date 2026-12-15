@@ -25,6 +25,7 @@ from slife2.libs.turn.context import (
     parse_screen,
     parse_with_reason,
     rebuild_report,
+    without_tool_exchanges,
 )
 from slife2.libs.turn.messages import UnreadableMessage
 from slife2.libs.turn.tools import (
@@ -544,3 +545,57 @@ def test_one_result_does_not_answer_two_calls_with_one_id() -> None:
 
     assert repaired == [call("x"), repair("x"), call("x"), answer("x")]
     assert consistent(repaired) == repaired, "and the repair is idempotent"
+
+
+def test_the_screen_reads_a_turns_exchange_without_its_tool_exchanges() -> None:
+    """**The screen reads what was asked and answered, not what was executed.**
+
+    A stored row is mostly tool calls and results — including the harness's
+    `_context_rebuild` pair.  `deepseek-flash` over a tool-dense history
+    answered the keep-only screen with a past `keep: clear` and emptied the
+    kept context; the turn's own words alone chose the follow-up turn every
+    time.
+    """
+    messages = [
+        {"role": "user", "content": "q"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "_harness_context_rebuild_abc",
+                    "type": "function",
+                    "function": {
+                        "name": CONTEXT_REBUILD,
+                        "arguments": '{"keep": {"action": "clear"}, "recall": {}}',
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "content": "kept 0/1, recalled 0/0",
+            "tool_call_id": "_harness_context_rebuild_abc",
+        },
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_search",
+                    "type": "function",
+                    "function": {"name": "web_search", "arguments": "{}"},
+                },
+            ],
+        },
+        {"role": "tool", "content": "results", "tool_call_id": "call_search"},
+        {"role": "assistant", "content": "answer"},
+    ]
+
+    kept = without_tool_exchanges(messages)
+
+    assert [message["role"] for message in kept] == ["user", "assistant"]
+    assert [message["content"] for message in kept] == ["q", "answer"]
+    assert messages[1]["tool_calls"][0]["function"]["name"] == CONTEXT_REBUILD, (
+        "the stored row is not mutated"
+    )

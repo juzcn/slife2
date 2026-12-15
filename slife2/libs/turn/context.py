@@ -1314,6 +1314,50 @@ def messages_from_turns(
     return built
 
 
+def _content_text(content: Any) -> str:
+    """The text of a message's content, string or parts, for emptiness only."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(
+            str(part.get("text") or "")
+            for part in content
+            if isinstance(part, Mapping) and part.get("type") == "text"
+        )
+    return ""
+
+
+def without_tool_exchanges(
+    messages: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """One turn's words only: what was asked and answered, no tool exchange.
+
+    **The recall screen reads the exchange, not what the turn executed.**  A
+    stored turn is mostly tool calls and results, and a `deepseek-flash`
+    forced call over a tool-dense history echoes a shape from it — continuing
+    a tool call, or copying a past `keep: clear` — instead of judging the
+    turns.  Measured on the real log, the same screen input with its tool
+    exchanges answered `clear`/`keep` erratically and emptied a kept context,
+    while the turns' text alone chose the follow-up turn every time.  This is
+    `_rerank_text`'s split for `_rerank_text`'s reason: the exchange is the
+    signal a relevance judgement reads, and `turn_read` / `turn_search` are
+    where a turn's tool results live.
+
+    Every tool result and every assistant message carrying tool calls is left
+    out; what remains is each user message and the assistant prose.  The
+    stored row, `restore` and the model's own context keep the whole turn.
+    """
+    kept: list[dict[str, Any]] = []
+    for message in messages:
+        role = message.get("role")
+        if role == "tool" or message.get("tool_calls"):
+            continue
+        if role == "assistant" and not _content_text(message.get("content")).strip():
+            continue
+        kept.append(dict(message))
+    return kept
+
+
 def consistent(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Repair orphaned tool calls, so the list is one a provider will accept.
 

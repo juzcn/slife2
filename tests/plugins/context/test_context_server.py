@@ -1598,6 +1598,92 @@ async def test_the_second_keep_sees_the_complete_context_in_time_order(
 
 
 @pytest.mark.asyncio
+async def test_the_second_keep_reads_the_turn_without_its_tool_exchanges() -> None:
+    """The screen reads the turn's exchange, not its tool calls and results.
+
+    A stored row carries its tool calls, results and harness `_context_rebuild`
+    pair, and `deepseek-flash` over that tool-dense history echoed a past
+    `keep: clear` and emptied the kept context.  The screen sees the questions
+    and answers only.
+    """
+    screened = Screen('{"keep": {"action": "ids", "turn_ids": [1, 2]}}')
+    pair_id = "_harness_context_rebuild_abc"
+    kept_turn = [
+        {"role": "user", "content": "one"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": pair_id,
+                    "type": "function",
+                    "function": {
+                        "name": CONTEXT_REBUILD,
+                        "arguments": '{"keep": {"action": "clear"}, "recall": {}}',
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "content": "kept 0/1, recalled 0/0",
+            "tool_call_id": pair_id,
+        },
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_search",
+                    "type": "function",
+                    "function": {"name": "web_search", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "content": "search results", "tool_call_id": "call_search"},
+        {"role": "assistant", "content": "1"},
+    ]
+
+    async with Client(
+        build_server(
+            default_config(),
+            embedder=EMBEDDER,
+            ask=Replies(_FIRST_KEEP),
+            screen=screened,
+        )
+    ) as client:
+        await client.call_tool("remember", {"agent": "jack", "messages": kept_turn})
+        await _seed(client, "jack", ("trump two", "2"))
+        answer = await client.call_tool(
+            "rebuild",
+            {
+                "agent": "jack",
+                "messages": _kept_with_opening(),
+                "turn_ids": [1],
+                "carried": 1,
+            },
+        )
+
+    assert answer.data["turn_ids"] == [1, 2]
+    context = screened.calls[0]
+    assert _shown_turn_ids(context) == [1, 2]
+    dumped = json.dumps(context, ensure_ascii=False)
+    assert CONTEXT_REBUILD not in dumped
+    assert "kept 0/1" not in dumped
+    assert "search results" not in dumped
+    assert "trump two" in dumped
+    assert "the current question" in dumped
+    assert [message["role"] for message in context] == [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+    ], "one exchange per turn, plus the running message"
+
+
+@pytest.mark.asyncio
 async def test_the_second_keep_is_authoritative() -> None:
     """No merge: the second keep's answer is the context the turn runs on.
 
