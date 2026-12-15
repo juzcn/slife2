@@ -248,6 +248,7 @@ async def test_rebuild_carries_the_unbacked_tail_and_reports_the_decision() -> N
             "recalled": 1,
             "fitted": 0,
             "rerank": "unavailable",
+            "screen": "failed",
             "decision": "",
             "reason": "",
         }
@@ -278,7 +279,11 @@ async def test_rebuild_carries_the_unbacked_tail_and_reports_the_decision() -> N
         rebuilt.outside,
         rebuilt.recalled,
     ) == (True, 2, 2, 1, 1)
-    assert (rebuilt.rerank, rebuilt.decision) == ("unavailable", "")
+    assert (rebuilt.rerank, rebuilt.screen, rebuilt.decision) == (
+        "unavailable",
+        "failed",
+        "",
+    )
     name, arguments = store.calls[0]
     assert name == "rebuild"
     assert arguments == {
@@ -482,6 +487,23 @@ async def test_a_private_rebuild_asks_for_no_write_and_adopts_its_own_answer() -
                 "rerank": "",
             },
             "decision's status",
+        ),
+        (
+            {
+                "messages": [],
+                "turn_ids": [],
+                "changed": True,
+                "kept": 0,
+                "in_hand": 0,
+                "outside": 0,
+                "recalled": 0,
+                "fitted": 0,
+                "rerank": "",
+                "decision": "",
+                "reason": "",
+                "screen": 5,
+            },
+            "screen's status",
         ),
     ],
 )

@@ -29,14 +29,16 @@ send_message
   └─ per turn, inside the lock:
        run the turn (the loop appends the message)
        first boundary → _context_rebuild        ← keep ∪ recall, one decision call
+                                                   (a second keep when recall finds candidates)
        each compact_at crossing → _turn_compact ← what the turn still needs,
                                                   one decision call
        save                                     the new id joins the live list
 ```
 
-**The two decisions are one contract.**  `_ask_tool` builds the forced request,
-`_ask_model` and `_ask_selector` keep only their schema, instruction and log
-subject; SDD §5.3 states the contract both answer to.  **The answer is raw
+**The decisions are one contract.**  `_ask_tool` builds the forced request,
+`_ask_model`, `_ask_selector` and `_ask_screen` keep only their schema,
+instruction and log subject; SDD §5.3 states the contract they answer to.
+**The answer is raw
 arguments and is not parsed here**: the harness calls `_context_rebuild` /
 `_turn_compact` with them, and those tools check legality and answer with a
 tool error when the arguments are wrong.  The agent reads that error and can
@@ -123,6 +125,8 @@ from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_TEXT,
+    RECALL_SCREEN,
+    RECALL_SCREEN_TEXT,
     TURN_COMPACT,
     TURN_COMPACT_TEXT,
 )
@@ -225,6 +229,24 @@ class Selector(Protocol):
     ) -> Awaitable[str]: ...
 
 
+class Screener(Protocol):
+    """The recall screen, as a seam: the complete context in — the turns kept
+    in hand and the recalled turns together, in time order — the screen tool's
+    raw argument text out.
+
+    One call and no parse here, for `DecisionModel`'s reason: `_screen_into`
+    reads the reply and treats an unreadable one as a failed screen.
+    """
+
+    def __call__(
+        self,
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+    ) -> Awaitable[str]: ...
+
+
 async def _ask_tool(
     config: Config,
     clients: dict[str, Client],
@@ -248,11 +270,14 @@ async def _ask_tool(
     continues the conversation's own calls instead of deciding; a forced tool
     has nowhere else to put the answer.
 
-    **The tool is named, not run.**  The forced name is the real tool's
-    (`_context_rebuild` / `_turn_compact`), but this function talks to the model
-    server directly and never the toolhub: what comes back is a tool *call*, and
-    its arguments are the decision the caller applies.  Nothing in this path
-    dispatches a tool, so a name that is also a live tool executes nothing.
+    **The tool is named, not run.**  For the two decision tools the forced name
+    is the real tool's (`_context_rebuild` / `_turn_compact`); the recall screen
+    has no real tool and names its own internal `_recall_screen`, whose call is
+    consumed inside `rebuild` and never enters a conversation.  This function
+    talks to the model server directly and never the toolhub: what comes back is
+    a tool *call*, and its arguments are the decision the caller applies.
+    Nothing in this path dispatches a tool, so a name that is also a live tool
+    executes nothing.
 
     **The answer is the raw argument text, unchecked.**  No parser runs here and
     nothing is asked twice: the tool the arguments are for checks them, and a
@@ -365,6 +390,42 @@ async def _ask_selector(
         parameters=decisions.LIVE_REPLY,
         instruction=decisions.decision_instruction(usage, TURN_COMPACT),
         kind="compactor",
+    )
+
+
+async def _ask_screen(
+    config: Config,
+    clients: dict[str, Client],
+    opening: asyncio.Lock,
+    agent: str,
+    subagent: str,
+    model: str,
+    messages: list[dict[str, Any]],
+) -> str:
+    """The recall screen's forced tool call, over the complete context.
+
+    **The same keep question as the first decision, over the assembled
+    context**: the conversation sent is the turns kept in hand and the recalled
+    turns together — full turns, in time order, with their `[TURN:…]` footnotes
+    — plus the current message, so the model judges from the actual material
+    and its sequence.  The forced tool is the screen's own (`RECALL_SCREEN`),
+    whose `SCREEN_REPLY` schema asks only the `keep` field — no recall half to
+    fill and ignore.  Its call is consumed by `_screen_into` and is never
+    written into a conversation.  The call rules are `_ask_tool`'s.
+    """
+    return await _ask_tool(
+        config,
+        clients,
+        opening,
+        agent,
+        subagent,
+        model,
+        messages,
+        tool_name=RECALL_SCREEN,
+        tool_text=RECALL_SCREEN_TEXT,
+        parameters=decisions.SCREEN_REPLY,
+        instruction=decisions.decision_instruction("", RECALL_SCREEN),
+        kind="screen",
     )
 
 
@@ -502,6 +563,7 @@ def build_server(
     embedder: Embedder | None = None,
     ask: DecisionModel | None = None,
     select: Selector | None = None,
+    screen: Screener | None = None,
 ) -> FastMCP:
     """Build the context server.
 
@@ -510,7 +572,8 @@ def build_server(
     network at all.  In production the embedder is opened once against the
     embeddings server, because a turn is written with its vector in one
     transaction and a store that cannot embed stores nothing; and `ask` is the
-    real model call, opened once per model server.
+    real model call, opened once per model server.  `screen` is the recall
+    screen's seam, injectable for the same reason.
 
     `ask` is the *decision's* seam rather than the transport's, which is the one
     worth having: what a test of a rebuild wants to vary is what the model
@@ -1123,6 +1186,7 @@ def build_server(
         turn_ids: Sequence[int],
         outside: int,
         rerank: str = "",
+        screen: str = "",
         reason: str = "",
     ) -> dict[str, Any]:
         """The answer when the turns in hand are what the turn runs on.
@@ -1136,9 +1200,10 @@ def build_server(
 
         `kept` is what the caller has in hand, `recalled` none of it; `in_hand`
         is the number before the decision, and `outside` is the log beyond it.
-        `reason` is `"asked"` or `"recalled"` for the log.  `rerank` is the
-        stage's report when a recall ran and found nothing; the exits that never
-        asked for one leave it empty, because they never needed a ranker.
+        `reason` is `"asked"` or `"recalled"` for the log.  `rerank` and
+        `screen` are the stages' reports when a recall ran and added nothing;
+        the exits that never asked for one leave them empty, because they never
+        needed those stages.
         """
         return {
             "messages": list(messages),
@@ -1149,6 +1214,7 @@ def build_server(
             "outside": outside,
             "recalled": 0,
             "rerank": rerank,
+            "screen": screen,
             "decision": "",
             # The no-op answers cut nothing: the fit is the changed path's, and
             # its count there is the harness's edit.
@@ -1323,6 +1389,21 @@ def build_server(
         )
     )
 
+    #: The recall screen: a test's, or the same client arrangement with its own
+    #: instruction, schema and `kind`.
+    screen_injected = screen
+    screen_model: Screener = screen_injected or (
+        lambda agent, subagent, model, messages: _ask_screen(
+            current(),
+            model_clients,
+            opening,
+            agent,
+            subagent,
+            model,
+            messages,
+        )
+    )
+
     async def _select_live(
         agent: str,
         subagent: str,
@@ -1462,6 +1543,16 @@ def build_server(
         no separate prompt, and the decision's sentences are the recall's
         questions.
 
+        **A recall that returns candidates gets a second keep.**  The decision
+        model is asked once more — the screen forced call (`_recall_screen`,
+        keep-only `SCREEN_REPLY`), on the complete context: the turns kept in
+        hand and the recalled turns together, full turns in time order
+        (`_screen_into`).  That answer is authoritative: it is the context the
+        turn runs on, so it may drop a turn the first keep kept and a recalled
+        turn stays only if named.  The agent's tool list does not change: the
+        screen is internal to this tool and only the decision model sees its
+        forced tool in that call.
+
         **The decision is shown how full the context is.**  `context_tokens` is
         the last LLM call's size and `prompt_window` the space the prompt has:
         the same pair the status bar shows, rendered by the same
@@ -1523,7 +1614,11 @@ def build_server(
             hand), `rerank` —
             `""` when the cross-encoder ran or no question was asked, otherwise
             `"unavailable"`, `"failed"` or `"empty"`: the recall kept its fused
-            order and the caller shows that rather than swallowing it —
+            order and the caller shows that rather than swallowing it;
+            `screen`, `""` when the second keep ran or there was nothing to
+            screen, otherwise `"failed"` or `"unreadable"` — the turns kept in
+            hand plus the recalled candidates stand, as retrieval returned
+            them —
             `decision`, always `""`: the key is present so every answer has one
             shape, and a decision that could not answer is a tool error rather
             than a field; `reason`, the no-op exit's word — `asked` (the
@@ -1626,6 +1721,8 @@ def build_server(
         fitted_out = 0
         recalled: list[int] = []
         rerank = ""
+        screened: list[int] | None = None
+        screen = ""
         if decision.asks_for_nothing:
             # The ordinary case, and the one this fallback is for: the turns in
             # hand are the answer.  The one exception is a selection heavier
@@ -1667,8 +1764,19 @@ def build_server(
                 recalled, rerank = await _recall_into(
                     store, decision.recall, base, turn_ids, prompt_window
                 )
+                if recalled:
+                    screened, screen = await _screen_into(
+                        store,
+                        recalled,
+                        base,
+                        messages,
+                        carried,
+                        agent,
+                        subagent,
+                        model,
+                    )
 
-        target = decisions.union(base, recalled)
+        target = screened if screened is not None else decisions.union(base, recalled)
         if fitted_out == 0 and target == sorted(in_hand):
             # The decision happens to equal what is in hand even though it was
             # asked for — same set, so the same context, and re-rendering it
@@ -1679,6 +1787,7 @@ def build_server(
                 turn_ids,
                 outside,
                 rerank=rerank,
+                screen=screen,
                 reason="recalled" if decision.recall is not None else "asked",
             )
 
@@ -1748,7 +1857,7 @@ def build_server(
         logger.info(
             "recall_rebuilt turns=%d recalled=%d fitted=%d published=%s",
             len(target),
-            len(set(recalled) - set(base)),
+            len(set(target) - in_hand),
             fitted_out,
             publish,
         )
@@ -1765,14 +1874,18 @@ def build_server(
             # report say "kept 0/5": a clear must not read as an empty history.
             # `outside` is the rest of the log, which the recall condition
             # filters — the "90" in "recalled 0/90".
-            "kept": len(base),
+            "kept": len(set(target) & in_hand),
             "in_hand": len(turn_ids),
             "outside": outside,
-            "recalled": len(set(recalled) - set(base)),
+            "recalled": len(set(target) - in_hand),
             # The precision stage's report — empty when it ran or no question
             # was asked.  A recall that kept the fused order is a fact the
             # caller shows, not one it silently absorbs.
             "rerank": rerank,
+            # The second keep's report — empty when it ran or there was nothing
+            # to screen; otherwise why it fell back to the turns kept in hand
+            # plus the recalled candidates as retrieval returned them.
+            "screen": screen,
             # There *was* a decision — this path is only reached past the
             # `None` branch — so no failure is owed to the caller.
             "decision": "",
@@ -2001,6 +2114,84 @@ def build_server(
             logger.info("recall_reranked_nothing")
             return [], ""
         return kept, ""
+
+    async def _screen_into(
+        store: TurnStore,
+        recalled: list[int],
+        base: list[int],
+        messages: list[dict[str, Any]],
+        carried: int,
+        agent: str,
+        subagent: str,
+        model: str,
+    ) -> tuple[list[int], str]:
+        """Make the second keep over the complete context, and report why not.
+
+        **Recall is the coarse half; this is the fine half.**  The decision
+        model is asked once more — the screen forced call (`_recall_screen`,
+        keep-only `SCREEN_REPLY`) — over the complete context: the turns kept
+        in hand and the recalled turns together, full turns in time order, plus
+        the current message.  Its keep is authoritative: the returned selection
+        is the context the turn runs on, so it may drop a turn the first keep
+        kept, and `clear` empties the context.  A recalled turn stays only when
+        this keep names it.
+
+        **A failed or unreadable screen falls back to the recall pool** — the
+        turns kept in hand plus the recalled turns as retrieval returned them —
+        and says so (`screen` in the caller's result, and the log).  The floors
+        and reranker chose that pool by scores, and a refinement that cannot
+        judge leaves what retrieval found.  An id the screen names that is not
+        in the shown context is dropped and logged; a keep-list naming none of
+        the shown turns is unreadable and takes the fallback.
+        """
+        shown = decisions.union(base, recalled)
+        records = await off_loop(_strict_records, store, shown)
+        context = decisions.messages_from_turns(
+            [record.to_wire() for record in records], head=_head(messages)
+        )
+        if carried > 0:
+            context.extend(dict(message) for message in messages[-carried:])
+        try:
+            text = await screen_model(agent, subagent, model, context)
+        except Unanswered as exc:
+            logger.info(
+                "recall_screen_unanswered reason=%s fallback=recall", exc.reason
+            )
+            return shown, "failed"
+        except Exception as exc:  # noqa: BLE001 — an optional stage's failure
+            logger.info(
+                "recall_screen_failed reason=%s fallback=recall",
+                decisions.failure_text(exc),
+            )
+            logger.debug("the recall screen call raised", exc_info=True)
+            return shown, "failed"
+        chosen, reason = decisions.parse_screen(text)
+        if chosen is None:
+            logger.info("recall_screen_unreadable reason=%s fallback=recall", reason)
+            return shown, "unreadable"
+        if chosen == decisions.KEEP_ALL:
+            final = list(shown)
+        elif chosen == decisions.KEEP_NONE:
+            final = []
+        else:
+            offered = set(shown)
+            unknown = [turn_id for turn_id in chosen if turn_id not in offered]
+            if unknown:
+                logger.info("recall_screen_unknown ids=%s", unknown)
+            wanted = set(chosen)
+            final = [turn_id for turn_id in shown if turn_id in wanted]
+            if not final:
+                logger.info(
+                    "recall_screen_unreadable reason=the keep-list named no "
+                    "turn in the context fallback=recall"
+                )
+                return shown, "unreadable"
+        logger.info(
+            "recall_screened candidates=%d kept=%d",
+            len(recalled),
+            len(set(final) & set(recalled)),
+        )
+        return final, ""
 
     def _cost_of(store: TurnStore, turn_ids: list[int]) -> dict[int, int]:
         """What each of those turns is estimated to cost, for the budget.
