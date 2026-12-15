@@ -189,10 +189,7 @@ class Screen:
         self.calls.append(messages)
         if self.replies:
             return self.replies.pop(0)
-        ids = _shown_turn_ids(messages)
-        if ids:
-            return json.dumps({"keep": {"action": "ids", "turn_ids": ids}})
-        return '{"keep": {"action": "keep"}}'
+        return json.dumps({"keep": _shown_turn_ids(messages)})
 
 
 async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list[int]:
@@ -1562,7 +1559,7 @@ async def test_the_second_keep_sees_the_complete_context_in_time_order(
     """
     caplog.set_level(logging.INFO, logger=CONTEXT_LOGGER)
     long_answer = "trump detail " * 100
-    screened = Screen('{"keep": {"action": "ids", "turn_ids": [1]}}')
+    screened = Screen('{"keep": [1]}')
 
     async with Client(
         build_server(
@@ -1585,6 +1582,7 @@ async def test_the_second_keep_sees_the_complete_context_in_time_order(
 
     assert answer.data["turn_ids"] == [1]
     assert answer.data["recalled"] == 0
+    assert (answer.data["keep_in_hand"], answer.data["recalled_pool"]) == (1, 1)
     assert answer.data["screen"] == "", "the screen answered"
     context = screened.calls[0]
     text = "\n".join(str(message.get("content") or "") for message in context)
@@ -1604,7 +1602,7 @@ async def test_the_second_keep_is_authoritative() -> None:
     It may drop a turn the first keep kept and leave a recalled turn out; the
     result's `kept`/`recalled` counts describe the final selection.
     """
-    screened = Screen('{"keep": {"action": "ids", "turn_ids": [2]}}')
+    screened = Screen('{"keep": [2]}')
 
     async with Client(
         build_server(
@@ -1635,9 +1633,9 @@ async def test_the_second_keep_is_authoritative() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_second_keep_clear_empties_the_context() -> None:
-    """`clear` over the complete context keeps none of it, authoritatively."""
-    screened = Screen('{"keep": {"action": "clear"}}')
+async def test_the_second_keep_empty_list_empties_the_context() -> None:
+    """An empty keep-list over the complete context keeps none of it."""
+    screened = Screen('{"keep": []}')
 
     async with Client(
         build_server(
@@ -1662,13 +1660,13 @@ async def test_the_second_keep_clear_empties_the_context() -> None:
     assert answer.data["turn_ids"] == []
     assert answer.data["changed"] is True
     assert (answer.data["kept"], answer.data["recalled"]) == (0, 0)
+    assert (answer.data["keep_in_hand"], answer.data["recalled_pool"]) == (1, 1)
 
 
 @pytest.mark.asyncio
-async def test_the_second_keep_keep_action_keeps_every_shown_turn() -> None:
-    """`keep` over the complete context keeps every shown turn, recalled ones
-    included."""
-    screened = Screen('{"keep": {"action": "keep"}}')
+async def test_the_second_keep_naming_every_shown_turn_keeps_them_all() -> None:
+    """Naming every shown turn keeps the first-kept and the recalled ones."""
+    screened = Screen('{"keep": [1, 2]}')
 
     async with Client(
         build_server(
@@ -1719,7 +1717,7 @@ async def test_a_failed_or_unreadable_second_keep_falls_back_to_the_recall(
     elif kind == "unreadable":
         screen = Screen("not json")
     else:
-        screen = Screen('{"keep": {"action": "ids", "turn_ids": [99]}}')
+        screen = Screen('{"keep": [99]}')
 
     async with Client(
         build_server(
@@ -1778,7 +1776,7 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
                 ToolCall(
                     id="call_1",
                     name=RECALL_SCREEN,
-                    arguments={"keep": {"action": "ids", "turn_ids": [7]}},
+                    arguments={"keep": [7]},
                 ),
             ),
             stop_reason="tool_calls",
@@ -1794,7 +1792,7 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
 
     answer = await _ask_screen(object(), {}, asyncio.Lock(), "jack", "", "m", context)
 
-    assert answer == '{"keep": {"action": "ids", "turn_ids": [7]}}'
+    assert answer == '{"keep": [7]}'
     call = seen[0]
     assert call["kind"] == "screen"
     assert call["asked"][:-1] == context, "the complete context is the message list"
@@ -1843,6 +1841,7 @@ async def test_a_decision_to_keep_everything_rebuilds_nothing() -> None:
     assert answer.data["changed"] is False
     assert answer.data["messages"] == hold
     assert answer.data["turn_ids"] == [1]
+    assert (answer.data["keep_in_hand"], answer.data["recalled_pool"]) == (1, 0)
     assert answer.data["decision"] == "", "the model answered"
     assert answer.data["reason"] == "asked", (
         "the report says which no-op this was, not merely that nothing moved"
@@ -1880,8 +1879,46 @@ async def test_a_recall_that_finds_nothing_says_which_no_op_it_was() -> None:
     assert answer.data["decision"] == "", "the decision answered"
     assert answer.data["reason"] == "recalled"
     assert answer.data["recalled"] == 0
+    assert (answer.data["keep_in_hand"], answer.data["recalled_pool"]) == (1, 0)
     assert answer.data["outside"] == 1, "the search had a turn to draw from"
     assert screened.calls == [], "nothing recalled costs no second keep call"
+
+
+@pytest.mark.asyncio
+async def test_the_report_counts_survive_the_screen_dropping_the_recall() -> None:
+    """First keep, recalled pool and final keep are three different numbers.
+
+    The first keep kept turn 1, the recall brought turn 2 in, and the screen
+    kept only turn 1: the answer carries `keep_in_hand 1/1`, `recalled 1/1`
+    (before the screen) and a final selection of turn 1.
+    """
+    screened = Screen('{"keep": [1]}')
+
+    async with Client(
+        build_server(
+            default_config(),
+            embedder=EMBEDDER,
+            ask=Replies(_FIRST_KEEP),
+            screen=screened,
+        )
+    ) as client:
+        await _seed(client, "jack", ("one", "1"), ("trump one", "2"))
+        answer = await client.call_tool(
+            "rebuild",
+            {
+                "agent": "jack",
+                "messages": _kept_with_opening(),
+                "turn_ids": [1],
+                "carried": 1,
+            },
+        )
+
+    assert answer.data["turn_ids"] == [1]
+    assert (answer.data["keep_in_hand"], answer.data["in_hand"]) == (1, 1)
+    assert (answer.data["recalled_pool"], answer.data["outside"]) == (1, 1)
+    assert (answer.data["kept"], answer.data["recalled"]) == (1, 0)
+    assert answer.data["changed"] is False
+    assert answer.data["reason"] == "recalled"
 
 
 @pytest.mark.asyncio

@@ -480,7 +480,7 @@ async def wait_for_rebuild(frames: list[Any], *, timeout: float = 10.0) -> Any:
     deadline = time.monotonic() + timeout  # timeouts: a test's patience
     while time.monotonic() < deadline:
         for item in frames:
-            if isinstance(item, MessageCutIn) and item.text.startswith("kept "):
+            if isinstance(item, MessageCutIn) and item.text.startswith("keep in hand "):
                 return item
         await asyncio.sleep(0.01)
     raise AssertionError(f"the rebuild never finished; frames: {frames}")

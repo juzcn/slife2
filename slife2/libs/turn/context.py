@@ -31,8 +31,11 @@ alone.  Clearing is only ever the explicit clear.
 possibly relevant turns the way a person does, and the decision model then
 makes a second keep over the complete context — the turns kept in hand and the
 recalled turns together, in time order — naming the turns that truly serve the
-current work (`SCREEN_REPLY`, the same `keep` field as the first decision).
-That keep is authoritative: its answer is the context the turn runs on.
+current work (`SCREEN_REPLY`, a plain list of the turn ids to keep).  That keep
+is authoritative: its answer is the context the turn runs on.  The reply is a
+list rather than the first decision's `keep` object because the complete
+context carries the first decision's own `_context_rebuild` call, and a
+provider that copies an argument shape from history echoed its `keep: clear`.
 
 **The live selection is the same decision, one question later.**  `_turn_compact`
 asks which of the running turn's messages it no longer needs; `parse_live` reads
@@ -129,11 +132,12 @@ LIVE_REPLY: dict[str, Any] = {
     },
 }
 
-#: The `keep` field both rebuild decisions answer: the first over the turns in
-#: hand, the second (the recall screen, `SCREEN_REPLY`) over the complete
-#: context — the turns kept in hand plus the recalled ones, in time order.
-#: **One schema because the question is one question**; the field rules are the
-#: model's.
+#: The first decision's `keep` field, over the turns in hand; the field rules
+#: are the model's.  The recall screen answers its own `SCREEN_REPLY`, a plain
+#: list of turn ids: the complete context carries the first decision's
+#: `{"keep": {"action": "clear"}, …}` call, and a provider that copies an
+#: argument shape from history echoed that clear when the screen reused this
+#: object.
 _KEEP: dict[str, Any] = {
     "type": "object",
     "description": "What to do with the turns in hand.",
@@ -258,14 +262,19 @@ RECALL_REPLY: dict[str, Any] = {
 
 #: The recall screen's tool schema: the second keep, answered over the complete
 #: context — the turns kept in hand and the recalled turns together, in time
-#: order — with the **same `keep` field** as the first decision.  **Recall is
-#: the coarse half and this is the fine half**: retrieval remembers turns that
-#: might be relevant, and the second keep names the turns that truly serve the
-#: current work.  That keep is authoritative — its answer is the context the
-#: turn runs on, so it names every turn to keep and may leave a first-kept turn
-#: out.  The rules are here and not in the template for `LIVE_REPLY`'s reason:
-#: the schema is what the model fills, and the model's own call never sees a
-#: template.
+#: order — as **a plain list of the turn ids to keep**.  **Recall is the coarse
+#: half and this is the fine half**: retrieval remembers turns that might be
+#: relevant, and the second keep names the turns that truly serve the current
+#: work.  That keep is authoritative — its answer is the context the turn runs
+#: on, so it names every turn to keep (kept in hand and recalled alike) and may
+#: leave a first-kept turn out; `[]` keeps none of them.  **A list rather than
+#: the first decision's `keep` object** (`_KEEP`): the complete context
+#: contains the first decision's own `_context_rebuild` call, whose
+#: `{"keep": {"action": "clear"}, …}` a provider that copies an argument shape
+#: from history (`deepseek-flash`) echoed back when the screen reused that
+#: shape.  The rules are here and not in the template for `LIVE_REPLY`'s
+#: reason: the schema is what the model fills, and the model's own call never
+#: sees a template.
 SCREEN_REPLY: dict[str, Any] = {
     "type": "object",
     "description": (
@@ -279,7 +288,23 @@ SCREEN_REPLY: dict[str, Any] = {
     ),
     "additionalProperties": False,
     "required": ["keep"],
-    "properties": {"keep": _KEEP},
+    "properties": {
+        "keep": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": (
+                "The ids of the turns to keep, from the complete context shown "
+                "— the turns kept in hand and the recalled turns alike — by the "
+                'id each turn\'s `[TURN:{"turn_id": …}]` footnote carries. Name '
+                "every turn to keep; a turn not named is left out. A follow-up "
+                "keeps the turn it continues, even when the input brings a new "
+                "word. An empty array keeps none of them; a list naming none of "
+                "the shown turns is refused. A JSON array of integers — for "
+                "example [14, 15] — never a string containing one "
+                '(`"[14, 15]"` is refused).'
+            ),
+        }
+    },
 }
 
 #: The two ends a period can be read from.  Anything else is a reply this build
@@ -789,16 +814,15 @@ def parse_live(text: str) -> tuple[list[str] | None, str]:
     return normalise_mids(ids), ""
 
 
-def parse_screen(text: str) -> tuple[str | list[int] | None, str]:
-    """One recall-screen reply, as the second keep — or why not.
+def parse_screen(text: str) -> tuple[list[int] | None, str]:
+    """One recall-screen reply, as the list of turn ids to keep — or why not.
 
-    The reply carries the same `keep` field as the first decision, parsed by
-    the same `rebuild_selection`: `"keep"` is `"keep"` (every turn in the shown
-    context), `"clear"` is `"clear"` (none of them), `"ids"` is the list of
-    turn ids, and `(None, reason)` with a reason is a reply this build cannot
-    read.  Whether a named id is in the context is the caller's to check — this
-    module never sees the context — so a well-formed id outside it is left for
-    the caller to drop.
+    `keep` is a plain JSON array of turn ids from the complete context shown:
+    every turn to keep is named, a turn not named is left out, and `[]` keeps
+    none of them (the explicit clear).  `(None, reason)` with a reason is a
+    reply this build cannot read.  Whether a named id is in the context is the
+    caller's to check — this module never sees the context — so a well-formed
+    id outside it is left for the caller to drop.
     """
     raw, reason = _one_object(text)
     if raw is None:
@@ -811,11 +835,16 @@ def parse_screen(text: str) -> tuple[str | list[int] | None, str]:
         return None, f'only "keep" is read, and the reply also held {names}'
     if "keep" not in raw:
         return None, 'the screen reply has no "keep" field'
-    try:
-        selection = rebuild_selection(raw.get("keep"), {})
-    except ValueError as exc:
-        return None, str(exc)
-    return selection["context"], ""
+    keep = raw.get("keep")
+    if not isinstance(keep, list):
+        return (
+            None,
+            '"keep" is a JSON array of whole-number turn ids — [14, 15] — '
+            "never a string containing one; [] keeps none",
+        )
+    if not all(_is_id(item) for item in keep):
+        return None, '"keep" is a JSON array of whole-number turn ids — [14, 15]'
+    return normalise_ids(keep), ""
 
 
 def union(base: Sequence[int], recalled: Sequence[int]) -> list[int]:
@@ -1058,10 +1087,11 @@ def turn_prompt_lead(
 
 def rebuild_report(
     *,
-    kept: int,
+    keep_in_hand: int,
     in_hand: int,
+    recalled_pool: int,
     outside: int,
-    recalled: int,
+    final_keep: int,
     rerank: str,
     tokens: str,
     fitted: int = 0,
@@ -1069,16 +1099,23 @@ def rebuild_report(
 ) -> str:
     """What `_context_rebuild` answers on success, in one line.
 
-    **Three figures, in a fixed order.**  `kept K/M` is what survived of what the
-    caller held (`M`), `recalled R/O` is what came back of the log outside the
-    context (`O`), and `estimated message tokens ~N (P%)` is `context_usage`'s
-    text for the rebuilt list — the sum of its messages, the system prompt among
-    them, not the provider's measured request.  **The tool schemas and the
-    wire's own overhead are not in it**: the selection changed the conversation,
-    and the measured figure that covers the whole request is the last call's
-    (`context_usage`, the tool).  The counts are the report's substance:
-    `kept 0/5` says a clear where `kept 0` alone reads as an empty history, and
-    `recalled 0/90` says the search had 90 turns to draw from.
+    **Three counts, in the order the decision ran.**  `keep in hand K/M` is
+    what the first keep kept of the caller's turns (`M`); `recalled R/O` is how
+    many the recall funnel brought in from the log outside the context (`O`),
+    before the screen; `final keep F` is how many turns the turn finally runs on
+    after the screen (`F` = the final in-hand and recalled turns together).  A
+    recall that found one candidate which the screen then dropped reads
+    `recalled 1/346 … final keep 0`, where the old line said `recalled 0` and
+    could not tell `not found` from `found and rejected`.
+    `estimated message tokens ~N (P%)` is `context_usage`'s text for the
+    rebuilt list — the sum of its messages, the system prompt among them, not
+    the provider's measured request.  **The tool schemas and the wire's own
+    overhead are not in it**: the selection changed the conversation, and the
+    measured figure that covers the whole request is the last call's
+    (`context_usage`, the tool).  The denominators say what there was to choose
+    from: `keep in hand 0/5` is a clear where `keep in hand 0` alone reads as
+    an empty history, and `recalled 0/90` says the search had 90 turns to draw
+    from.
 
     **A failure is not this line.**  A selection that cannot be applied is the
     tool's error, carrying its reason; the agent reads it where it reads every
@@ -1087,22 +1124,19 @@ def rebuild_report(
 
     **`fitted` is the harness's, and named.**  A selection heavier than the
     prompt budget is cut from its oldest end to fit, and the count says so:
-    otherwise a `kept K/M` smaller than the decision's keep-list would read as
-    the model's own choice.  `rerank` non-empty means the recall ran but lost
-    its cross-encoder; the fused order stands, and the note says so.  `screen`
-    non-empty means the second keep could not judge; the recalled candidates
-    stand as retrieval returned them, and the note says so.
+    otherwise a `keep in hand K/M` smaller than the decision's keep-list would
+    read as the model's own choice.  `rerank` non-empty means the recall ran
+    but lost its cross-encoder; the fused order stands, and the note says so.
+    `screen` non-empty means the second keep could not judge; the recalled
+    candidates stand as retrieval returned them, and the note says so.
     """
     fit = f" ({fitted} dropped to fit the window)" if fitted else ""
-    notes = " ".join(
-        f"({label} {status})"
-        for label, status in (("rerank", rerank), ("screen", screen))
-        if status
-    )
-    note = f" {notes}" if notes else ""
+    rerank_note = f" (rerank {rerank})" if rerank else ""
+    screen_note = f" (screen {screen})" if screen else ""
     return (
-        f"kept {kept}/{in_hand}{fit}, "
-        f"recalled {recalled}/{outside}{note}, "
+        f"keep in hand {keep_in_hand}/{in_hand}{fit}, "
+        f"recalled {recalled_pool}/{outside}{rerank_note}, "
+        f"final keep {final_keep}{screen_note}, "
         f"estimated message tokens ~{tokens}."
     )
 

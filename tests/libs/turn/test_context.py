@@ -84,8 +84,9 @@ def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
 
     # The shared description: what the tool does and what it reports.
     assert "historical turns this turn runs on" in intent
-    assert "kept K/M" in intent
+    assert "keep in hand K/M" in intent
     assert "recalled R/O" in intent
+    assert "final keep F" in intent
     assert "estimated `message tokens`" in intent
     assert "your answer" not in intent, "the reply shape is the schema's"
 
@@ -376,9 +377,11 @@ def test_the_recall_screen_is_keep_only_over_the_complete_context() -> None:
     """**The second keep is asked only the keep question, over the complete
     context.**
 
-    `SCREEN_REPLY` is the same `keep` field as the first decision and nothing
-    else — no recall half for the model to fill and the harness to ignore. The
-    template carries the guard, the one-call contract and what the context is.
+    `SCREEN_REPLY` asks for a plain list of turn ids to keep — not the first
+    decision's `keep` object: the complete context carries the first decision's
+    own `_context_rebuild` call, and a provider that copies an argument shape
+    from history echoed its `keep: clear`. The template carries the guard, the
+    one-call contract and what the context is.
     """
     text = " ".join(instruction(tool=RECALL_SCREEN).split())
     intent = " ".join(RECALL_SCREEN_TEXT.split())
@@ -395,44 +398,42 @@ def test_the_recall_screen_is_keep_only_over_the_complete_context() -> None:
 
     assert SCREEN_REPLY["required"] == ["keep"]
     assert set(SCREEN_REPLY["properties"]) == {"keep"}
-    assert SCREEN_REPLY["properties"]["keep"] == RECALL_REPLY["properties"]["keep"]
+    keep = SCREEN_REPLY["properties"]["keep"]
+    assert keep["type"] == "array"
+    assert keep["items"] == {"type": "integer"}
+    assert keep != RECALL_REPLY["properties"]["keep"], (
+        "the shape the historical decision call carries cannot satisfy the screen"
+    )
     assert "final keep" in SCREEN_REPLY["description"]
     assert "name every turn to keep" in SCREEN_REPLY["description"]
     assert "a turn not named is left out" in SCREEN_REPLY["description"]
     assert "topically near is left out" in SCREEN_REPLY["description"]
+    assert "recalled turns alike" in keep["description"]
+    assert "An empty array keeps none" in keep["description"]
 
     for prompt in (text, intent):
         assert "topically near" not in prompt
         assert "JSON array" not in prompt
 
 
-def test_a_screen_reply_is_read_by_the_first_keeps_parser() -> None:
-    """The reply carries the same `keep` field, parsed the same way.
-
-    `"keep"` is every shown turn, `"clear"` is none of them, a list is the ids,
-    and `(None, reason)` is a reply this build cannot read.
-    """
-    assert parse_screen('{"keep": {"action": "ids", "turn_ids": [3, 1, 3]}}') == (
-        [3, 1],
-        "",
-    )
-    assert parse_screen('{"keep": {"action": "clear"}}') == ("clear", "")
-    assert parse_screen('{"keep": {"action": "keep"}}') == ("keep", "")
-    assert parse_screen(
-        'The keep: {"keep": {"action": "ids", "turn_ids": ["7"]}} — done.'
-    ) == ([7], "")
+def test_a_screen_reply_is_a_plain_keep_list() -> None:
+    """The reply is the ids to keep; `[]` keeps none; anything else is refused."""
+    assert parse_screen('{"keep": [3, 1, 3]}') == ([3, 1], "")
+    assert parse_screen('{"keep": []}') == ([], "")
+    assert parse_screen('The keep: {"keep": ["7"]} — done.') == ([7], "")
     assert parse_screen("not json")[0] is None
     assert parse_screen("not json")[1]
     assert parse_screen("{}")[0] is None
     assert parse_screen("{}")[1]
     assert parse_screen('{"turn_ids": [1]}')[0] is None
     assert parse_screen('{"turn_ids": [1]}')[1]
-    assert parse_screen('{"keep": {"action": "ids"}}')[0] is None
-    assert parse_screen('{"keep": "all"}')[0] is None
-    assert parse_screen('{"keep": {"action": "keep", "turn_ids": [1]}}') == (
-        "keep",
-        "",
-    )
+    assert parse_screen('{"keep": {"action": "ids", "turn_ids": [1]}}')[0] is None
+    assert parse_screen('{"keep": {"action": "ids", "turn_ids": [1]}}')[1]
+    assert parse_screen('{"keep": "keep"}')[0] is None
+    assert parse_screen('{"keep": "[1]"}')[0] is None
+    assert parse_screen('{"keep": [true]}')[0] is None
+    assert parse_screen('{"keep": [1.5]}')[0] is None
+    assert parse_screen('{"keep": [1], "recall": {}}')[0] is None
 
 
 def test_a_selection_over_the_budget_keeps_its_newest_turns() -> None:
@@ -459,60 +460,66 @@ def test_a_rerank_status_rides_the_report() -> None:
     answer, and the note is the one fact saying why the order is what it is.
     """
     report = rebuild_report(
-        kept=2,
+        keep_in_hand=2,
         in_hand=2,
+        recalled_pool=0,
         outside=10,
-        recalled=0,
+        final_keep=2,
         rerank="failed",
         tokens="1,000 (10.0%)",
     )
 
     assert report == (
-        "kept 2/2, recalled 0/10 (rerank failed), estimated message tokens ~1,000 (10.0%)."
+        "keep in hand 2/2, recalled 0/10 (rerank failed), final keep 2, "
+        "estimated message tokens ~1,000 (10.0%)."
     )
 
 
 def test_a_screen_status_rides_the_report() -> None:
     """A screen that could not judge fell back to the recall, and the report says so."""
     report = rebuild_report(
-        kept=2,
+        keep_in_hand=2,
         in_hand=2,
+        recalled_pool=0,
         outside=10,
-        recalled=0,
+        final_keep=2,
         rerank="",
         screen="failed",
         tokens="1,000 (10.0%)",
     )
 
     assert report == (
-        "kept 2/2, recalled 0/10 (screen failed), estimated message tokens ~1,000 (10.0%)."
+        "keep in hand 2/2, recalled 0/10, final keep 2 (screen failed), "
+        "estimated message tokens ~1,000 (10.0%)."
     )
 
 
 def test_the_report_is_the_three_counts() -> None:
-    """Kept of what was in hand, recalled of the log outside, and the estimate.
+    """Keep in hand, recalled pool, final keep, and the estimate.
 
     A no-op and a change are the same shape, because the counts are what says
-    which happened: `kept 2/2, recalled 0/90` is the turns in hand standing, and
-    `kept 0/5` is a clear.  A failure is not a report at all — the tool raises
-    a `ToolError` with the reason.
+    which happened: `keep in hand 2/2, recalled 0/90, final keep 2` is the turns
+    in hand standing, and `keep in hand 0/5` is a clear.  A failure is not a
+    report at all — the tool raises a `ToolError` with the reason.
     """
     facts = {
-        "kept": 2,
+        "keep_in_hand": 2,
         "in_hand": 2,
+        "recalled_pool": 0,
         "outside": 90,
-        "recalled": 0,
+        "final_keep": 2,
         "rerank": "",
         "tokens": "1,000 (10.0%)",
     }
 
     assert rebuild_report(**facts) == (
-        "kept 2/2, recalled 0/90, estimated message tokens ~1,000 (10.0%)."
+        "keep in hand 2/2, recalled 0/90, final keep 2, "
+        "estimated message tokens ~1,000 (10.0%)."
     )
 
 
 def test_the_changed_report_names_what_it_kept_of_and_recalled_from() -> None:
-    """`kept 0` alone reads as a history that was never there.
+    """`keep in hand 0` alone reads as a history that was never there.
 
     The caller held five turns and the decision cleared them; the report says
     "0/5", so a clear cannot be read as the empty no-op.  The recall's
@@ -520,15 +527,41 @@ def test_the_changed_report_names_what_it_kept_of_and_recalled_from() -> None:
     filters — so "recalled 0/90" says the search had 90 turns to draw from.
     """
     report = rebuild_report(
-        kept=0,
+        keep_in_hand=0,
         in_hand=5,
+        recalled_pool=0,
         outside=90,
-        recalled=0,
+        final_keep=0,
         rerank="",
         tokens="1,653 (0.2%)",
     )
 
-    assert report == "kept 0/5, recalled 0/90, estimated message tokens ~1,653 (0.2%)."
+    assert report == (
+        "keep in hand 0/5, recalled 0/90, final keep 0, "
+        "estimated message tokens ~1,653 (0.2%)."
+    )
+
+
+def test_a_recalled_turn_the_screen_dropped_is_visible_in_the_report() -> None:
+    """`recalled 1/346` beside `final keep 1` says the screen dropped the recall.
+
+    A report whose recalled count were the final selection would read
+    `recalled 0` here and hide whether the funnel found anything.
+    """
+    report = rebuild_report(
+        keep_in_hand=1,
+        in_hand=1,
+        recalled_pool=1,
+        outside=346,
+        final_keep=1,
+        rerank="",
+        tokens="1,880 (0.3%)",
+    )
+
+    assert report == (
+        "keep in hand 1/1, recalled 1/346, final keep 1, "
+        "estimated message tokens ~1,880 (0.3%)."
+    )
 
 
 def test_one_result_does_not_answer_two_calls_with_one_id() -> None:

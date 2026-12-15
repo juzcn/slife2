@@ -303,9 +303,9 @@ CONTEXT_REBUILD = "_context_rebuild"
 #: order and the field rules are the schema's (`slife2.libs.turn.context.RECALL_REPLY`).
 CONTEXT_REBUILD_TEXT = (
     "Rebuild the conversation's live context — the historical turns this turn "
-    "runs on. The answer reports `kept K/M`, `recalled R/O` and the context's "
-    "estimated `message tokens`; a selection that cannot be applied is the "
-    "tool's error, with its reason."
+    "runs on. The answer reports `keep in hand K/M`, `recalled R/O`, "
+    "`final keep F` and the context's estimated `message tokens`; a selection "
+    "that cannot be applied is the tool's error, with its reason."
 )
 
 #: The recall screen's forced tool: **not a tool of the agent's turn.**  It is
@@ -314,8 +314,8 @@ CONTEXT_REBUILD_TEXT = (
 #: screen call's forced tool spec, as the provider's forced choice requires.
 #: It is the internal structured call `_context_rebuild` makes after the recall
 #: funnel — the second keep over the complete context (the turns kept in hand
-#: and the recalled ones, in time order), answering the same `keep` field as
-#: the first decision; that keep is authoritative.  Its call is consumed inside
+#: and the recalled ones, in time order), answering a plain list of the turn
+#: ids to keep; that keep is authoritative.  Its call is consumed inside
 #: the context plugin (nothing is written into the conversation), so it needs
 #: no audience mark, no place in the agent's list and no pair; the name,
 #: description and schema exist to make the provider's forced call structured.

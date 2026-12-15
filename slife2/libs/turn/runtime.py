@@ -142,9 +142,9 @@ class Rebuilt:
     turn_ids: list[int]
     covered: int
     changed: bool
-    #: How many of the caller's turns the decision kept, and how many the
-    #: caller held before it.  The pair is the report's "kept 0/5": `kept`
-    #: alone cannot tell a clear from a history that was empty.
+    #: How many of the caller's turns the final selection kept, and how many
+    #: the caller held before it; `kept` and `recalled` are the final
+    #: selection's two halves and sum to the report's "final keep F".
     kept: int
     in_hand: int
     #: The turns in the log beyond the context — the whole set a recall
@@ -152,6 +152,12 @@ class Rebuilt:
     #: figure.
     outside: int
     recalled: int
+    #: How many of the caller's turns the first keep kept, and how many turns
+    #: the recall funnel brought in before the screen.  The report's
+    #: "keep in hand K/M" and "recalled R/O" are read from these;
+    #: `kept` and `recalled` above are the final selection's two halves.
+    keep_in_hand: int
+    recalled_pool: int
     rerank: str
     #: Why there was no decision: `""` when the model answered, otherwise the
     #: provider's failure text (`failure_text`) or the parser's refusal.  The
@@ -439,10 +445,11 @@ def _rebuild_answer(
         prompt_window,
     )[0]
     return decisions.rebuild_report(
-        kept=rebuilt.kept,
+        keep_in_hand=rebuilt.keep_in_hand,
         in_hand=rebuilt.in_hand,
+        recalled_pool=rebuilt.recalled_pool,
         outside=rebuilt.outside,
-        recalled=rebuilt.recalled,
+        final_keep=rebuilt.kept + rebuilt.recalled,
         rerank=rebuilt.rerank,
         fitted=rebuilt.fitted,
         screen=rebuilt.screen,
@@ -1002,7 +1009,8 @@ class TurnRuntime:
 
         **All of the answer is read before the caller adopts any of it.**  An
         answer that replaced the list but omitted the counts would report
-        `kept 0/0, recalled 0/0` — a decision nobody made; a rerank status and the
+        `keep in hand 0/0, recalled 0/0, final keep 0` — a decision nobody made;
+        a rerank status and the
         reason no decision was made are part of the same shape, and an
         unrecognised one still reaches the window, which is where its words live.
         """
@@ -1035,6 +1043,8 @@ class TurnRuntime:
         in_hand = _count(payload, "in_hand")
         outside = _count(payload, "outside")
         recalled = _count(payload, "recalled")
+        keep_in_hand = _count(payload, "keep_in_hand")
+        recalled_pool = _count(payload, "recalled_pool")
         fitted = _count(payload, "fitted")
         rerank = payload.get("rerank")
         if not isinstance(rerank, str):
@@ -1067,6 +1077,8 @@ class TurnRuntime:
             in_hand=in_hand,
             outside=outside,
             recalled=recalled,
+            keep_in_hand=keep_in_hand,
+            recalled_pool=recalled_pool,
             rerank=rerank,
             decision=decision,
             fitted=fitted,

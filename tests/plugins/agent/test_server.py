@@ -3411,6 +3411,8 @@ def refusing_store() -> tuple[FastMCP, dict[str, Any]]:
             "in_hand": len(turn_ids),
             "outside": 0,
             "recalled": 0,
+            "keep_in_hand": len(turn_ids),
+            "recalled_pool": 0,
             "fitted": 0,
             "rerank": "",
             "decision": "",

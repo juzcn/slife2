@@ -1027,9 +1027,12 @@ calls a model.
 `_context_rebuild` makes one more forced call when the recall funnel returns
 candidates — `_recall_screen` (`SCREEN_REPLY`), under `kind=screen`: the
 complete context — the turns kept in hand and the recalled turns together, full
-turns in time order — is the message list, and `SCREEN_REPLY` asks only the same
-`keep` field as the first decision (no recall half to fill and ignore); that
-keep is authoritative, and the call is consumed inside the plugin and never
+turns in time order — is the message list, and `SCREEN_REPLY` asks for the plain
+list of turn ids to keep, not the first decision's `keep` object: the context
+carries the first decision's own `_context_rebuild` call, and a provider that
+copies an argument shape from history (`deepseek-flash`) echoed its
+`{"keep": {"action": "clear"}}` back when the screen reused that shape. That
+list is authoritative, and the call is consumed inside the plugin and never
 written into a conversation. The agent never sees it: it is not in the turn's
 tool list and the agent cannot call it; the decision model sees its name,
 description and schema only as that forced call's advertised tool. It has its
@@ -1172,10 +1175,14 @@ Rules:
   input drops every pair whose arguments are not a selection. A recall nobody
   asked for is not a recall that found nothing.
 - **The reports are counts; the ids are the pair's arguments.** The rebuild
-  answers `kept K/M, recalled R/O, estimated message tokens ~N (P%)`, with
-  `fitted` when the prompt budget cut the oldest turns; the compaction reports
-  how many messages left and the view's own `estimated message tokens ~N (P%)`.
-  A selection that cannot be applied is the tool's error.
+  answers `keep in hand K/M, recalled R/O, final keep F, estimated message
+  tokens ~N (P%)`: what the first keep kept of the turns in hand, what the recall
+  funnel brought in from the log outside the context before the screen, and the
+  turns the turn finally runs on after the screen. It adds `fitted` when the
+  prompt budget cut the oldest turns, and the `rerank`/`screen` status when
+  those stages could not judge; the compaction reports how many messages left
+  and the view's own `estimated message tokens ~N (P%)`. A selection that cannot
+  be applied is the tool's error.
 - **Kept and recalled turns are joined by id, in time order, never reconciled.**
   `normalise_ids` collapses duplicates to their first position. **A keep-list
   naming no turn in hand is not a clear**: the explicit clear is
@@ -1208,17 +1215,17 @@ Rules:
   their own page order; their rerank is deferred (§14.2).
 - **Recall is coarse; the second keep is authoritative.** A recall that returns
   candidates gets one more decision call (`_recall_screen`, `SCREEN_REPLY`),
-  answering the same `keep` field as the first decision over the **complete
-  context**: the turns kept in hand and the recalled turns together, full turns
-  in time order, plus the running message; the actual material, not previews or
-  a condition block. Its keep is the context the turn runs on: it names every
+  answering a plain list of the turn ids to keep over the **complete context**:
+  the turns kept in hand and the recalled turns together, full turns in time
+  order, plus the running message; the actual material, not previews or a
+  condition block. Its keep is the context the turn runs on: it names every
   turn to keep, so a recalled turn stays only when named and a turn the first
-  keep kept may be left out (the answer is not merged with the first keep);
-  `clear` empties the context. A named id outside the shown context is dropped,
-  and a keep-list naming none of it is unreadable. A failed or unreadable
-  second keep **falls back to the recall pool** — the turns kept in hand plus
-  the recalled candidates as retrieval returned them — and rides the report
-  (`screen` is `failed` or `unreadable`). The call is internal to
+  keep kept may be left out (the answer is not merged with the first keep); an
+  empty list keeps none of them. A named id outside the shown context is
+  dropped, and a non-empty keep-list naming none of it is unreadable. A failed
+  or unreadable second keep **falls back to the recall pool** — the turns kept
+  in hand plus the recalled candidates as retrieval returned them — and rides
+  the report (`screen` is `failed` or `unreadable`). The call is internal to
   `_context_rebuild` and adds no tool to the agent's turn; the schema asks no
   `recall` at all.
 - **The live-context list's order is authoritative.** Reads replay it as written

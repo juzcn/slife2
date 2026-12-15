@@ -404,14 +404,16 @@ async def _ask_screen(
 ) -> str:
     """The recall screen's forced tool call, over the complete context.
 
-    **The same keep question as the first decision, over the assembled
-    context**: the conversation sent is the turns kept in hand and the recalled
-    turns together — full turns, in time order, with their `[TURN:…]` footnotes
-    — plus the current message, so the model judges from the actual material
-    and its sequence.  The forced tool is the screen's own (`RECALL_SCREEN`),
-    whose `SCREEN_REPLY` schema asks only the `keep` field — no recall half to
-    fill and ignore.  Its call is consumed by `_screen_into` and is never
-    written into a conversation.  The call rules are `_ask_tool`'s.
+    **The keep question over the assembled context**: the conversation sent is
+    the turns kept in hand and the recalled turns together — full turns, in
+    time order, with their `[TURN:…]` footnotes — plus the current message, so
+    the model judges from the actual material and its sequence.  The forced
+    tool is the screen's own (`RECALL_SCREEN`), whose `SCREEN_REPLY` schema asks
+    for the plain list of turn ids to keep — not the first decision's `keep`
+    object, whose `{"action": "clear"}` shape a provider that copies an
+    argument shape from the complete context echoed back.  Its call is consumed
+    by `_screen_into` and is never written into a conversation.  The call rules
+    are `_ask_tool`'s.
     """
     return await _ask_tool(
         config,
@@ -1188,6 +1190,8 @@ def build_server(
         rerank: str = "",
         screen: str = "",
         reason: str = "",
+        keep_in_hand: int | None = None,
+        recalled_pool: int = 0,
     ) -> dict[str, Any]:
         """The answer when the turns in hand are what the turn runs on.
 
@@ -1200,6 +1204,9 @@ def build_server(
 
         `kept` is what the caller has in hand, `recalled` none of it; `in_hand`
         is the number before the decision, and `outside` is the log beyond it.
+        `keep_in_hand` is what the first decision kept of them and
+        `recalled_pool` what the recall funnel brought in before the screen;
+        the same context stands, so `final_keep` is the caller's list.
         `reason` is `"asked"` or `"recalled"` for the log.  `rerank` and
         `screen` are the stages' reports when a recall ran and added nothing;
         the exits that never asked for one leave them empty, because they never
@@ -1213,6 +1220,8 @@ def build_server(
             "in_hand": len(turn_ids),
             "outside": outside,
             "recalled": 0,
+            "keep_in_hand": (len(turn_ids) if keep_in_hand is None else keep_in_hand),
+            "recalled_pool": recalled_pool,
             "rerank": rerank,
             "screen": screen,
             "decision": "",
@@ -1545,7 +1554,7 @@ def build_server(
 
         **A recall that returns candidates gets a second keep.**  The decision
         model is asked once more — the screen forced call (`_recall_screen`,
-        keep-only `SCREEN_REPLY`), on the complete context: the turns kept in
+        keep-list `SCREEN_REPLY`), on the complete context: the turns kept in
         hand and the recalled turns together, full turns in time order
         (`_screen_into`).  That answer is authoritative: it is the context the
         turn runs on, so it may drop a turn the first keep kept and a recalled
@@ -1611,7 +1620,9 @@ def build_server(
             the caller held before it), `outside` (how many turns the log holds
             beyond the context — the recall's domain), `recalled` (how many of
             the selected turns came from the turn log rather than from in
-            hand), `rerank` —
+            hand), `keep_in_hand` (how many of the turns in hand the first keep
+            kept), `recalled_pool` (how many turns the recall funnel brought in
+            before the screen), `rerank` —
             `""` when the cross-encoder ran or no question was asked, otherwise
             `"unavailable"`, `"failed"` or `"empty"`: the recall kept its fused
             order and the caller shows that rather than swallowing it;
@@ -1723,6 +1734,8 @@ def build_server(
         rerank = ""
         screened: list[int] | None = None
         screen = ""
+        keep_in_hand = len(turn_ids)
+        recalled_pool = 0
         if decision.asks_for_nothing:
             # The ordinary case, and the one this fallback is for: the turns in
             # hand are the answer.  The one exception is a selection heavier
@@ -1735,11 +1748,12 @@ def build_server(
                 return _in_hand(messages, turn_ids, outside, reason="asked")
             logger.info("recall_fitted kept=%d dropped=%d", len(base), fitted_out)
         else:
-            base = (
+            first_base = (
                 list(turn_ids)
                 if decision.keep is None
                 else sorted(turn_id for turn_id in decision.keep if turn_id in in_hand)
             )
+            keep_in_hand = len(first_base)
             unknown = (
                 []
                 if decision.keep is None
@@ -1747,7 +1761,7 @@ def build_server(
             )
             if unknown:
                 logger.info("recall_kept_ids_unknown ids=%s", unknown)
-            if decision.keep is not None and decision.keep and not base:
+            if decision.keep is not None and decision.keep and not first_base:
                 # **A keep-list that named nothing in hand did not say "clear".**
                 # Every id was a turn this conversation no longer holds — a
                 # miscopied or hallucinated number — so the intersection is empty
@@ -1757,13 +1771,14 @@ def build_server(
                 # be acted on is the tool's error, named for the agent to correct.
                 logger.info("recall_kept_nothing_known ids=%s", decision.keep)
                 raise ToolError("the keep-list named no turn in hand")
-            base, fitted_out = await fitted(base)
+            base, fitted_out = await fitted(first_base)
             if fitted_out:
                 logger.info("recall_fitted kept=%d dropped=%d", len(base), fitted_out)
             if decision.recall is not None:
                 recalled, rerank = await _recall_into(
                     store, decision.recall, base, turn_ids, prompt_window
                 )
+                recalled_pool = len(recalled)
                 if recalled:
                     screened, screen = await _screen_into(
                         store,
@@ -1789,6 +1804,8 @@ def build_server(
                 rerank=rerank,
                 screen=screen,
                 reason="recalled" if decision.recall is not None else "asked",
+                keep_in_hand=keep_in_hand,
+                recalled_pool=recalled_pool,
             )
 
         rows, missing = await off_loop(_rows, store, target)
@@ -1871,13 +1888,19 @@ def build_server(
             "changed": True,
             # What survived the decision, what came back from the log, and what
             # the caller held before it.  `kept` and `in_hand` together let the
-            # report say "kept 0/5": a clear must not read as an empty history.
+            # report say "keep in hand 0/5": a clear must not read as an empty
+            # history.
             # `outside` is the rest of the log, which the recall condition
             # filters — the "90" in "recalled 0/90".
             "kept": len(set(target) & in_hand),
             "in_hand": len(turn_ids),
             "outside": outside,
             "recalled": len(set(target) - in_hand),
+            # The three counts the report prints: what the first keep kept of
+            # what was in hand, what the recall funnel brought in before the
+            # screen, and the final selection those two were narrowed to.
+            "keep_in_hand": keep_in_hand,
+            "recalled_pool": recalled_pool,
             # The precision stage's report — empty when it ran or no question
             # was asked.  A recall that kept the fused order is a fact the
             # caller shows, not one it silently absorbs.
@@ -2129,20 +2152,20 @@ def build_server(
 
         **Recall is the coarse half; this is the fine half.**  The decision
         model is asked once more — the screen forced call (`_recall_screen`,
-        keep-only `SCREEN_REPLY`) — over the complete context: the turns kept
+        keep-list `SCREEN_REPLY`) — over the complete context: the turns kept
         in hand and the recalled turns together, full turns in time order, plus
         the current message.  Its keep is authoritative: the returned selection
         is the context the turn runs on, so it may drop a turn the first keep
-        kept, and `clear` empties the context.  A recalled turn stays only when
-        this keep names it.
+        kept, and an empty list keeps none of them.  A recalled turn stays only
+        when this keep names it.
 
         **A failed or unreadable screen falls back to the recall pool** — the
         turns kept in hand plus the recalled turns as retrieval returned them —
         and says so (`screen` in the caller's result, and the log).  The floors
         and reranker chose that pool by scores, and a refinement that cannot
         judge leaves what retrieval found.  An id the screen names that is not
-        in the shown context is dropped and logged; a keep-list naming none of
-        the shown turns is unreadable and takes the fallback.
+        in the shown context is dropped and logged; a non-empty keep-list naming
+        none of the shown turns is unreadable and takes the fallback.
         """
         shown = decisions.union(base, recalled)
         records = await off_loop(_strict_records, store, shown)
@@ -2169,23 +2192,18 @@ def build_server(
         if chosen is None:
             logger.info("recall_screen_unreadable reason=%s fallback=recall", reason)
             return shown, "unreadable"
-        if chosen == decisions.KEEP_ALL:
-            final = list(shown)
-        elif chosen == decisions.KEEP_NONE:
-            final = []
-        else:
-            offered = set(shown)
-            unknown = [turn_id for turn_id in chosen if turn_id not in offered]
-            if unknown:
-                logger.info("recall_screen_unknown ids=%s", unknown)
-            wanted = set(chosen)
-            final = [turn_id for turn_id in shown if turn_id in wanted]
-            if not final:
-                logger.info(
-                    "recall_screen_unreadable reason=the keep-list named no "
-                    "turn in the context fallback=recall"
-                )
-                return shown, "unreadable"
+        offered = set(shown)
+        unknown = [turn_id for turn_id in chosen if turn_id not in offered]
+        if unknown:
+            logger.info("recall_screen_unknown ids=%s", unknown)
+        wanted = set(chosen)
+        final = [turn_id for turn_id in shown if turn_id in wanted]
+        if chosen and not final:
+            logger.info(
+                "recall_screen_unreadable reason=the keep-list named no "
+                "turn in the context fallback=recall"
+            )
+            return shown, "unreadable"
         logger.info(
             "recall_screened candidates=%d kept=%d",
             len(recalled),
