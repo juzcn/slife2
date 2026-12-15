@@ -421,6 +421,23 @@ install_cloudflared() {
     refresh_path
 }
 
+install_cua_driver() {
+    # **The vendor's installer knows the release layout and checks the
+    # download** (SHA256SUMS beside the release).  --no-connect and --no-test
+    # keep it to this script's contract: no edits to other agents' configs,
+    # and no self-test that reads the screen and moves the pointer.
+    # --no-modify-path because this installer owns ~/.local/bin's PATH entry.
+    local script rc=0
+    script=$(mktemp) || return 1
+    if ! fetch "$script" "https://cua.ai/driver/install.sh"; then
+        rm -f "$script"
+        return 1
+    fi
+    bash "$script" --no-connect --no-test --no-modify-path || rc=$?
+    rm -f "$script"
+    return "$rc"
+}
+
 install_mosquitto() {
     command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1 || return 1
     local tmp debs deb deps missing pkg
@@ -519,6 +536,16 @@ ensure_tool() {  # executable provenance [install-hint]
                 say "  installed cloudflared"
             else
                 fail "cloudflared could not be installed ($why)"
+            fi
+            ;;
+        cua-driver)
+            command -v cua-driver >/dev/null 2>&1 && return 0
+            if stage "installing cua-driver" install_cua_driver; then
+                refresh_path
+                record_owned local "$HOME/.cua-driver" cua-driver
+                say "  installed cua-driver"
+            else
+                fail "cua-driver could not be installed ($why)"
             fi
             ;;
         npx|node)
@@ -723,6 +750,20 @@ remove_local() {  # tool package
                   "$HOME/.local/bin/mosquitto_sub" "$HOME/.local/bin/mosquitto_passwd" || rc=1
             ;;
         cloudflared) rm -f "$HOME/.local/bin/cloudflared" || rc=1 ;;
+        cua-driver)
+            # **The vendor's uninstaller knows the layout on each OS** — the
+            # macOS app bundle, the Linux systemd unit, the symlinks.
+            local script
+            script=$(mktemp) || rc=1
+            if [ -n "$script" ] && fetch "$script" "https://cua.ai/driver/uninstall.sh" \
+                && bash "$script" </dev/null >/dev/null 2>&1; then
+                rm -f "$script"
+            else
+                rm -f "$script"
+                rm -f "$HOME/.local/bin/cua-driver" || rc=1
+                rm -rf "$HOME/.cua-driver" || rc=1
+            fi
+            ;;
         uv) rm -f "$HOME/.local/bin/uv" "$HOME/.local/bin/uvx" "$HOME/.local/bin/uvw" || rc=1 ;;
         *) rm -rf "$2" || rc=1 ;;
     esac

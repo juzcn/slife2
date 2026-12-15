@@ -729,6 +729,96 @@ printf 'FAILED=%s\\n' "${FAILED:-0}"
     assert "installed node" not in result.stdout, result.stdout
 
 
+def test_cua_driver_installs_through_the_vendor_installer(tmp_path: Path) -> None:
+    """cua-driver is an exe: the shell branch fetches the vendor installer and
+    runs it non-interactively, then records what it installed."""
+    if sys.platform == "win32":
+        pytest.skip("the shell installer is POSIX-only")
+    bash = _bash()
+    if bash is None:
+        pytest.skip("bash is not available")
+
+    stub_bin = tmp_path / "stub-bin"
+    stub_bin.mkdir()
+    _write_executable(
+        stub_bin / "curl",
+        """\
+#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) out=$2; shift 2 ;;
+        *) shift ;;
+    esac
+done
+if [ -n "$out" ]; then
+    cat > "$out" <<'SCRIPT'
+#!/bin/sh
+echo "$@" > "$HOME/vendor-args.txt"
+mkdir -p "$HOME/.local/bin"
+echo '#!/bin/sh' > "$HOME/.local/bin/cua-driver"
+echo 'exit 0' >> "$HOME/.local/bin/cua-driver"
+chmod +x "$HOME/.local/bin/cua-driver"
+SCRIPT
+fi
+""",
+    )
+
+    home = tmp_path / "home"
+    home.mkdir()
+    function_file = tmp_path / "function.sh"
+    function_file.write_text(
+        _shell_functions(
+            SHELL.read_text(encoding="utf-8"),
+            "curl_retry",
+            "fetch",
+            "install_cua_driver",
+            "ensure_tool",
+        ),
+        encoding="utf-8",
+    )
+    harness = tmp_path / "harness.sh"
+    harness.write_text(
+        """\
+set -u
+say() { printf '%s\\n' "$*"; }
+fail() { printf 'error: %s\\n' "$*" >&2; FAILED=1; }
+stage() { shift; "$@" >/dev/null 2>&1; }
+refresh_path() { :; }
+record_owned() { printf '%s\\t%s\\t%s\\n' "$1" "$2" "$3" >> "$OWNED_LOG"; }
+. "$FUNCTION_FILE"
+ensure_tool cua-driver "mcp:cua-driver"
+printf 'FAILED=%s\\n' "${FAILED:-0}"
+""",
+        encoding="utf-8",
+    )
+    owned = tmp_path / "owned.tsv"
+
+    result = subprocess.run(
+        [bash, str(harness)],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "HOME": str(home),
+            "PATH": f"{stub_bin}:{os.environ.get('PATH', '')}",
+            "FUNCTION_FILE": str(function_file),
+            "OWNED_LOG": str(owned),
+        },
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FAILED=0" in result.stdout, result.stdout + result.stderr
+    assert "installed cua-driver" in result.stdout, result.stdout
+    assert (home / ".local" / "bin" / "cua-driver").exists()
+    assert (home / "vendor-args.txt").read_text(encoding="utf-8").split() == [
+        "--no-connect",
+        "--no-test",
+        "--no-modify-path",
+    ]
+    assert owned.read_text(encoding="utf-8").split("\t")[2].strip() == "cua-driver"
+
+
 def test_the_powershell_installer_replaces_an_old_node(tmp_path: Path) -> None:
     """The Windows half of the same rule: too old falls through to the install.
 
@@ -796,6 +886,67 @@ def test_the_powershell_installer_replaces_an_old_node(tmp_path: Path) -> None:
     assert "installed node 24.99.0" in result.stdout, result.stdout + result.stderr
     assert "NEW=True" in result.stdout, result.stdout + result.stderr
     assert "INSTALLED_NEW=False" in result.stdout, result.stdout + result.stderr
+
+
+def test_the_powershell_installer_installs_cua_driver(
+    tmp_path: Path,
+) -> None:
+    """The Windows branch: the vendor installer is fetched and run with the
+    flags that keep it to this installer's contract, and a copy already on
+    PATH starts nothing."""
+    if sys.platform != "win32":
+        pytest.skip("the installer's PowerShell host is Windows")
+    powershell = shutil.which("powershell")
+    if powershell is None:
+        pytest.skip("Windows PowerShell is not available")
+
+    text = POWERSHELL.read_text(encoding="utf-8")
+    function_file = tmp_path / "function.ps1"
+    function_file.write_text(
+        _powershell_function(text, "Ensure-CuaDriver") + "\n", encoding="utf-8"
+    )
+    log = tmp_path / "calls.txt"
+    harness = tmp_path / "harness.ps1"
+    harness.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        "function Say([string]$Message) { Write-Output $Message }\n"
+        "function Fail([string]$Message) { throw $Message }\n"
+        "function Get-RemoteFile([string]$Url, [string]$Path) { "
+        "Add-Content $env:CUA_TEST_LOG ('GET ' + $Url); return $true }\n"
+        "function Invoke-Quiet([scriptblock]$Body, [string]$Message) { "
+        "Add-Content $env:CUA_TEST_LOG ('RUN ' + $Message); "
+        "$script:CuaOnPath = $true; return $true }\n"
+        "function Update-ProcessPath { }\n"
+        "function Add-Owned([string]$Manager, [string]$Package, [string]$Tool) { "
+        "Add-Content $env:CUA_TEST_LOG ('OWNED ' + $Manager + ' ' + $Package + ' ' + $Tool) }\n"
+        "function Get-Command { [CmdletBinding()] "
+        "param([Parameter(Position=0)][string]$Name) "
+        "if ($script:CuaOnPath) { return [pscustomobject]@{ Name = $Name } } "
+        "return $null }\n"
+        f". '{function_file}'\n"
+        "$script:CuaOnPath = $false\n"
+        "Ensure-CuaDriver\n"
+        "Write-Output 'SECOND'\n"
+        "Ensure-CuaDriver\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(harness)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "CUA_TEST_LOG": str(log)},
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "installed cua-driver" in result.stdout, result.stdout + result.stderr
+    calls = log.read_text(encoding="utf-8").splitlines()
+    assert calls == [
+        "GET https://cua.ai/driver/install.ps1",
+        "RUN installing cua-driver",
+        "OWNED local cua-driver cua-driver",
+    ], calls
+    assert result.stdout.count("installed cua-driver") == 1, result.stdout
 
 
 def test_fetch_turns_a_stalled_connection_into_a_retry(tmp_path: Path) -> None:
@@ -1200,6 +1351,7 @@ def test_requirements_cover_the_shipped_configuration() -> None:
         "yt-dlp",
         "browser-harness",
         "rg",
+        "cua-driver",
     } <= named
 
 

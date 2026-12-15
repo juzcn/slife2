@@ -603,6 +603,32 @@ function Ensure-Cloudflared {
     Say '  installed cloudflared'
 }
 
+function Ensure-CuaDriver {
+    if (Get-Command cua-driver -ErrorAction SilentlyContinue) { return }
+    # **The vendor's installer is the only thing that knows the release
+    # layout** (a versioned directory behind two directory junctions), and it
+    # verifies the download itself: SHA256SUMS and the Authenticode signature
+    # of every staged executable.  -NoAutoStart and -NoConnect keep it to this
+    # installer's contract: no logon task, and no edits to other agents'
+    # configs.  -NoTest skips its self-test, which reads the screen and moves
+    # the pointer — a side effect an install should not have.
+    $installer = Join-Path $env:TEMP ('cua-driver-install-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.ps1')
+    if (-not (Get-RemoteFile 'https://cua.ai/driver/install.ps1' $installer)) {
+        Fail 'cua-driver could not be downloaded'
+        return
+    }
+    $ok = Invoke-Quiet { & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -NoAutoStart -NoConnect -NoTest } -Message 'installing cua-driver'
+    Remove-Item -Force $installer -ErrorAction SilentlyContinue
+    if (-not $ok) { Fail 'cua-driver could not be installed'; return }
+    Update-ProcessPath
+    if (-not (Get-Command cua-driver -ErrorAction SilentlyContinue)) {
+        Fail 'cua-driver is not on PATH after the install'
+        return
+    }
+    Add-Owned 'local' 'cua-driver' 'cua-driver'
+    Say '  installed cua-driver'
+}
+
 function Ensure-Mosquitto {
     if (Get-Command mosquitto -ErrorAction SilentlyContinue) { return }
     if (Test-BrokerListening) { return }
@@ -637,6 +663,7 @@ function Install-Dependencies([object[]]$Requirements) {
             'uvx' { if (-not (Get-Command uvx -ErrorAction SilentlyContinue)) { Fail 'uvx is missing' } }
             'mosquitto' { Ensure-Mosquitto }
             'cloudflared' { Ensure-Cloudflared }
+            'cua-driver' { Ensure-CuaDriver }
             'node' { Ensure-Node }
             'ssh' { if (-not (Get-Command ssh -ErrorAction SilentlyContinue)) { Fail 'ssh is missing; install an OpenSSH client' } }
             'yt-dlp' { Ensure-UvTool 'yt-dlp' '3.13' }
@@ -798,6 +825,22 @@ function Invoke-Uninstall {
                 switch ($entry.Tool) {
                     'node' { Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'slife2\tools\node') -ErrorAction SilentlyContinue }
                     'cloudflared' { Remove-Item -Force (Join-Path $env:LOCALAPPDATA 'slife2\tools\cloudflared.exe') -ErrorAction SilentlyContinue }
+                    'cua-driver' {
+                        $bin = Join-Path $env:LOCALAPPDATA 'Programs\Cua\cua-driver\bin'
+                        $visible = Split-Path -Parent $bin
+                        $driverHome = Join-Path $env:USERPROFILE '.cua-driver'
+                        Remove-Item -Recurse -Force $visible -ErrorAction SilentlyContinue
+                        Remove-Item -Recurse -Force $driverHome -ErrorAction SilentlyContinue
+                        if (Test-Path $visible) { $ok = $false }
+                        if (Test-Path $driverHome) { $ok = $false }
+                        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+                        if ($userPath) {
+                            $kept = @($userPath.Split(';') | Where-Object { $_ -and ($_ -ne $bin) })
+                            if ($kept.Count -ne $userPath.Split(';').Count) {
+                                [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
+                            }
+                        }
+                    }
                     'uv' {
                         Remove-Item -Force (Join-Path $env:USERPROFILE '.local\bin\uv.exe') -ErrorAction SilentlyContinue
                         Remove-Item -Force (Join-Path $env:USERPROFILE '.local\bin\uvx.exe') -ErrorAction SilentlyContinue

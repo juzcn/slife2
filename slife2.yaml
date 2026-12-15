@@ -273,6 +273,14 @@ mcp:
       - mcp-server-git
     description: 本地 git 语义工具——status/diff/log/add/commit/branch/checkout 等，操作本机工作区（与 github REST 的远端语义互补）。
 
+  # Computer use: the driver's own MCP server — an exe the installer puts on
+  # PATH.  Window state, screenshots, input; no admin, no key.
+  cua-driver:
+    command: cua-driver
+    args:
+      - mcp
+    description: 'Trycua Cua Driver — background computer use over MCP: window state (accessibility tree + screenshot), clicks, typing, keys.'
+
 # OpenAPI documents exposed as tools; `spec` expands, `command` proxies.
 rest-api:
   github:
