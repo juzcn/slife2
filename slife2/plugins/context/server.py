@@ -408,11 +408,11 @@ async def _ask_screen(
     the turns kept in hand and the recalled turns together — full turns, in
     time order, with their `[TURN:…]` footnotes — plus the current message, so
     the model judges from the actual material and its sequence.  The forced
-    tool is the screen's own (`RECALL_SCREEN`), whose `SCREEN_REPLY` schema is
-    the first decision's own (`RECALL_REPLY`): the same `keep` object and the
-    same required `recall` half, which `_screen_into` ignores — a keep-only
-    copy let `deepseek-flash` echo the complete context's historical
-    `_context_rebuild` `keep: clear` back.  Its call is consumed by
+    tool is the screen's own (`RECALL_SCREEN`), whose `SCREEN_REPLY` schema
+    asks for the explicit list `keep.turn_ids` — no action word (`clear`/`keep`)
+    and no `recall` half, so the complete context's historical
+    `_context_rebuild` `{"keep": {"action": "clear"}, …}` object is not a legal
+    reply and cannot be echoed back; `[]` keeps none.  Its call is consumed by
     `_screen_into` and is never written into a conversation.  The call rules
     are `_ask_tool`'s.
     """
@@ -1555,12 +1555,12 @@ def build_server(
 
         **A recall that returns candidates gets a second keep.**  The decision
         model is asked once more — the screen forced call (`_recall_screen`,
-        the first decision's own `RECALL_REPLY` schema), on the complete
-        context: the turns kept in hand and the recalled turns together, full
-        turns in time order (`_screen_into`).  That answer is authoritative: it
-        is the context the turn runs on, so it may drop a turn the first keep
-        kept and a recalled turn stays only if named.  The agent's tool list
-        does not change: the
+        the explicit `keep.turn_ids` list), on the complete context: the turns
+        kept in hand and the recalled turns together, full turns in time order
+        (`_screen_into`).  That answer is authoritative: it is the context the
+        turn runs on, so it may drop a turn the first keep kept and a recalled
+        turn stays only if named; `[]` keeps none.  The agent's tool list does
+        not change: the
         screen is internal to this tool and only the decision model sees its
         forced tool in that call.
 
@@ -2154,21 +2154,20 @@ def build_server(
 
         **Recall is the coarse half; this is the fine half.**  The decision
         model is asked once more — the screen forced call (`_recall_screen`,
-        `RECALL_REPLY`'s schema, the same `keep` object as the first decision;
-        its required `recall` half is filled and ignored) — over the complete
-        context: the turns kept in hand and the recalled turns together, full
-        turns in time order, plus the current message.  Its keep is
-        authoritative: the returned selection is the context the turn runs on,
-        so it may drop a turn the first keep kept, and `"clear"` keeps none of
-        them.  A recalled turn stays only when this keep names it.
+        the `keep.turn_ids` list schema) — over the complete context: the turns
+        kept in hand and the recalled turns together, full turns in time order,
+        plus the current message.  Its keep is authoritative: the returned
+        selection is the context the turn runs on, so it may drop a turn the
+        first keep kept, and an empty list keeps none of them.  A recalled turn
+        stays only when this keep names it.
 
         **A failed or unreadable screen falls back to the recall pool** — the
         turns kept in hand plus the recalled turns as retrieval returned them —
         and says so (`screen` in the caller's result, and the log).  The floors
         and reranker chose that pool by scores, and a refinement that cannot
         judge leaves what retrieval found.  An id the screen names that is not
-        in the shown context is dropped and logged; a keep-list naming none of
-        the shown turns is unreadable and takes the fallback.
+        in the shown context is dropped and logged; a non-empty keep-list naming
+        none of the shown turns is unreadable and takes the fallback.
         """
         shown = decisions.union(base, recalled)
         records = await off_loop(_strict_records, store, shown)
@@ -2195,23 +2194,18 @@ def build_server(
         if chosen is None:
             logger.info("recall_screen_unreadable reason=%s fallback=recall", reason)
             return shown, "unreadable"
-        if chosen == decisions.KEEP_ALL:
-            final = list(shown)
-        elif chosen == decisions.KEEP_NONE:
-            final = []
-        else:
-            offered = set(shown)
-            unknown = [turn_id for turn_id in chosen if turn_id not in offered]
-            if unknown:
-                logger.info("recall_screen_unknown ids=%s", unknown)
-            wanted = set(chosen)
-            final = [turn_id for turn_id in shown if turn_id in wanted]
-            if not final:
-                logger.info(
-                    "recall_screen_unreadable reason=the keep-list named no "
-                    "turn in the context fallback=recall"
-                )
-                return shown, "unreadable"
+        offered = set(shown)
+        unknown = [turn_id for turn_id in chosen if turn_id not in offered]
+        if unknown:
+            logger.info("recall_screen_unknown ids=%s", unknown)
+        wanted = set(chosen)
+        final = [turn_id for turn_id in shown if turn_id in wanted]
+        if chosen and not final:
+            logger.info(
+                "recall_screen_unreadable reason=the keep-list named no "
+                "turn in the context fallback=recall"
+            )
+            return shown, "unreadable"
         logger.info(
             "recall_screened candidates=%d kept=%d",
             len(recalled),

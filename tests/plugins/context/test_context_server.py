@@ -189,12 +189,7 @@ class Screen:
         self.calls.append(messages)
         if self.replies:
             return self.replies.pop(0)
-        ids = _shown_turn_ids(messages)
-        if ids:
-            return json.dumps(
-                {"keep": {"action": "ids", "turn_ids": ids}, "recall": {}}
-            )
-        return '{"keep": {"action": "keep"}, "recall": {}}'
+        return json.dumps({"keep": {"turn_ids": _shown_turn_ids(messages)}})
 
 
 async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list[int]:
@@ -1564,7 +1559,7 @@ async def test_the_second_keep_sees_the_complete_context_in_time_order(
     """
     caplog.set_level(logging.INFO, logger=CONTEXT_LOGGER)
     long_answer = "trump detail " * 100
-    screened = Screen('{"keep": {"action": "ids", "turn_ids": [1]}, "recall": {}}')
+    screened = Screen('{"keep": {"turn_ids": [1]}}')
 
     async with Client(
         build_server(
@@ -1607,7 +1602,7 @@ async def test_the_second_keep_is_authoritative() -> None:
     It may drop a turn the first keep kept and leave a recalled turn out; the
     result's `kept`/`recalled` counts describe the final selection.
     """
-    screened = Screen('{"keep": {"action": "ids", "turn_ids": [2]}, "recall": {}}')
+    screened = Screen('{"keep": {"turn_ids": [2]}}')
 
     async with Client(
         build_server(
@@ -1638,9 +1633,9 @@ async def test_the_second_keep_is_authoritative() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_second_keep_clear_empties_the_context() -> None:
-    """`clear` over the complete context keeps none of it, authoritatively."""
-    screened = Screen('{"keep": {"action": "clear"}, "recall": {}}')
+async def test_the_second_keep_empty_list_empties_the_context() -> None:
+    """An empty `turn_ids` over the complete context keeps none of it."""
+    screened = Screen('{"keep": {"turn_ids": []}}')
 
     async with Client(
         build_server(
@@ -1669,10 +1664,9 @@ async def test_the_second_keep_clear_empties_the_context() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_second_keep_keep_action_keeps_every_shown_turn() -> None:
-    """`keep` over the complete context keeps every shown turn, recalled ones
-    included."""
-    screened = Screen('{"keep": {"action": "keep"}, "recall": {}}')
+async def test_the_second_keep_naming_every_shown_turn_keeps_them_all() -> None:
+    """Naming every shown turn keeps the first-kept and the recalled ones."""
+    screened = Screen('{"keep": {"turn_ids": [1, 2]}}')
 
     async with Client(
         build_server(
@@ -1723,7 +1717,7 @@ async def test_a_failed_or_unreadable_second_keep_falls_back_to_the_recall(
     elif kind == "unreadable":
         screen = Screen("not json")
     else:
-        screen = Screen('{"keep": {"action": "ids", "turn_ids": [99]}, "recall": {}}')
+        screen = Screen('{"keep": {"turn_ids": [99]}}')
 
     async with Client(
         build_server(
@@ -1782,10 +1776,7 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
                 ToolCall(
                     id="call_1",
                     name=RECALL_SCREEN,
-                    arguments={
-                        "keep": {"action": "ids", "turn_ids": [7]},
-                        "recall": {},
-                    },
+                    arguments={"keep": {"turn_ids": [7]}},
                 ),
             ),
             stop_reason="tool_calls",
@@ -1801,7 +1792,7 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
 
     answer = await _ask_screen(object(), {}, asyncio.Lock(), "jack", "", "m", context)
 
-    assert answer == ('{"keep": {"action": "ids", "turn_ids": [7]}, "recall": {}}')
+    assert answer == '{"keep": {"turn_ids": [7]}}'
     call = seen[0]
     assert call["kind"] == "screen"
     assert call["asked"][:-1] == context, "the complete context is the message list"
@@ -1901,7 +1892,7 @@ async def test_the_report_counts_survive_the_screen_dropping_the_recall() -> Non
     kept only turn 1: the answer carries `keep_in_hand 1/1`, `recalled 1/1`
     (before the screen) and a final selection of turn 1.
     """
-    screened = Screen('{"keep": {"action": "ids", "turn_ids": [1]}, "recall": {}}')
+    screened = Screen('{"keep": {"turn_ids": [1]}}')
 
     async with Client(
         build_server(

@@ -373,15 +373,15 @@ def test_both_decision_replies_are_read_by_the_same_json_reader() -> None:
     )
 
 
-def test_the_recall_screen_answers_the_first_decisions_schema() -> None:
-    """**The second keep uses the first decision's wording and schema.**
+def test_the_recall_screen_answers_only_an_explicit_turn_id_list() -> None:
+    """**The second keep names its turn ids — no action word, no recall half.**
 
-    `SCREEN_REPLY` is the first decision's `RECALL_REPLY` — the same `keep`
-    object (`_KEEP`) and the same required `recall` half, which the screen
-    fills and ignores. A keep-only copy of `_KEEP` let `deepseek-flash` echo
-    the complete context's historical `_context_rebuild` `keep: clear` back.
-    The template carries the guard, the one-call contract and what the context
-    is.
+    `SCREEN_REPLY` asks for `keep.turn_ids` only (`[]` keeps none).  The
+    complete context carries the first decision's own `_context_rebuild` call
+    whose `{"keep": {"action": "clear"}, …}` shape `deepseek-flash` echoed
+    back when the screen could answer with an action object; with only turn
+    ids legal, that object cannot be copied.  The template carries the guard,
+    the one-call contract and what the context is.
     """
     text = " ".join(instruction(tool=RECALL_SCREEN).split())
     intent = " ".join(RECALL_SCREEN_TEXT.split())
@@ -396,58 +396,47 @@ def test_the_recall_screen_answers_the_first_decisions_schema() -> None:
     assert "complete context" in intent
     assert "final keep" in intent
 
-    assert SCREEN_REPLY == RECALL_REPLY
-    assert SCREEN_REPLY["required"] == ["keep", "recall"]
-    assert set(SCREEN_REPLY["properties"]) == {"keep", "recall"}
-    assert SCREEN_REPLY["properties"]["keep"] is RECALL_REPLY["properties"]["keep"]
+    assert SCREEN_REPLY["required"] == ["keep"]
+    assert set(SCREEN_REPLY["properties"]) == {"keep"}
     keep = SCREEN_REPLY["properties"]["keep"]
-    assert keep["properties"]["action"]["enum"] == ["ids", "clear", "keep"]
-    assert "Name only turns in hand" in keep["properties"]["turn_ids"]["description"]
+    assert keep["required"] == ["turn_ids"]
+    assert set(keep["properties"]) == {"turn_ids"}
+    ids = keep["properties"]["turn_ids"]
+    assert ids["type"] == "array"
+    assert ids["items"] == {"type": "integer"}
+    assert "the turns kept in hand and the recalled turns alike" in ids["description"]
+    assert "An empty array keeps none" in ids["description"]
+    assert "final keep" in SCREEN_REPLY["description"]
+    assert "topically near is left out" in SCREEN_REPLY["description"]
 
     for prompt in (text, intent):
         assert "topically near" not in prompt
         assert "JSON array" not in prompt
 
 
-def test_a_screen_reply_is_read_by_the_first_keeps_parser() -> None:
-    """The reply carries the same `keep` field, parsed the same way.
-
-    `"keep"` is every shown turn, `"clear"` is none of them, a list is the ids,
-    the model's `recall` half is accepted and ignored, and `(None, reason)` is
-    a reply this build cannot read.
-    """
-    assert parse_screen(
-        '{"keep": {"action": "ids", "turn_ids": [3, 1, 3]}, "recall": {}}'
-    ) == ([3, 1], "")
-    assert parse_screen('{"keep": {"action": "clear"}, "recall": {}}') == (
-        "clear",
+def test_a_screen_reply_is_a_plain_keep_list() -> None:
+    """The reply is the ids to keep under `keep.turn_ids`; `[]` keeps none."""
+    assert parse_screen('{"keep": {"turn_ids": [3, 1, 3]}}') == ([3, 1], "")
+    assert parse_screen('{"keep": {"turn_ids": []}}') == ([], "")
+    assert parse_screen('The keep: {"keep": {"turn_ids": ["7"]}} — done.') == (
+        [7],
         "",
     )
-    assert parse_screen('{"keep": {"action": "keep"}, "recall": {}}') == (
-        "keep",
-        "",
-    )
-    assert parse_screen(
-        'The keep: {"keep": {"action": "ids", "turn_ids": ["7"]}} — done.'
-    ) == ([7], "")
     assert parse_screen("not json")[0] is None
     assert parse_screen("not json")[1]
     assert parse_screen("{}")[0] is None
     assert parse_screen("{}")[1]
     assert parse_screen('{"turn_ids": [1]}')[0] is None
     assert parse_screen('{"turn_ids": [1]}')[1]
-    assert parse_screen('{"keep": {"action": "ids"}}')[0] is None
+    assert parse_screen('{"keep": {"action": "ids", "turn_ids": [1]}}')[0] is None
+    assert parse_screen('{"keep": {"action": "clear"}}')[0] is None
+    assert parse_screen('{"keep": {"action": "keep"}}')[0] is None
+    assert parse_screen('{"keep": {"action": "clear"}, "recall": {}}')[0] is None
     assert parse_screen('{"keep": "all"}')[0] is None
-    assert parse_screen('{"keep": {"action": "keep", "turn_ids": [1]}}') == (
-        "keep",
-        "",
-    )
-    assert (
-        parse_screen(
-            '{"keep": {"action": "clear"}, "recall": {"sentences": ["x"]}, "other": 1}'
-        )[0]
-        is None
-    )
+    assert parse_screen('{"keep": "[1]"}')[0] is None
+    assert parse_screen('{"keep": {"turn_ids": [true]}}')[0] is None
+    assert parse_screen('{"keep": {"turn_ids": [1.5]}}')[0] is None
+    assert parse_screen('{"keep": {"turn_ids": [1]}, "recall": {}}')[0] is None
 
 
 def test_a_selection_over_the_budget_keeps_its_newest_turns() -> None:

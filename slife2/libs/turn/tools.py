@@ -314,10 +314,10 @@ CONTEXT_REBUILD_TEXT = (
 #: screen call's forced tool spec, as the provider's forced choice requires.
 #: It is the internal structured call `_context_rebuild` makes after the recall
 #: funnel — the second keep over the complete context (the turns kept in hand
-#: and the recalled ones, in time order), answering the first decision's same
-#: `keep` object (its required `recall` half is filled and ignored); that keep
-#: is authoritative.  Its call is consumed inside
-#: the context plugin (nothing is written into the conversation), so it needs
+#: and the recalled ones, in time order), answering an explicit `keep.turn_ids`
+#: list (`[]` keeps none); that keep is authoritative.  Its call is consumed
+#: inside the context plugin (nothing is written into the conversation), so it
+#: needs
 #: no audience mark, no place in the agent's list and no pair; the name,
 #: description and schema exist to make the provider's forced call structured.
 RECALL_SCREEN = "_recall_screen"

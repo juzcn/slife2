@@ -31,12 +31,12 @@ alone.  Clearing is only ever the explicit clear.
 possibly relevant turns the way a person does, and the decision model then
 makes a second keep over the complete context — the turns kept in hand and the
 recalled turns together, in time order — naming the turns that truly serve the
-current work (`SCREEN_REPLY`, the first decision's own schema, its `keep` the
-same `_KEEP` object).  That keep is authoritative: its answer is the context
-the turn runs on.  The screen's schema keeps the required `recall` half even
-though the screen ignores it: a keep-only copy let `deepseek-flash` echo the
-historical `_context_rebuild`'s `keep: clear` back over the complete context,
-while the full schema makes it answer from the current message.
+current work (`SCREEN_REPLY`: only `keep.turn_ids`, an explicit list of the ids
+to keep, `[]` for none).  That keep is authoritative: its answer is the context
+the turn runs on.  The screen takes no action word (`clear`/`keep`) and no
+`recall` half: the history's `_context_rebuild` call carries that other shape,
+and a screen reply the model could copy from it was echoed back as a clear (or
+a lazy keep-all); forcing every answer to name its turn ids removes both.
 
 **The live selection is the same decision, one question later.**  `_turn_compact`
 asks which of the running turn's messages it no longer needs; `parse_live` reads
@@ -262,20 +262,59 @@ RECALL_REPLY: dict[str, Any] = {
 
 #: The recall screen's tool schema: the second keep, answered over the complete
 #: context — the turns kept in hand and the recalled turns together, in time
-#: order — with **the first decision's own schema** (`RECALL_REPLY`): the same
-#: `keep` (`_KEEP`), and the same required `recall` half, which the screen
-#: fills and ignores.  **Recall is the coarse half and this is the fine half**:
+#: order — as **an explicit list of the turn ids to keep** under `keep.turn_ids`
+#: (`[]` keeps none).  **Recall is the coarse half and this is the fine half**:
 #: retrieval remembers turns that might be relevant, and the second keep names
 #: the turns that truly serve the current work.  That keep is authoritative —
 #: its answer is the context the turn runs on, so it names every turn to keep
-#: and may leave a first-kept turn out.  Keeping the full schema is deliberate:
-#: with a keep-only copy of `_KEEP` the complete context's historical
-#: `_context_rebuild` pair (whose `keep` is `clear`) was echoed straight back
-#: by `deepseek-flash`; the required `recall` half makes the model answer from
-#: the current message instead of copying.  The rules are here and not in the
-#: template for `LIVE_REPLY`'s reason: the schema is what the model fills, and
-#: the model's own call never sees a template.
-SCREEN_REPLY: dict[str, Any] = RECALL_REPLY
+#: and may leave a first-kept turn out.  **No `action` word and no `recall`
+#: half**: the complete context carries the first decision's own
+#: `_context_rebuild` call, whose `{"keep": {"action": "clear"}, …}` a provider
+#: that copies an argument shape from history (`deepseek-flash`) echoed back;
+#: without `clear`/`keep` shorthands every answer must name its turn ids, so
+#: the historical object is not a legal reply and can only fail as unreadable.
+#: The rules are here and not in the template for `LIVE_REPLY`'s reason: the
+#: schema is what the model fills, and the model's own call never sees a
+#: template.
+SCREEN_REPLY: dict[str, Any] = {
+    "type": "object",
+    "description": (
+        "The final keep for the turn running. The conversation above is the "
+        "complete context assembled for the turn: the turns kept from the "
+        "conversation in hand and earlier turns recalled from the turn log, in "
+        "time order. Your answer is the context the turn runs on — name every "
+        "turn to keep; a turn not named is left out. Keep only the turns the "
+        "current work truly needs — a turn merely about the same project, about "
+        "the same files, or topically near is left out."
+    ),
+    "additionalProperties": False,
+    "required": ["keep"],
+    "properties": {
+        "keep": {
+            "type": "object",
+            "description": "The turns to keep.",
+            "additionalProperties": False,
+            "required": ["turn_ids"],
+            "properties": {
+                "turn_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": (
+                        "The turns to keep, from the complete context shown — "
+                        "the turns kept in hand and the recalled turns alike — "
+                        'by the id each turn\'s `[TURN:{"turn_id": …}]` '
+                        "footnote carries. Name every turn to keep; a turn not "
+                        "named is left out. A follow-up keeps the turn it "
+                        "continues, even when the input brings a new word. An "
+                        "empty array keeps none of them. A JSON array of "
+                        "integers — for example [14, 15] — never a string "
+                        "containing one."
+                    ),
+                }
+            },
+        }
+    },
+}
 
 #: The two ends a period can be read from.  Anything else is a reply this build
 #: does not understand, and an unread reply is one it does not act on.
@@ -784,37 +823,52 @@ def parse_live(text: str) -> tuple[list[str] | None, str]:
     return normalise_mids(ids), ""
 
 
-def parse_screen(text: str) -> tuple[str | list[int] | None, str]:
-    """One recall-screen reply, as the second keep — or why not.
+def parse_screen(text: str) -> tuple[list[int] | None, str]:
+    """One recall-screen reply, as the list of turn ids to keep — or why not.
 
-    The reply carries `RECALL_REPLY`'s fields — the same `keep` object as the
-    first decision — and only `keep` is read; the required `recall` half is
-    filled by the model and ignored here.  It is parsed by the same
-    `rebuild_selection` as the first decision: `"keep"` is every turn shown,
-    `"clear"` is none of them, a list of ids is those, and `(None, reason)` is a
-    reply this build cannot read.  Whether a named id is in the shown context
-    is the caller's to check — this module never sees the context — so a
-    well-formed id outside it is left for the caller to drop.
+    `keep` is one object holding `turn_ids`, a JSON array of turn ids from the
+    complete context shown: every turn to keep is named, a turn not named is
+    left out, and `[]` keeps none of them.  **Only the ids are accepted** — no
+    action word (`clear`/`keep`) and no `recall` half: the historical
+    `_context_rebuild` reply is that other shape, and a screen schema the model
+    could copy from it was echoed back as a clear.  `(None, reason)` with a
+    reason is a reply this build cannot read.  Whether a named id is in the
+    shown context is the caller's to check — this module never sees the
+    context — so a well-formed id outside it is left for the caller to drop.
     """
     raw, reason = _one_object(text)
     if raw is None:
         return None, reason
-    unknown = set(raw) - {"keep", "recall"}
+    unknown = set(raw) - {"keep"}
     if unknown:
         names = ", ".join(
             sorted(json.dumps(name, ensure_ascii=False) for name in unknown)
         )
-        return (
-            None,
-            f'only "keep" and "recall" are read, and the reply also held {names}',
-        )
+        return None, f'only "keep" is read, and the reply also held {names}'
     if "keep" not in raw:
         return None, 'the screen reply has no "keep" field'
-    try:
-        selection = rebuild_selection(raw.get("keep"), {})
-    except ValueError as exc:
-        return None, str(exc)
-    return selection["context"], ""
+    keep = raw.get("keep")
+    if not isinstance(keep, dict):
+        return None, '"keep" is one object holding `turn_ids`'
+    extra = set(keep) - {"turn_ids"}
+    if extra:
+        names = ", ".join(
+            sorted(json.dumps(name, ensure_ascii=False) for name in extra)
+        )
+        return None, f'`keep` holds only "turn_ids", the reply also held {names}'
+    turn_ids = keep.get("turn_ids")
+    if not isinstance(turn_ids, list):
+        return (
+            None,
+            '"keep.turn_ids" is a JSON array of whole-number turn ids — '
+            "[14, 15] — never a string containing one; [] keeps none",
+        )
+    if not all(_is_id(item) for item in turn_ids):
+        return (
+            None,
+            '"keep.turn_ids" is a JSON array of whole-number turn ids — [14, 15]',
+        )
+    return normalise_ids(turn_ids), ""
 
 
 def union(base: Sequence[int], recalled: Sequence[int]) -> list[int]:
