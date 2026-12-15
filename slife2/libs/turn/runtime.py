@@ -168,6 +168,11 @@ class Rebuilt:
     #: `"unfetchable"`.  `""` on a changed answer.  The report names it so four
     #: different facts are not one "unchanged" sentence.
     reason: str = ""
+    #: Why the recall screen could not judge (`"failed"` / `"unreadable"`), or
+    #: `""` when it ran or there was nothing to screen.  Carried on the answer
+    #: like `rerank`: a screen that fell back to the recalled candidates is a
+    #: fact the report names, not one it silently absorbs.
+    screen: str = ""
 
 
 @dataclass(frozen=True)
@@ -440,6 +445,7 @@ def _rebuild_answer(
         recalled=rebuilt.recalled,
         rerank=rebuilt.rerank,
         fitted=rebuilt.fitted,
+        screen=rebuilt.screen,
         tokens=tokens,
     )
 
@@ -1047,6 +1053,11 @@ class TurnRuntime:
             raise unreadable(
                 "the context store", "report which no-op it chose", payload
             )
+        screen = payload.get("screen", "")
+        if not isinstance(screen, str):
+            raise unreadable(
+                "the context store", "report the recall screen's status", payload
+            )
         return Rebuilt(
             messages=rebuilt,
             turn_ids=rebuilt_ids,
@@ -1060,6 +1071,7 @@ class TurnRuntime:
             decision=decision,
             fitted=fitted,
             reason=reason,
+            screen=screen,
         )
 
     # ── the turn's own compaction ────────────────────────────────────────

@@ -1093,9 +1093,10 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
                 leaving every hop anonymous.
             subagent: Which of that agent's conversations, empty for its own.
             kind: What sort of call this is — `turn` for the loop's own model
-                calls, `decision` for the recall decision, and `compactor` for
-                the live-view selector.  The last two are the calls that reach
-                this server outside the loop's backend.  Nothing is keyed on it;
+                calls, `decision` for the recall decision, `compactor` for the
+                live-view selector, and `screen` for the recall screen.  The
+                last three are the calls that reach this server outside the
+                loop's backend.  Nothing is keyed on it;
                 it is the word the usage line is read by, because they are
                 separate prompt lineages and a cache-hit ratio that averaged
                 them could not say which one was missing.

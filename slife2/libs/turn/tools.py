@@ -308,6 +308,27 @@ CONTEXT_REBUILD_TEXT = (
     "tool's error, with its reason."
 )
 
+#: The recall screen's forced tool: **not a tool of the agent's turn.**  It is
+#: not declared in the tool list the agent runs with and the agent never calls
+#: it; the decision model sees its name, description and schema only in the
+#: screen call's forced tool spec, as the provider's forced choice requires.
+#: It is the internal structured call `_context_rebuild` makes after the recall
+#: funnel — the second keep over the complete context (the turns kept in hand
+#: and the recalled ones, in time order), answering the same `keep` field as
+#: the first decision; that keep is authoritative.  Its call is consumed inside
+#: the context plugin (nothing is written into the conversation), so it needs
+#: no audience mark, no place in the agent's list and no pair; the name,
+#: description and schema exist to make the provider's forced call structured.
+RECALL_SCREEN = "_recall_screen"
+
+#: The description of the recall screen's forced call; the field rules are the
+#: schema's (`slife2.libs.turn.context.SCREEN_REPLY`).
+RECALL_SCREEN_TEXT = (
+    "Keep the turns the current work truly needs from the complete context — "
+    "the turns kept in hand and the recalled ones, in time order. The answer "
+    "is the final keep: a turn it does not name is left out."
+)
+
 #: The model's own read of how full its view is, and the threshold it will be
 #: compacted at.  **A read, not a decision tool**: nothing calls it but the
 #: model, it has no automatic pass, and its answer writes nothing.  The figure
