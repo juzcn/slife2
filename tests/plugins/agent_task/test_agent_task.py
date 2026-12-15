@@ -130,7 +130,7 @@ class DecisionModel:
     rather than assumed, and the two are the same fact.
     """
 
-    answer: str = '{"keep": {"action": "keep"}, "recall": {}}'
+    answer: str = ""
     calls: list[Any] = field(default_factory=list)
 
     async def __call__(
@@ -143,7 +143,25 @@ class DecisionModel:
         usage: str = "",
     ) -> str:
         self.calls.append(messages)
-        return self.answer
+        if self.answer:
+            return self.answer
+        ids: list[int] = []
+        for message in messages:
+            content = (
+                message.get("content")
+                if isinstance(message, dict)
+                else getattr(message, "content", "")
+            )
+            if not isinstance(content, str):
+                continue
+            for match in re.finditer(r"\[TURN:(\{[^}]*\})", content):
+                try:
+                    found = int(json.loads(match.group(1))["turn_id"])
+                except (ValueError, KeyError, json.JSONDecodeError):
+                    continue
+                if found not in ids:
+                    ids.append(found)
+        return json.dumps({"keep": {"turn_ids": ids}, "recall": {}})
 
 
 @dataclass
@@ -1139,7 +1157,7 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
             await gate.wait()
             return keep_one
         second_in.set()
-        return '{"keep": {"action": "clear"}, "recall": {}}'
+        return '{"keep": {"turn_ids": []}, "recall": {}}'
 
     async with Client(
         build_context(default_config(), embedder=StubEmbedder(), ask=deciding)
@@ -1162,9 +1180,7 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
                 )
                 ids.append(stored.data["turn_id"])
         # The first task's own decision keeps one of the two turns.
-        keep_one = json.dumps(
-            {"keep": {"action": "ids", "turn_ids": [ids[0]]}, "recall": {}}
-        )
+        keep_one = json.dumps({"keep": {"turn_ids": [ids[0]]}, "recall": {}})
 
         built = build(
             text_turn("one answered"),

@@ -147,7 +147,7 @@ class Replies:
         return (
             self.replies.pop(0)
             if self.replies
-            else '{"keep": {"action": "keep"}, "recall": {}}'
+            else '{"keep": {"turn_ids": []}, "recall": {}}'
         )
 
 
@@ -1132,7 +1132,7 @@ async def test_the_rebuild_uses_the_callers_homes_config(
 
     async def capture(config, *args, **kwargs) -> str:
         seen.append(config)
-        return '{"keep": {"action": "keep"}, "recall": {}}'
+        return '{"keep": {"turn_ids": [1]}, "recall": {}}'
 
     monkeypatch.setattr(context_server, "_ask_model", capture)
     mine, callers = default_config(), default_config()
@@ -1140,7 +1140,7 @@ async def test_the_rebuild_uses_the_callers_homes_config(
 
     async with Client(server) as client:
         await _seed(client, "jack", ("one", "1"))
-        await _rebuild(client, '{"keep": {"action": "keep"}, "recall": {}}')
+        await _rebuild(client, '{"keep": {"turn_ids": [1]}, "recall": {}}')
 
     assert seen, "the rebuild asked the model"
     assert seen[0] is callers, "and asked with the caller's config"
@@ -1163,9 +1163,7 @@ async def test_the_recall_policy_comes_from_the_callers_home() -> None:
         mine,
         embedder=RerankingEmbedder(),
         source=lambda: callers,
-        ask=Replies(
-            '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
-        ),
+        ask=Replies('{"keep": {"turn_ids": []}, "recall": {"sentences": ["trump"]}}'),
         screen=Screen(),
     )
 
@@ -1219,7 +1217,7 @@ async def test_the_recall_budget_is_the_headroom_below_the_ceiling() -> None:
         build_server(
             config,
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "keep"}, "recall": {"query": "trump"}}'),
+            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump"}}'),
             screen=Screen(),
         )
     ) as client:
@@ -1247,7 +1245,7 @@ async def test_a_context_over_the_ceiling_is_fitted_and_the_recall_spends_it() -
         build_server(
             config,
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "keep"}, "recall": {"query": "trump"}}'),
+            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump"}}'),
             screen=Screen(),
         )
     ) as client:
@@ -1277,7 +1275,7 @@ async def test_a_kept_context_over_the_budget_is_fitted_and_published() -> None:
         build_server(
             config,
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "keep"}, "recall": {}}'),
+            ask=Replies('{"keep": {"turn_ids": [1, 2]}, "recall": {}}'),
         )
     ) as client:
         ids = await _seed(client, "jack", ("word " * 1200, "1"), ("trump " * 10, "2"))
@@ -1303,7 +1301,7 @@ async def test_a_keep_list_is_fitted_in_time_order_not_the_models_array_order() 
     config = _config_with_window(1000)
     # The store is fresh for this test, so the two seeds are turns 1 and 2; the
     # decision names them newest-first.
-    reply = '{"keep": {"action": "ids", "turn_ids": [2, 1]}, "recall": {}}'
+    reply = '{"keep": {"turn_ids": [2, 1]}, "recall": {}}'
 
     async with Client(
         build_server(config, embedder=EMBEDDER, ask=Replies(reply))
@@ -1335,7 +1333,7 @@ async def test_a_candidate_below_the_rerank_floor_is_not_recalled() -> None:
             config,
             embedder=reranker,
             ask=Replies(
-                '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
+                '{"keep": {"turn_ids": []}, "recall": {"sentences": ["trump"]}}'
             ),
             screen=Screen(),
         )
@@ -1366,7 +1364,7 @@ async def test_a_failing_reranker_keeps_the_fused_order() -> None:
             config,
             embedder=reranker,
             ask=Replies(
-                '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
+                '{"keep": {"turn_ids": []}, "recall": {"sentences": ["trump"]}}'
             ),
             screen=Screen(),
         )
@@ -1395,7 +1393,7 @@ async def test_the_shipped_rerank_floor_drops_a_keyword_incidental() -> None:
             default_config(),
             embedder=reranker,
             ask=Replies(
-                '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
+                '{"keep": {"turn_ids": []}, "recall": {"sentences": ["trump"]}}'
             ),
             screen=Screen(),
         )
@@ -1421,7 +1419,7 @@ async def test_a_recall_has_no_count_cap() -> None:
             default_config(),
             embedder=EMBEDDER,
             ask=Replies(
-                '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
+                '{"keep": {"turn_ids": []}, "recall": {"sentences": ["trump"]}}'
             ),
             screen=Screen(),
         )
@@ -1451,7 +1449,7 @@ async def test_the_similarity_floor_drops_a_diluted_candidate() -> None:
         build_server(
             config,
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "clear"}, "recall": {"query": "trump"}}'),
+            ask=Replies('{"keep": {"turn_ids": []}, "recall": {"query": "trump"}}'),
             screen=Screen(),
         )
     ) as client:
@@ -1518,7 +1516,7 @@ async def test_a_provider_without_a_cross_encoder_reports_it_in_the_answer() -> 
             default_config(),
             embedder=EMBEDDER,
             ask=Replies(
-                '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
+                '{"keep": {"turn_ids": []}, "recall": {"sentences": ["trump"]}}'
             ),
             screen=Screen(),
         )
@@ -1543,9 +1541,7 @@ def _kept_with_opening() -> list[dict[str, Any]]:
     ]
 
 
-_FIRST_KEEP = (
-    '{"keep": {"action": "ids", "turn_ids": [1]}, "recall": {"sentences": ["trump"]}}'
-)
+_FIRST_KEEP = '{"keep": {"turn_ids": [1]}, "recall": {"sentences": ["trump"]}}'
 
 
 @pytest.mark.asyncio
@@ -1825,7 +1821,7 @@ async def test_a_decision_to_keep_everything_rebuilds_nothing() -> None:
         build_server(
             default_config(),
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "keep"}, "recall": {}}'),
+            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
         )
     ) as client:
         await _seed(client, "jack", ("one", "1"))
@@ -1858,7 +1854,7 @@ async def test_a_recall_that_finds_nothing_says_which_no_op_it_was() -> None:
     recall ran rather than leave the model to read silence as a refusal.
     """
     hold = [SYSTEM, {"role": "user", "content": "工具"}]
-    reply = '{"keep": {"action": "keep"}, "recall": {"sentences": ["计算"]}}'
+    reply = '{"keep": {"turn_ids": [1]}, "recall": {"sentences": ["计算"]}}'
     screened = Screen()
 
     async with Client(
@@ -1944,7 +1940,7 @@ async def test_a_keep_list_that_names_no_known_turn_is_a_tool_error() -> None:
         build_server(
             default_config(),
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "ids", "turn_ids": [99]}, "recall": {}}'),
+            ask=Replies('{"keep": {"turn_ids": [99]}, "recall": {}}'),
         )
     ) as client:
         ids = await _seed(client, "jack", ("one", "1"), ("two", "2"))
@@ -2014,7 +2010,7 @@ async def test_a_clear_empties_the_context_and_is_published() -> None:
         build_server(
             default_config(),
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "clear"}, "recall": {}}'),
+            ask=Replies('{"keep": {"turn_ids": []}, "recall": {}}'),
         )
     ) as client:
         await _seed(client, "jack", ("one", "1"), ("two", "2"))
@@ -2049,9 +2045,7 @@ async def test_a_keep_list_intersects_with_what_is_in_hand() -> None:
         build_server(
             default_config(),
             embedder=EMBEDDER,
-            ask=Replies(
-                '{"keep": {"action": "ids", "turn_ids": [2, 99]}, "recall": {}}'
-            ),
+            ask=Replies('{"keep": {"turn_ids": [2, 99]}, "recall": {}}'),
         )
     ) as client:
         await _seed(client, "jack", ("one", "1"), ("two", "2"))
@@ -2087,7 +2081,7 @@ async def test_a_recall_adds_to_what_was_kept() -> None:
             default_config(),
             embedder=EMBEDDER,
             ask=Replies(
-                '{"keep": {"action": "keep"}, "recall": {"query": "the very first"}}'
+                '{"keep": {"turn_ids": [2]}, "recall": {"query": "the very first"}}'
             ),
             screen=Screen(),
         )
@@ -2125,7 +2119,7 @@ async def test_a_recall_does_not_bring_back_a_turn_already_kept() -> None:
     config = _config_with_window(1000)
     kept = "工具 工具 " + "word " * 240
     wanted = "工具 trump " + "word " * 280
-    reply = '{"keep": {"action": "ids", "turn_ids": [1]}, "recall": {"query": "工具"}}'
+    reply = '{"keep": {"turn_ids": [1]}, "recall": {"query": "工具"}}'
 
     async with Client(
         build_server(config, embedder=EMBEDDER, ask=Replies(reply), screen=Screen())
@@ -2163,7 +2157,7 @@ async def test_a_recall_does_not_bring_back_a_turn_the_decision_dropped() -> Non
     would overturn the decision it was made in.  The turn outside the
     conversation is still recalled — that is what the recall is for.
     """
-    reply = '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
+    reply = '{"keep": {"turn_ids": []}, "recall": {"sentences": ["trump"]}}'
 
     async with Client(
         build_server(
@@ -2195,7 +2189,7 @@ async def test_a_sentence_recall_reads_the_decisions_sentences() -> None:
     There is no separate input to add: the decision model read the conversation,
     and a sentence it wrote is the subject it chose to ask the log for.
     """
-    reply = '{"keep": {"action": "clear"}, "recall": {"sentences": ["trump"]}}'
+    reply = '{"keep": {"turn_ids": []}, "recall": {"sentences": ["trump"]}}'
 
     async with Client(
         build_server(
@@ -2223,7 +2217,7 @@ async def test_a_keyword_recall_keeps_the_query_as_its_one_meaning_question() ->
     A query is already the meaning fallback; the keyword phrase is the
     deliberate question, and the decision's sentences would be a second one.
     """
-    reply = '{"keep": {"action": "clear"}, "recall": {"query": "trump"}}'
+    reply = '{"keep": {"turn_ids": []}, "recall": {"query": "trump"}}'
 
     async with Client(
         build_server(
@@ -2247,7 +2241,7 @@ async def test_a_keyword_recall_keeps_the_query_as_its_one_meaning_question() ->
 @pytest.mark.asyncio
 async def test_a_period_recall_is_not_narrowed_by_the_input() -> None:
     """A period asks for a time, not a subject; the input does not filter it."""
-    reply = '{"keep": {"action": "clear"}, "recall": {"since": "yesterday"}}'
+    reply = '{"keep": {"turn_ids": []}, "recall": {"since": "yesterday"}}'
 
     async with Client(
         build_server(
@@ -2277,7 +2271,7 @@ async def test_a_recall_runs_on_a_sentence_when_the_query_has_no_term() -> None:
     have run as a period recall.  A sentence is a question of its own, so only
     the unusable words are dropped and the meaning half is answered.
     """
-    reply = '{"keep": {"action": "keep"}, "recall": {"query": "***", "sentences": ["the very first thing"]}}'
+    reply = '{"keep": {"turn_ids": [2]}, "recall": {"query": "***", "sentences": ["the very first thing"]}}'
 
     async with Client(
         build_server(
@@ -2328,7 +2322,7 @@ async def test_a_context_list_that_cannot_be_written_fails_the_rebuild(
         build_server(
             default_config(),
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "clear"}, "recall": {}}'),
+            ask=Replies('{"keep": {"turn_ids": []}, "recall": {}}'),
         )
     ) as client:
         ids = await _seed(client, "jack", ("one", "1"))
@@ -2365,7 +2359,7 @@ async def test_a_private_rebuild_decides_without_moving_the_conversation() -> No
     ) -> str:
         parked.set()
         await release.wait()
-        return '{"keep": {"action": "clear"}, "recall": {}}'
+        return '{"keep": {"turn_ids": []}, "recall": {}}'
 
     async with Client(
         build_server(default_config(), embedder=EMBEDDER, ask=deciding)
@@ -2416,7 +2410,7 @@ async def test_a_recall_query_with_no_term_is_dropped_rather_than_widened() -> N
     """
     hold = [SYSTEM, {"role": "user", "content": "two"}]
     reply = (
-        '{"keep": {"action": "keep"}, "recall": {"query": "***", "anchor": "oldest"}}'
+        '{"keep": {"turn_ids": [2]}, "recall": {"query": "***", "anchor": "oldest"}}'
     )
     screened = Screen()
 
@@ -2459,7 +2453,7 @@ async def test_a_model_the_config_cannot_resolve_is_loud_rather_than_sized_by_co
         build_server(
             default_config(),
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "keep"}, "recall": {"query": "one"}}'),
+            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "one"}}'),
         )
     ) as client:
         await _seed(client, "jack", ("one", "1"))
@@ -2633,7 +2627,7 @@ async def test_the_decision_reads_the_conversation_as_it_runs(monkeypatch) -> No
                 ToolCall(
                     id="call_1",
                     name=CONTEXT_REBUILD,
-                    arguments={"keep": {"action": "keep"}, "recall": {}},
+                    arguments={"keep": {"turn_ids": [1]}, "recall": {}},
                 ),
             ),
             stop_reason="tool_calls",
@@ -2779,7 +2773,7 @@ async def test_a_recall_bound_the_grammar_does_not_know_is_a_tool_error() -> Non
     """
     hold = [SYSTEM, {"role": "user", "content": "one"}]
     reply = (
-        '{"keep": {"action": "clear"}, "recall": {"query": "one", "since": "whenever"}}'
+        '{"keep": {"turn_ids": []}, "recall": {"query": "one", "since": "whenever"}}'
     )
 
     async with Client(
@@ -2811,7 +2805,7 @@ async def test_the_carried_tail_survives_a_rebuild() -> None:
         build_server(
             default_config(),
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"action": "clear"}, "recall": {}}'),
+            ask=Replies('{"keep": {"turn_ids": []}, "recall": {}}'),
         )
     ) as client:
         await _seed(client, "jack", ("one", "1"))
@@ -3197,9 +3191,9 @@ async def test_the_ways_a_rebuild_can_fail_and_change_nothing_are_logged_apart(
     # keep-list naming a turn the store does not have.
     replies = Replies(
         "I could not decide.",
-        '{"keep": {"action": "keep"}, "recall": {}}',
-        '{"keep": {"action": "ids", "turn_ids": [1]}, "recall": {}}',
-        '{"keep": {"action": "ids", "turn_ids": [99]}, "recall": {}}',
+        '{"keep": {"turn_ids": [1]}, "recall": {}}',
+        '{"keep": {"turn_ids": [1]}, "recall": {}}',
+        '{"keep": {"turn_ids": [99]}, "recall": {}}',
     )
     answers = []
     async with Client(
@@ -3242,7 +3236,6 @@ async def test_the_ways_a_rebuild_can_fail_and_change_nothing_are_logged_apart(
     assert any(line.startswith("recall_decision_unreadable") for line in said), (
         "the failure is named, on the one ask the decision call makes"
     )
-    assert "recall_not_needed reason=context_sufficient" in said
     assert "recall_not_needed reason=context_unchanged" in said
     # A selection that names a row the store does not have is the tool's error,
     # and the sentence names the id and the repair.  The failure is raised where
@@ -3250,7 +3243,6 @@ async def test_the_ways_a_rebuild_can_fail_and_change_nothing_are_logged_apart(
     assert "99" in str(missing.value) and "repair" in str(missing.value)
     # The fields the outcome cannot report.  The unreadable reply has no
     # `recall_decided` line at all; the other three say what they were.
-    assert "recall_decided keep=keep recall=none" in said
     assert "recall_decided keep=1 recall=none" in said
     assert "recall_decided keep=99 recall=none" in said
     assert len([line for line in said if line.startswith("recall_decided")]) == 3, (
@@ -3276,7 +3268,7 @@ async def test_the_decisions_fields_are_logged(caplog) -> None:
     looking at the protocol.
     """
     caplog.set_level(logging.DEBUG, logger=CONTEXT_LOGGER)
-    reply = '{"keep": {"action": "clear"}, "recall": {"sentences": ["the code review prompt"]}}'
+    reply = '{"keep": {"turn_ids": []}, "recall": {"sentences": ["the code review prompt"]}}'
 
     async with Client(
         build_server(default_config(), embedder=EMBEDDER, ask=Replies(reply))

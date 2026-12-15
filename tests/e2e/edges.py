@@ -130,7 +130,7 @@ class ChatAnswer:
 
 
 def decision(
-    arguments: str = '{"keep": {"action": "keep"}, "recall": {}}',
+    arguments: str = '{"keep": {"turn_ids": []}, "recall": {}}',
 ) -> ChatAnswer:
     """The context decision's forced tool call; the default keeps the context.
 

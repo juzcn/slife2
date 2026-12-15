@@ -2812,9 +2812,9 @@ class AgentCore:
         estimate of the context this turn runs on from here.
 
         **`keep` and `recall` are the two halves of the decision, and both are
-        required.** `keep.action` is `"keep"` (every turn in hand), `"clear"`
-        (none of them), or `"ids"` (exactly `keep.turn_ids`); `recall` is the
-        query condition for the turn log, and `{}` is no recall.  The model's
+        required.** `keep` is one object holding an explicit `turn_ids` list of
+        whole-number turn ids (`[]` keeps none — no action word exists); `recall`
+        is the query condition for the turn log, and `{}` is no recall.  The model's
         own call passes both; the harness's automatic call carries the selection
         its decision model returned.  A call missing either is refused — the
         decision model is asked by the harness before the call, never by an

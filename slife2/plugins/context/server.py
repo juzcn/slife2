@@ -1544,7 +1544,7 @@ def build_server(
 
         One model call decides: which of the turns in hand to keep, and what to
         recall from the turn log.  The two are joined by id and never reconciled,
-        so an empty recall is harmless and only an explicit `"clear"` empties the
+        so an empty recall is harmless and only an explicit empty keep-list empties the
         context (`slife2.libs.turn.context` is where that is argued).  Every
         turn in hand is excluded from the recall: the decision model read all of
         them, so a turn it dropped from the keep-list was dropped deliberately,

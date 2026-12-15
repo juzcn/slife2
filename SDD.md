@@ -1029,8 +1029,9 @@ candidates — `_recall_screen` (`SCREEN_REPLY`), under `kind=screen`: the
 complete context — the turns kept in hand and the recalled turns together, full
 turns in time order — is the message list, and `SCREEN_REPLY` asks for an
 explicit `keep.turn_ids` list (`[]` keeps none), with no action word
-(`clear`/`keep`) and no `recall` half: the complete context carries the first
-decision's own `_context_rebuild` `{"keep": {"action": "clear"}, …}` call, which
+(`clear`/`keep`) and no `recall` half: a historical `_context_rebuild` call of
+the old shape `{"keep": {"action": "clear"}, …}` can sit in the complete
+context, which
 `deepseek-flash` echoed back when the screen reply could be satisfied by that
 shape, and forcing every answer to name its turn ids makes the historical
 object illegal rather than copyable. That keep is authoritative, and the call
@@ -1147,8 +1148,8 @@ Each turn, the context plugin answers one question: what will this turn run on?
    `decide` for the selection and calls the tool with it — and whenever the
    model calls it with `keep`/`recall` of its own. The decision reads the
    conversation, the turn's own message already in it, and answers two required
-   halves for the current work: `keep` (`keep`, `clear`, or exactly `turn_ids`)
-   and `recall` (the query for earlier turns). Their union is the context. The
+   halves for the current work: `keep` (the explicit `turn_ids` list to keep,
+   `[]` for none) and `recall` (the query for earlier turns). Their union is the context. The
    turn running has no id and is carried verbatim. The decision sees the last
    call's size against the conversation's window through `context_usage`.
 
@@ -1156,8 +1157,8 @@ A follow-up usually names its subject through the turns above it, so the whole
 conversation is the input; there is no separate input argument. A finished
 subject is not kept for a new one; a follow-up keeps the turns it continues;
 `recall: {}` says nothing outside them is needed. The no-change answer —
-`"keep"` with `{}` — rebuilds nothing and is right only when every turn in hand
-serves the current work.
+every turn in hand named in `keep.turn_ids` with `recall: {}` — rebuilds
+nothing and is right only when every turn in hand serves the current work.
 
 The automatic path is a forced `_context_rebuild` call under §5.3's contract.
 The conversation is the input as the turn runs it, **minus the harness failure
@@ -1185,11 +1186,10 @@ Rules:
   and the view's own `estimated message tokens ~N (P%)`. A selection that cannot
   be applied is the tool's error.
 - **Kept and recalled turns are joined by id, in time order, never reconciled.**
-  `normalise_ids` collapses duplicates to their first position. **A keep-list
-  naming no turn in hand is not a clear**: the explicit clear is
-  `keep.action: "clear"` (an empty list for the internal parser;
-  `keep.action: "ids"` requires a non-empty `turn_ids`). A selection with no
-  known turn to keep is the tool's error; the context stays.
+  `normalise_ids` collapses duplicates to their first position. **The explicit
+  clear is `keep.turn_ids: []`** (no action word exists); a non-empty keep-list
+  naming no turn in hand is the tool's error, not a clear, and the context
+  stays.
 - **A question has two spellings.** `sentences` are read by meaning, one
   question per entry; `query` is the words the keyword leg requires and the
   meaning fallback. A later sentence can only add a turn or raise one. The

@@ -96,20 +96,17 @@ def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
     assert "a new subject" in schema
     assert "a follow-up whose subject is no longer in hand" in schema
     assert "the turn running has no turn id and is never named" in schema
-    assert "Name only turns in hand" in schema
-    assert "non-empty JSON array of integers" in schema
+    assert "Name only turns shown" in schema
+    assert "A JSON array of integers" in schema
     assert "a string containing one" in schema
-    assert "no longer in hand" in schema
-    assert "read for that action only" in schema
+    assert "non-empty list naming none of the shown turns is refused" in schema
+    assert "An empty array keeps none of them" in schema
     assert "empty object" in schema
     assert RECALL_REPLY["required"] == ["keep", "recall"]
     assert set(RECALL_REPLY["properties"]) == {"keep", "recall"}
-    assert RECALL_REPLY["properties"]["keep"]["required"] == ["action"]
-    assert RECALL_REPLY["properties"]["keep"]["properties"]["action"]["enum"] == [
-        "ids",
-        "clear",
-        "keep",
-    ]
+    keep_schema = RECALL_REPLY["properties"]["keep"]
+    assert keep_schema["required"] == ["turn_ids"]
+    assert set(keep_schema["properties"]) == {"turn_ids"}
     assert "empty object" in RECALL_REPLY["properties"]["recall"]["description"]
 
     # **No rule is restated in either prompt.**  A sentence that governs the
@@ -123,49 +120,52 @@ def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
 def test_the_paired_rebuild_arguments_map_to_the_internal_selection() -> None:
     """`keep` + `recall` is the model-facing shape; `context` is the inner one.
 
-    One mapping, used by both servers and by the tool's own checks: the action
-    names keep/clear, ids are the third action and are deduplicated in their
-    first order, and an unknown action, an ids answer with no ids, or a missing
-    half is a refusal the tool reports.
+    One mapping, used by both servers and by the tool's own checks: `keep` is
+    only an explicit `turn_ids` list (`[]` keeps none, duplicates collapse in
+    first order); an action word (`clear`/`keep`/`ids`), a missing `turn_ids`,
+    an unknown key in `keep`, or a missing half is a refusal the tool reports.
     """
     from slife2.libs.turn.context import rebuild_selection
 
-    assert rebuild_selection({"action": "keep"}, {}) == {
-        "context": "keep",
-        "recall": {},
-    }
-    assert rebuild_selection({"action": "clear"}, {}) == {
-        "context": "clear",
-        "recall": {},
-    }
-    assert rebuild_selection({"action": "ids", "turn_ids": [3, 1, 3]}, {}) == {
+    assert rebuild_selection({"turn_ids": [3, 1, 3]}, {}) == {
         "context": [3, 1],
         "recall": {},
     }
-    assert rebuild_selection({"action": "keep"}, {"sentences": ["x"]}) == {
-        "context": "keep",
+    assert rebuild_selection({"turn_ids": []}, {}) == {
+        "context": [],
+        "recall": {},
+    }
+    assert rebuild_selection({"turn_ids": [1]}, {"sentences": ["x"]}) == {
+        "context": [1],
         "recall": {"sentences": ["x"]},
     }
-    for bad in (None, "", "keep", [], {}, {"action": ""}, {"action": "all"}):
+    for bad in (
+        None,
+        "",
+        "keep",
+        [],
+        {},
+        {"turn_ids": "1"},
+        {"action": "keep"},
+        {"action": "clear"},
+        {"action": "ids", "turn_ids": [1]},
+        {"turn_ids": [1], "extra": 1},
+    ):
         with pytest.raises(ValueError):
             rebuild_selection(bad, {})
     with pytest.raises(ValueError):
-        rebuild_selection({"action": "ids"}, {})
+        rebuild_selection({"turn_ids": [True]}, {})
     with pytest.raises(ValueError):
-        rebuild_selection({"action": "ids", "turn_ids": []}, {})
-    with pytest.raises(ValueError):
-        rebuild_selection({"action": "ids", "turn_ids": [True]}, {})
-    with pytest.raises(ValueError):
-        rebuild_selection({"action": "ids", "turn_ids": [1.5]}, {})
+        rebuild_selection({"turn_ids": [1.5]}, {})
     # A numeric string is the same id written by another encoder (`_is_id`).
-    assert rebuild_selection({"action": "ids", "turn_ids": ["3"]}, {}) == {
+    assert rebuild_selection({"turn_ids": ["3"]}, {}) == {
         "context": [3],
         "recall": {},
     }
     with pytest.raises(ValueError):
-        rebuild_selection({"action": "keep"}, None)
+        rebuild_selection({"turn_ids": [1]}, None)
     with pytest.raises(ValueError):
-        rebuild_selection({"action": "keep"}, "not one object")
+        rebuild_selection({"turn_ids": [1]}, "not one object")
     # A failure the harness carried into the call is its own words, not a
     # parser's paraphrase: the agent reads why the decision did not happen.
     with pytest.raises(ValueError, match="the decision model did not answer"):
@@ -374,14 +374,14 @@ def test_both_decision_replies_are_read_by_the_same_json_reader() -> None:
 
 
 def test_the_recall_screen_answers_only_an_explicit_turn_id_list() -> None:
-    """**The second keep names its turn ids — no action word, no recall half.**
+    """**Both rebuild keeps name their turn ids — no action word, no recall.**
 
-    `SCREEN_REPLY` asks for `keep.turn_ids` only (`[]` keeps none).  The
-    complete context carries the first decision's own `_context_rebuild` call
-    whose `{"keep": {"action": "clear"}, …}` shape `deepseek-flash` echoed
-    back when the screen could answer with an action object; with only turn
-    ids legal, that object cannot be copied.  The template carries the guard,
-    the one-call contract and what the context is.
+    `SCREEN_REPLY` uses the first decision's same `_KEEP` (`keep.turn_ids`
+    only, `[]` keeps none), with no `recall` half.  The complete context
+    carries the first decision's own `_context_rebuild` call; with no
+    `clear`/`keep` action the historical object is not a legal reply that a
+    provider copying an argument shape can echo back.  The template carries the
+    guard, the one-call contract and what the context is.
     """
     text = " ".join(instruction(tool=RECALL_SCREEN).split())
     intent = " ".join(RECALL_SCREEN_TEXT.split())
@@ -399,13 +399,13 @@ def test_the_recall_screen_answers_only_an_explicit_turn_id_list() -> None:
     assert SCREEN_REPLY["required"] == ["keep"]
     assert set(SCREEN_REPLY["properties"]) == {"keep"}
     keep = SCREEN_REPLY["properties"]["keep"]
+    assert keep is RECALL_REPLY["properties"]["keep"]
     assert keep["required"] == ["turn_ids"]
     assert set(keep["properties"]) == {"turn_ids"}
     ids = keep["properties"]["turn_ids"]
     assert ids["type"] == "array"
     assert ids["items"] == {"type": "integer"}
-    assert "the turns kept in hand and the recalled turns alike" in ids["description"]
-    assert "An empty array keeps none" in ids["description"]
+    assert "An empty array keeps none of them" in ids["description"]
     assert "final keep" in SCREEN_REPLY["description"]
     assert "topically near is left out" in SCREEN_REPLY["description"]
 
@@ -437,6 +437,7 @@ def test_a_screen_reply_is_a_plain_keep_list() -> None:
     assert parse_screen('{"keep": {"turn_ids": [true]}}')[0] is None
     assert parse_screen('{"keep": {"turn_ids": [1.5]}}')[0] is None
     assert parse_screen('{"keep": {"turn_ids": [1]}, "recall": {}}')[0] is None
+    assert parse_screen('{"keep": {"turn_ids": [1]}, "extra": 1}')[0] is None
 
 
 def test_a_selection_over_the_budget_keeps_its_newest_turns() -> None:

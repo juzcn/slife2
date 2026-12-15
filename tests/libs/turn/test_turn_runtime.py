@@ -894,14 +894,14 @@ async def test_a_decision_in_another_shape_is_a_failure_selection() -> None:
     runtime = wired(
         Store(
             decide={
-                "arguments": '{"keep": {"action": "keep"}, "recall": {}}',
+                "arguments": '{"keep": {"turn_ids": [7]}, "recall": {}}',
                 "decision": "",
             }
         )
     )
     assert await runtime.rebuild_arguments(
         IDENTITY, a_view(), REF.reference, prompt_window=1024
-    ) == {"keep": {"action": "keep"}, "recall": {}}
+    ) == {"keep": {"turn_ids": [7]}, "recall": {}}
 
 
 class Down(Store):
@@ -955,7 +955,7 @@ async def test_the_decision_does_not_read_a_harness_failure_pair() -> None:
     valid_call = ToolCall(
         id="_harness_context_rebuild_valid",
         name="_context_rebuild",
-        arguments={"keep": {"action": "keep"}, "recall": {}},
+        arguments={"keep": {"turn_ids": [1]}, "recall": {}},
     )
     messages = [
         Message(role="user", content="status?"),
@@ -970,7 +970,7 @@ async def test_the_decision_does_not_read_a_harness_failure_pair() -> None:
     ]
     store = Store(
         decide={
-            "arguments": '{"keep": {"action": "keep"}, "recall": {}}',
+            "arguments": '{"keep": {"turn_ids": [1]}, "recall": {}}',
             "decision": "",
         }
     )

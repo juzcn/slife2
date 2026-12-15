@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import operator
+import re
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
@@ -565,17 +567,33 @@ async def keep_the_context(
     call*; these tests take their addresses from the config, so a plugin built
     without it reaches whatever is listening on the model server's port — which,
     on a machine with the daemons up, is a real provider.  What the rebuild then
-    does is up to that model, and a clear action empties the list: the next turn
-    runs on its own message and nothing else, so a test asserting that the
+    does is up to that model, and an empty keep-list empties the context: the
+    next turn runs on its own message and nothing else, so a test asserting that the
     context survives fails for a reason that has nothing to do with the server
     under test.  Intermittent, because the answer is.
 
     The no-change answer and not a failure: "a decision that asks for exactly
     what is in hand rebuilds nothing at all" is the behaviour those tests are
-    written against.  `recall: {}` is answered as well as `keep`, because the
-    schema requires both halves.
+    written against.  `turn_ids` names every in-hand turn, because the schema
+    requires explicit ids and both halves.
     """
-    return '{"keep": {"action": "keep"}, "recall": {}}'
+    ids: list[int] = []
+    for message in messages:
+        content = (
+            message.get("content")
+            if isinstance(message, dict)
+            else getattr(message, "content", "")
+        )
+        if not isinstance(content, str):
+            continue
+        for match in re.finditer(r"\[TURN:(\{[^}]*\})", content):
+            try:
+                found = int(json.loads(match.group(1))["turn_id"])
+            except (ValueError, KeyError, json.JSONDecodeError):
+                continue
+            if found not in ids:
+                ids.append(found)
+    return json.dumps({"keep": {"turn_ids": ids}, "recall": {}})
 
 
 @dataclass
