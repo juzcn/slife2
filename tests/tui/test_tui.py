@@ -1770,6 +1770,68 @@ async def test_live_mode_hides_a_later_turns_compaction_of_an_earlier_turn() -> 
         await settle(pilot, app)
 
 
+async def test_switching_live_back_to_classic_restores_the_classic_transcript() -> None:
+    """**The classic transcript is kept, not replaced.**  A live rebuild drops
+    a turn and recalls another, and a compaction hides a message; switching to
+    classic shows the original classic history and the running turn whole, and
+    switching back to live re-applies the live view."""
+    recalled = stored(
+        Message(role="user", content="recalled question"),
+        Message(role="assistant", content="recalled answer"),
+        turn_id=9,
+    )
+    client = answering_with(*CONVERSATION)
+    gate = asyncio.Event()
+
+    async def run_turn(prompt, on_event, **kwargs):
+        client.turns = [CONVERSATION[1], recalled]
+        on_event(ContextRebuilt((2, 9)))
+        on_event(ViewCompacted(("2.0",)))
+        on_event(TextDelta("answer"))
+        await gate.wait()
+        return TurnReply("answer")
+
+    client.run_turn = run_turn  # type: ignore[method-assign]
+    app = window(client, display_mode="live")
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        reads = client.reads
+        await submit(pilot, "now")
+        assert await settled(pilot, lambda: client.reads > reads)
+        assert await settled(pilot, lambda: "recalled question" in shown(app))
+        text = shown(app)
+        assert "You> what is 6*7?" not in text
+        assert "You> and times two?" not in text
+        assert "jack> answer" in text
+
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        classic = shown(app)
+        assert "You> what is 6*7?" in classic, "the dropped turn is back"
+        assert "jack> it is 42" in classic
+        assert "You> and times two?" in classic, "the hidden message is back"
+        assert "recalled question" not in classic, "the live-only recall is gone"
+        assert "You> now" in classic
+        assert "jack> answer" in classic
+
+        reads = client.reads
+        await pilot.press("ctrl+l")
+        assert await settled(pilot, lambda: client.reads > reads)
+        assert await settled(
+            pilot,
+            lambda: (
+                "recalled question" in shown(app)
+                and "You> what is 6*7?" not in shown(app)
+            ),
+        )
+        live = shown(app)
+        assert "You> and times two?" not in live
+        assert "You> now" in live
+        assert "jack> answer" in live
+        gate.set()
+        await settle(pilot, app)
+
+
 async def test_live_mode_redraws_the_history_after_a_rebuild_and_keeps_the_turn() -> (
     None
 ):

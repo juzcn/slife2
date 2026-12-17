@@ -425,6 +425,16 @@ class ChatView(VerticalScroll):
         #: Where a history redraw mounts its widgets — before the live turn's
         #: anchor, or the end of the transcript when no turn is running.
         self._insert_before: Widget | None = None
+        #: The widgets a history redraw mounted — the live view's history — so a
+        #: later redraw replaces only them, and classic mode can hide them.
+        self._live_widgets: set[Widget] = set()
+        #: Widgets mounted while a history redraw is drawing.
+        self._recording_live = False
+        #: Widgets hidden because they belong to the view not on screen: classic
+        #: history while live is showing, live history while classic is.  They
+        #: stay mounted, so toggling modes is a visibility swap rather than a
+        #: re-read of history the classic view no longer has on the server.
+        self._inactive: set[Widget] = set()
         #: The live-view ids (`{turn_id}.{index}`, `cur.{index}`) each message
         #: widget belongs to.
         self._mids: dict[Widget, set[str]] = {}
@@ -538,6 +548,8 @@ class ChatView(VerticalScroll):
             self.mount(widget, before=self._insert_before)
         else:
             self.mount(widget)
+        if self._recording_live:
+            self._live_widgets.add(widget)
 
     def _add(
         self, widget: WidgetT, classes: str = "", mids: Sequence[str] = ()
@@ -567,6 +579,8 @@ class ChatView(VerticalScroll):
     def _forget(self, widget: Widget) -> None:
         """Drop a widget's id tags when it leaves the transcript."""
         self._mids.pop(widget, None)
+        self._live_widgets.discard(widget)
+        self._inactive.discard(widget)
         with suppress(ValueError):
             self._pending_text.remove(widget)
 
@@ -582,7 +596,33 @@ class ChatView(VerticalScroll):
         """
         self._hidden = set(hidden)
         for widget, mids in list(self._mids.items()):
+            if widget in self._inactive:
+                # The other mode's view is parked; the live projection never
+                # touches it.
+                continue
             widget.display = not bool(mids & self._hidden)
+
+    def show_classic(self) -> None:
+        """Switch the transcript back to the classic view.
+
+        **The classic widgets were never removed**, only hidden while live
+        redrew the history; the live history widgets go hidden instead.  The
+        running turn's widgets are shared and are made whole again — a
+        compaction is the model's projection, not a deletion from classic.
+        """
+        for widget in self._live_widgets:
+            self._inactive.add(widget)
+            widget.display = False
+        for widget in list(self._inactive):
+            if widget in self._live_widgets:
+                continue
+            self._inactive.discard(widget)
+            widget.display = True
+        self._hidden = set()
+        for widget in self._mids:
+            if widget in self._inactive:
+                continue
+            widget.display = True
 
     def begin_live_turn(self) -> None:
         """Mark the next widget mounted as the live turn's anchor."""
@@ -595,13 +635,14 @@ class ChatView(VerticalScroll):
         self._awaiting_anchor = False
 
     async def begin_history_redraw(self) -> tuple[Any, ...]:
-        """Remove the history above the live anchor; return the live state.
+        """Hide the classic history and replace the live history; return state.
 
-        **The running turn's rendering state is saved and restored around the
-        history draw**, because the drawing calls are the same live calls
-        (`slife2.tui.restore`) and they reset the turn's streaming and tool map
-        as they open a message.  The caller draws the new history and calls
-        `end_history_redraw` with the returned state.
+        **The classic transcript stays mounted, hidden.**  Re-reads of the
+        model's context know only the selected turns, so removing the classic
+        widgets would lose the turns and messages classic mode was showing;
+        parking them makes the toggle back to classic a visibility swap.  The
+        live history widgets from a previous redraw are replaced.  The caller
+        draws the new history and calls `end_history_redraw` with the state.
         """
         anchor = self._live_anchor
         children = list(self.children)
@@ -620,12 +661,18 @@ class ChatView(VerticalScroll):
             self._pending_text,
             self._awaiting_anchor,
         )
-        removed = children[:cut]
+        for child in children[:cut]:
+            if child in self._live_widgets:
+                continue
+            self._inactive.add(child)
+            child.display = False
+        removed = [child for child in children if child in self._live_widgets]
         for child in removed:
             self._forget(child)
         if removed:
             await self.remove_children(removed)
         self._insert_before = anchor
+        self._recording_live = True
         self._turn_open = False
         self._turn_drawn = ""
         self._streaming = None
@@ -649,6 +696,7 @@ class ChatView(VerticalScroll):
             self._awaiting_anchor,
         ) = state
         self._insert_before = None
+        self._recording_live = False
 
     def _close_block(self) -> None:
         self._streaming = None

@@ -2662,8 +2662,11 @@ to an agent with no window is refused by name (`NO_WINDOW`).
   redraw it. `live` is special: each `ContextRebuilt` redraws the history from
   `transcript` above the running turn's anchor (keeping its widgets), and each
   `ViewCompacted` hides the messages whose live ids it carries; a rebuild or
-  the next turn restores the whole view. `Ctrl+L` toggles the mode, the status
-  bar shows it, and the choice is written back to `tui.display:`.
+  the next turn restores the whole view. **The classic widgets stay mounted,
+  parked, while live shows its own redrawn history**, so toggling back to
+  classic restores the turns and messages live had dropped or hidden.
+  `Ctrl+L` toggles the mode, the status bar shows it, and the choice is written
+  back to `tui.display:`.
 
 ### 10.3 Approval
 

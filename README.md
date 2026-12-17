@@ -392,9 +392,11 @@ the view differs.
   turn compaction hides the messages it removed from the view (a rebuild or the
   next turn shows them again).
 
-Both modes draw the restored conversation when the window opens. The status bar
-shows the current mode, and `Ctrl+L` writes the chosen mode back to
-`tui.display:` so the next start restores it.
+Both modes draw the restored conversation when the window opens. Switching back
+to classic shows the classic transcript again — a turn a rebuild dropped and a
+message a compaction hid come back. The status bar shows the current mode, and
+`Ctrl+L` writes the chosen mode back to `tui.display:` so the next start
+restores it.
 
 ### Sending messages
 

@@ -1734,7 +1734,7 @@ class SlifeApp(App[None]):
             self._transcript.set_hidden(self._live_hidden)
             self._request_history_refresh()
         else:
-            self._transcript.set_hidden(set())
+            self._transcript.show_classic()
         self._refresh_status()
         self._persist_display_mode(mode)
 
