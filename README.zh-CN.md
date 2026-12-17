@@ -1,6 +1,6 @@
 # slife2
 
-[English](README.md)
+[English](README.md) · [更新日志](CHANGELOG.md)
 
 **slife2 是一个终端 AI agent。** 它与语言模型进行对话，通过模型上下文协议（MCP）向模型提供工具，并通过本地插件进程连接外部世界。终端窗口只是一个客户端：agent 主循环、工具 hub、模型后端、记忆以及每一项能力，都是 slife2 启动并共享的 MCP server。
 

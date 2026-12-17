@@ -1,6 +1,6 @@
 # slife2
 
-[中文](README.zh-CN.md)
+[中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
 **slife2 is a terminal-based AI agent.** It runs a conversation with a language
 model, exposes tools to that model over the Model Context Protocol (MCP), and
