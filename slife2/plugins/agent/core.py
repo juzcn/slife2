@@ -1140,15 +1140,15 @@ class AgentCore:
         async def auto_invoke() -> AutoCall | None:
             """The tool to call at this iteration boundary, or `None`.
 
-            **The rebuild's decision is asked here, before the call.**  The
-            selection the decision model returns is the `_context_rebuild`
-            call's arguments, so the pair the loop writes carries them from the
-            start — there is no empty call executed and rewritten afterwards.
-            **Cheap when nothing is due**: the queue check and the window
-            fraction are read first, and only a due rebuild or compaction
-            reaches a model.  A failed decision skips the call (the turn keeps
-            the context it had) and is not re-asked; the model can still call
-            the tool itself with a selection of its own.
+            **The rebuild's arguments are assembled here, before the call.**
+            The helper is asked for them, so the pair the loop writes carries
+            them from the start — there is no empty call executed and rewritten
+            afterwards.  **Cheap when nothing is due**: the queue check and the
+            window fraction are read first, and only a due rebuild or compaction
+            reaches a model.  A helper whose model call failed still yields the
+            pair, with `argument assembly failed: <reason>` as its result and
+            the tool not run; the attempt is not repeated, and the model can
+            still call the tool itself with a selection of its own.
 
             **The head's channel and receipt go with the name** because the loop
             is what writes the pair and raises the event, and neither field is
@@ -2798,11 +2798,11 @@ class AgentCore:
         forced decision call.  This docstring is the code reader's.
 
         **`keep` and `recall` are `Any` at the signature on purpose.**  The
-        automatic call carries the decision model's raw answer, and a failure is
-        carried as its own words under `keep`; a typed signature would reject
-        that at dispatch, before the body could turn it into the tool error the
-        agent reads.  `rebuild_selection` is the one check, and it names the
-        shape the fields take.
+        model's own call carries whatever the provider decoded, and the automatic
+        call carries the helper's answer as it came; a typed signature would
+        reject a wrong shape at dispatch, before the body could turn it into the
+        tool error the agent reads.  `rebuild_selection` is the one check, and
+        it names the shape the fields take.
 
         The tool edits the turns the conversation is made of: it may drop some
         of them and recall others from the turn log. **The turn running is never
@@ -2815,10 +2815,10 @@ class AgentCore:
         required.** `keep` is one object holding an explicit `turn_ids` list of
         whole-number turn ids (`[]` keeps none — no action word exists); `recall`
         is the query condition for the turn log, and `{}` is no recall.  The model's
-        own call passes both; the harness's automatic call carries the selection
-        its decision model returned.  A call missing either is refused — the
-        decision model is asked by the harness before the call, never by an
-        empty call's body.
+        own call passes both; the harness's automatic call carries the arguments
+        `__context_rebuild_helper` assembled.  A call missing either is refused
+        — argument assembly happens before the call, never inside an empty
+        call's body.
 
         **A turn is named by the id its footnote carries.**  Every turn in the
         conversation opens with `[TURN:{"turn_id": …}]`, and a keep-list is
@@ -2876,11 +2876,11 @@ class AgentCore:
         forced decision call.  This docstring is the code reader's.
 
         **The tool, not the decision.**  The selector is the context plugin's
-        (`select_live`), and what this side owns is the live loop: the state a
-        compaction hides (`Loop.hidden`), the list it must never touch, and the
-        answer's voice in the transcript.  The harness calls this when a turn's
-        measured context crosses `agent.compact_at`, and the model may call it
-        itself — the call does the same thing either way.
+        (`__turn_compact_helper`), and what this side owns is the live loop: the
+        state a compaction hides (`Loop.hidden`), the list it must never touch,
+        and the answer's voice in the transcript.  The harness calls this when a
+        turn's measured context crosses `agent.compact_at`, and the model may
+        call it itself — the call does the same thing either way.
 
         **The record is untouched, and the view is the whole list.**  A
         historical turn's messages are hidden the same transient way a spent

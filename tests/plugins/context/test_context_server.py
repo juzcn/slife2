@@ -41,10 +41,12 @@ from slife2.libs.turn.context import (
 from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
 from slife2.libs.turn.tools import (
     CONTEXT_REBUILD,
+    CONTEXT_REBUILD_HELPER,
     CONTEXT_REBUILD_TEXT,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
     TURN_COMPACT,
+    TURN_COMPACT_HELPER,
     TURN_COMPACT_TEXT,
 )
 from slife2.plugins.context.server import _ask_model, _ask_screen, build_server
@@ -337,7 +339,13 @@ async def test_none_of_the_harness_tools_is_the_models() -> None:
 
     for name in ("turn_list", "turn_search", "turn_summarize", "turn_read"):
         assert listed[name].meta.get("slife2/audience") == "assistant"
-    for name in ("remember", "restore", "rebuild"):
+    for name in (
+        "remember",
+        "restore",
+        "rebuild",
+        "__context_rebuild_helper",
+        "__turn_compact_helper",
+    ):
         assert "slife2/audience" not in (listed[name].meta or {})
 
 
@@ -2531,6 +2539,102 @@ async def test_a_failed_call_is_not_asked_again(
         == "recall_decision_failed reason=RuntimeError: the model server is down"
         for record in caplog.records
     ), "the provider's own message is in the line"
+
+
+@pytest.mark.asyncio
+async def test_the_context_rebuild_helper_returns_arguments_or_its_llm_failure() -> (
+    None
+):
+    """The helper's whole contract: raw arguments, or only its LLM failure.
+
+    Nothing is parsed or checked here; a wrong answer is the tool's error when
+    it executes.  The failure carries the provider's own words.
+    """
+    raw = '{"keep": {"turn_ids": [1]}, "recall": {}}'
+    messages = [SYSTEM, {"role": "user", "content": "one"}]
+    async with Client(
+        build_server(default_config(), embedder=EMBEDDER, ask=Replies(raw))
+    ) as client:
+        answer = await client.call_tool(
+            CONTEXT_REBUILD_HELPER,
+            {"agent": "jack", "messages": messages, "prompt_window": 1024},
+        )
+    assert answer.data == {"arguments": raw, "failure": ""}
+
+    async def down(
+        agent: str, subagent: str, model: str, messages: list, **_: Any
+    ) -> str:
+        raise RuntimeError("the provider is down")
+
+    async with Client(
+        build_server(default_config(), embedder=EMBEDDER, ask=down)
+    ) as client:
+        answer = await client.call_tool(
+            CONTEXT_REBUILD_HELPER,
+            {"agent": "jack", "messages": messages, "prompt_window": 1024},
+        )
+    assert answer.data == {
+        "arguments": "",
+        "failure": "RuntimeError: the provider is down",
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_turn_compact_helper_returns_arguments_or_its_llm_failure() -> None:
+    """The same contract for `_turn_compact`'s helper."""
+
+    async def keep(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list,
+        selectable: list[str],
+        *,
+        usage: str = "",
+    ) -> str:
+        return '{"compact": []}'
+
+    messages = [SYSTEM, {"role": "user", "content": "hi"}]
+    async with Client(
+        build_server(default_config(), embedder=EMBEDDER, select=keep)
+    ) as client:
+        answer = await client.call_tool(
+            TURN_COMPACT_HELPER,
+            {
+                "agent": "jack",
+                "messages": messages,
+                "selectable": ["cur.0"],
+                "prompt_window": 1024,
+            },
+        )
+    assert answer.data == {"arguments": '{"compact": []}', "failure": ""}
+
+    async def down(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list,
+        selectable: list[str],
+        **_: Any,
+    ) -> str:
+        raise RuntimeError("the selector is down")
+
+    async with Client(
+        build_server(default_config(), embedder=EMBEDDER, select=down)
+    ) as client:
+        answer = await client.call_tool(
+            TURN_COMPACT_HELPER,
+            {
+                "agent": "jack",
+                "messages": messages,
+                "selectable": ["cur.0"],
+                "prompt_window": 1024,
+            },
+        )
+    assert answer.data == {
+        "arguments": "",
+        "failure": "RuntimeError: the selector is down",
+    }
 
 
 @pytest.mark.asyncio

@@ -971,11 +971,23 @@ itself, and both edit what the turn runs on without touching the record.
 **Both carry the decision's schema.** `_context_rebuild`'s `parameters` are
 `RECALL_REPLY` and `_turn_compact`'s are `LIVE_REPLY`: a call with those
 arguments is a selection, checked by the tool before it is applied (§5.5). The
-automatic call asks `decide` / `select_live` for the raw arguments, then calls
-the tool with them; **a call with no selection is refused**, never answered by
-running a decision model inside the body. The pair records the arguments the
-tool ran with, so the automatic call and the model's own call answer to one
-shape.
+automatic call asks the tool's helper (`__context_rebuild_helper` /
+`__turn_compact_helper`) for the raw arguments, then calls the tool with them;
+**a call with no selection is refused**, never answered by running a decision
+model inside the body. The pair records the arguments the tool ran with, so the
+automatic call and the model's own call answer to one shape.
+
+**Each parameterized harness tool has an agent-invisible helper.** The helpers
+are `__`-prefixed tools on the context plugin, with no model audience and no
+pair of their own: the agent never sees them, and the forced call still
+advertises the real harness tool's name, description and schema. A helper makes
+one decision call and returns the raw arguments; **its only failure is that LLM
+call failing**. A reply whose arguments are wrong is not a helper failure — it
+is passed to the tool as it came and refused there, where the model's own call
+is checked too. When the helper's LLM call fails, the harness writes the tool's
+pair with `argument assembly failed: <reason>` as its result (the failure counts
+against the tool the agent knows) and runs nothing; the next decision's input
+leaves that pair out because its arguments are not a selection.
 
 **Decision tools are LLM-backed harness tools under one contract.**
 
@@ -998,16 +1010,18 @@ shape.
    provider makes the turn late, and a failed call is no decision rather than a
    failed turn.
 5. **No repair, and one check.** The tool checks legality and answers with a tool
-   error the agent can read and retry. A decision call is never asked twice, and
-   the decision model never validates its own answer. A provider failure's reason
-   is `failure_text`'s words — the spelling the turn's `turn_done` line and
-   `[TURN-FAILED:…]` use — carried into the tool call as a `failure_selection`
-   that also says nothing was rebuilt and the context in hand was kept. The next
-   decision's input leaves the pair out, so a failed decision is not the example
+   error the agent can read and retry. A helper's decision call is never asked
+   twice, and the decision model never validates its own answer. A provider
+   failure's reason is `failure_text`'s words — the spelling the turn's
+   `turn_done` line and `[TURN-FAILED:…]` use — written into the tool pair's
+   result as `argument assembly failed: <reason>; <what was kept>`. The next
+   decision's input leaves the pair out, so a failed assembly is not the example
    it copies.
 6. **A failure keeps what is in hand.** A rebuild whose selection cannot be read
    keeps the context it had; a compaction whose selection cannot be read hides
-   nothing; the turn continues either way, and the failure is in the tool result.
+   nothing; a turn whose argument assembly failed has no arguments for the tool
+   to apply. The turn continues either way, and the failure is in the tool
+   result.
 
 Both instances are the same call, and **each has its own instruction template**
 (`context_rebuild.j2` / `turn_compact.j2`): the forced call's overlay — the
@@ -1145,10 +1159,10 @@ Each turn, the context plugin answers one question: what will this turn run on?
 1. **`restore`**, when a conversation starts: it replays the stored live-context
    list.
 2. **`_context_rebuild`**, at the first boundary of each turn — the harness asks
-   `decide` for the selection and calls the tool with it — and whenever the
-   model calls it with `keep`/`recall` of its own. The decision reads the
-   conversation, the turn's own message already in it, and answers two required
-   halves for the current work: `keep` (the explicit `turn_ids` list to keep,
+   `__context_rebuild_helper` for the selection and calls the tool with it — and
+   whenever the model calls it with `keep`/`recall` of its own. The decision
+   reads the conversation, the turn's own message already in it, and answers two
+   required halves for the current work: `keep` (the explicit `turn_ids` list to keep,
    `[]` for none) and `recall` (the query for earlier turns). Their union is the context. The
    turn running has no id and is carried verbatim. The decision sees the last
    call's size against the conversation's window through `context_usage`.
@@ -1164,18 +1178,19 @@ The automatic path is a forced `_context_rebuild` call under §5.3's contract.
 The conversation is the input as the turn runs it, **minus the harness failure
 pair**, whose non-selection arguments must not be copied (`_decision_messages`).
 A model whose `compat.thinking: omit` refuses the thinking field is not
-overridden; a forced choice the endpoint still refuses is an LLM failure carried
-as a failure selection. A model left free in a tool-heavy conversation continues
-it instead of deciding; the instruction forbids that explicitly.
+overridden; a forced choice the endpoint still refuses is an LLM failure, which
+the pair's `argument assembly failed: <reason>` result names. A model left free
+in a tool-heavy conversation continues it instead of deciding; the instruction
+forbids that explicitly.
 
 Rules:
 
 - **A decision that did not happen is a tool failure, not a hidden one.** The
-  provider's failure or a reply that is not the forced call is carried into the
-  tool call as a failure selection, and the tool's error result names it; the
-  log carries `failure_text`. **The pair is not an example**: the next decision's
-  input drops every pair whose arguments are not a selection. A recall nobody
-  asked for is not a recall that found nothing.
+  provider's failure or a reply that is not the forced call is written into the
+  tool pair's result as `argument assembly failed: <reason>`, and the log carries
+  `failure_text`. **The pair is not an example**: the next decision's input drops
+  every pair whose arguments are not a selection. A recall nobody asked for is
+  not a recall that found nothing.
 - **The reports are counts; the ids are the pair's arguments.** The rebuild
   answers `keep in hand K/M, recalled R/O, final keep F, estimated message
   tokens ~N (P%)`: what the first keep kept of the turns in hand, what the recall
@@ -1259,8 +1274,9 @@ Rules:
 **The turn's own compaction is a view, not an edit.** `_turn_compact` hides the
 live ids this turn no longer needs from the list the rest of the turn is sent
 (`libs/turn/compact.py`). A call with `compact` is a selection checked against
-the view; a call with no `compact` is refused, and the harness asks `select_live`
-first under §5.3's contract. The annotation is on the person's and the tool's
+the view; a call with no `compact` is refused, and the harness asks
+`__turn_compact_helper` first under §5.3's contract. The annotation is on the
+person's and the tool's
 messages alone: an assistant message's content is what the model said, and a
 marker there is a sentence it never wrote that it copies into the next answer (a
 live session showed the `cur.N` chain growing once per call). **Nothing is

@@ -95,7 +95,7 @@ def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
     assert "a mix" in schema
     assert "a new subject" in schema
     assert "a follow-up whose subject is no longer in hand" in schema
-    assert "the turn running has no turn id and is never named" in schema
+    assert "The turn running has no turn id and is never named" in schema
     assert "Name only turns shown" in schema
     assert "A JSON array of integers" in schema
     assert "a string containing one" in schema
@@ -166,27 +166,26 @@ def test_the_paired_rebuild_arguments_map_to_the_internal_selection() -> None:
         rebuild_selection({"turn_ids": [1]}, None)
     with pytest.raises(ValueError):
         rebuild_selection({"turn_ids": [1]}, "not one object")
-    # A failure the harness carried into the call is its own words, not a
-    # parser's paraphrase: the agent reads why the decision did not happen.
-    with pytest.raises(ValueError, match="the decision model did not answer"):
+    # A string under `keep` is a malformed selection, not a selection the
+    # harness carried — the tool body names it as a string.
+    with pytest.raises(ValueError, match="`keep` is not a selection"):
         rebuild_selection("the decision model did not answer: timeout", {})
 
 
-def test_a_failure_selection_is_raised_as_the_harnesss_own_sentence() -> None:
-    """A failed decision's sentence says what happened and what was kept.
+def test_an_assembly_failure_names_its_reason_and_the_outcome() -> None:
+    """A helper's LLM failure is the harness tool pair's result.
 
-    The pair is still a tool call, but `keep` holds a failure sentence rather
-    than a selection.  Raising it as it stands keeps the provider's reason and
-    the fallback in the agent's error; a model's own malformed string is still
-    named as a malformed selection.
+    The failure is attributed to the tool the agent knows — not to the
+    agent-invisible helper — and says what the fallback left the turn with.
     """
-    from slife2.libs.turn.context import failure_selection, rebuild_selection
+    from slife2.libs.turn.context import assembly_failure
 
-    failure = failure_selection("the decision model did not answer: timeout")
-    with pytest.raises(ValueError, match="nothing was rebuilt"):
-        rebuild_selection(failure, {})
-    with pytest.raises(ValueError, match="not a selection"):
-        rebuild_selection("a model's own string", {})
+    assert assembly_failure(
+        "RuntimeError: down", "nothing was rebuilt, and the context in hand is kept"
+    ) == (
+        "argument assembly failed: RuntimeError: down; nothing was rebuilt, and "
+        "the context in hand is kept"
+    )
 
 
 def test_a_stringified_array_is_refused_with_the_type_it_should_be() -> None:

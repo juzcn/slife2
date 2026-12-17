@@ -1060,9 +1060,9 @@ def build_server(
             **The rebuild first, once** — the task's clone gets the same
             historical selection the agent server's turn gets, with
             `publish=False` and no record — then the compaction when due.  The
-            decision is asked here, before the call: the selection is the
-            call's arguments, so the pair never starts as an empty call.  The
-            threshold rule and the two failure sentences are the agent server's
+            helpers assemble the call's arguments here, before the call, so the
+            pair never starts as an empty call.  The threshold rule and the two
+            failure sentences are the agent server's
             (`slife2.libs.turn.compact.due`, `TurnRuntime.compact_arguments`):
             a task is one turn, so the same rule has to keep it alive.
             """

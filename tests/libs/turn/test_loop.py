@@ -323,6 +323,56 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
     ] == ["c1"]
 
 
+async def test_a_failed_argument_assembly_writes_the_pair_without_running_the_tool() -> (
+    None
+):
+    """**A helper's LLM failure is the harness tool's result, and the tool does
+    not run.**  The pair is still written under the tool's own name, so the
+    agent reads the failure where it reads the tool's answers; no call with
+    empty arguments is dispatched to the tool.
+    """
+    called: list[dict[str, Any]] = []
+
+    async def rebuild(arguments: dict[str, Any]) -> str:
+        called.append(arguments)
+        return "rebuilt"
+
+    failure = (
+        "argument assembly failed: TimeoutError: slow; nothing was rebuilt, and "
+        "the context in hand is kept"
+    )
+    backend = FakeBackend(text_turn("done"))
+    harness_tools = [*tools(), a_tool("_context_rebuild", rebuild)]
+    observer = ListObserver()
+    messages: list[Message] = []
+    asked = 0
+
+    async def auto() -> AutoCall | None:
+        nonlocal asked
+        asked += 1
+        if asked == 1:
+            return AutoCall("_context_rebuild", failure=failure)
+        return None
+
+    result = await AgentLoop(backend, ToolRegistry(harness_tools)).run_turn(
+        messages, "one", observer, auto=auto
+    )
+
+    assert result.text == "done"
+    assert called == [], "the tool did not run on an empty call"
+    assert [m.role for m in messages] == ["user", "assistant", "tool", "assistant"]
+    call = messages[1].tool_calls[0]
+    assert (call.name, call.arguments) == ("_context_rebuild", {})
+    assert call.id.startswith("_harness_context_rebuild_")
+    assert (messages[2].tool_call_id, messages[2].content) == (call.id, failure)
+    assert [e for e in observer.events if isinstance(e, MessageCutIn)] == [
+        MessageCutIn(text=failure)
+    ]
+    assert not [e for e in observer.events if isinstance(e, ToolCallStarted)], (
+        "a helper failure is not a tool panel"
+    )
+
+
 async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
     """**The harness's own pair is a tool result too** (SDD §5.2.4).
 

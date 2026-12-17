@@ -13,11 +13,15 @@ one is load-bearing:
 **The context is chosen, not accumulated.**  At each turn's first boundary the
 agent says what to keep of the turns in hand and what to *recall* from the turn
 log, and the turn runs on the two together.  One model call produces the
-arguments of `_context_rebuild` — the *decision model* — and the harness
-executes that tool with them.  **The tool is the one check**: a selection it
-cannot read is a tool error, which the agent reads and can correct itself.
-There is no repair round in the decision call; its only failure is the model
-call itself, and a failure keeps the context in hand.
+arguments of `_context_rebuild` — the *decision model*, called through the
+helper `__context_rebuild_helper` — and the harness executes that tool with
+them.  **The tool is the one check**: a selection it cannot read is a tool
+error, which the agent reads and can correct itself.  There is no repair round
+in the decision call; its only failure is the model call itself, and a failure
+keeps the context in hand.  When the helper's model call fails, the harness
+writes the tool's pair with `argument assembly failed: <reason>` as its result
+and runs nothing; an answer whose arguments are wrong reaches the tool and is
+refused there, as the model's own call is.
 
 **The union is what makes "keep this and add that" expressible.**  Kept and
 recalled are joined by id and never reconciled: a turn both kept and recalled is
@@ -154,7 +158,7 @@ _KEEP: dict[str, Any] = {
                 "The turns to keep, from the turns shown in the conversation — "
                 'by the id each turn\'s `[TURN:{"turn_id": …}]` footnote '
                 "carries. Name every turn to keep; a turn not named is left "
-                "out. the turn running has no turn id and is never named. A "
+                "out. The turn running has no turn id and is never named. A "
                 "follow-up keeps the turn it continues, even when the input "
                 "brings a new word. An empty array keeps none of them. Name "
                 "only turns shown; an id not shown is ignored when another "
@@ -384,28 +388,23 @@ class Decision:
         return self.keep is None and self.recall is None
 
 
-#: The prefix of a failure selection: the harness's own sentence, not a model's
-#: answer.  `rebuild_selection` raises a string with this prefix as it stands,
-#: because the sentence already names the failure and the fallback; a model's
-#: own string is a malformed selection and is named as one.
-DECISION_FAILED = "the decision did not happen: "
+#: What the harness writes as a harness tool pair's result when the arguments
+#: could not be assembled.  **The failure is attributed to the tool**, not to
+#: the helper that was asking the model: the helper is agent-invisible, and the
+#: agent reads the pair the harness wrote under the tool's own name.
+ARGUMENT_ASSEMBLY_FAILED = "argument assembly failed: "
 
 
-def failure_selection(reason: str) -> str:
-    """The failure the harness carries into `_context_rebuild`.
+def assembly_failure(reason: str, outcome: str) -> str:
+    """The harness tool pair's result when its arguments could not be assembled.
 
-    **A failed decision is still a tool call** (SDD §5.3), so the harness hands
-    the tool a string it refuses instead of an empty selection.  The string is a
-    sentence the agent reads: it names the failure **and** the fallback, because
-    "`keep` is not a selection" alone reads like a malformed model answer rather
-    than a provider failure whose context was kept — and the next decision model
-    would otherwise see a wrong-shaped `_context_rebuild` call in the
-    conversation.
+    A helper's only failure is its own LLM call failing; the harness then
+    writes the tool's pair with `argument assembly failed: <reason>` as its
+    result and runs nothing (there are no arguments to execute with).  The
+    sentence names the fallback outcome too, so the agent reads what the
+    failure left it with (SDD §5.3, Appendix C).
     """
-    return (
-        f"{DECISION_FAILED}{reason}; nothing was rebuilt, and the context in "
-        "hand is kept"
-    )
+    return f"{ARGUMENT_ASSEMBLY_FAILED}{reason}; {outcome}"
 
 
 def rebuild_selection(keep: Any, recall: Any = None) -> dict[str, Any]:
@@ -424,20 +423,15 @@ def rebuild_selection(keep: Any, recall: Any = None) -> dict[str, Any]:
     recalled turns together, so half an answer is refused rather than silently
     treated as no recall.
 
-    **A string under `keep` is a failure the harness carried into the call.**
-    `failure_selection` writes it, and it already says what happened and that
-    the context in hand was kept, so it is raised as it stands; the agent reads
-    the provider's own words rather than the mapper's paraphrase of them.  A
-    string without that prefix is a model's own malformed answer and is named
-    as one.
+    **A string under `keep` is a malformed selection** — the model's own
+    answer, or a non-object reply wrapped under the field by the transport —
+    and is named as one.
     """
     if keep is None:
         raise ValueError(
             "a rebuild needs `keep`: an object holding `turn_ids`, or [] for none"
         )
     if isinstance(keep, str):
-        if keep.startswith(DECISION_FAILED):
-            raise ValueError(keep)
         raise ValueError(f"`keep` is not a selection: {keep}")
     if not isinstance(keep, dict):
         raise ValueError("`keep` is one object holding `turn_ids`")

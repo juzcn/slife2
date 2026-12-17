@@ -66,11 +66,11 @@ NO_SELECTION = (
 
 
 def unreadable_selection(value: object) -> str:
-    """The refusal a selection the harness could not read — its failure text — gets.
+    """The refusal a selection that is a bare string gets.
 
-    A string under `compact` is the selector's failure carried into the call,
-    not a list this build can apply; the tool result quotes it rather than the
-    parser's "not an array", which loses the reason.
+    A string under `compact` is a malformed selection — a model that ignored
+    the schema, not a list this build can apply; the tool result quotes it
+    rather than the parser's "not an array", which loses the value.
     """
     return f"the compaction selection could not be read: {value}"
 

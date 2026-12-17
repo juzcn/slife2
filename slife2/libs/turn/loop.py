@@ -150,21 +150,27 @@ class AutoCall:
     how it is written down.  `name` is the tool; the loop runs it out of the
     registry the last request advertised, so the answer in the pair is the
     tool's own.  **`arguments` is the call's arguments, filled before it runs**:
-    a tool whose body decides (`_context_rebuild`, `_turn_compact`) asks its
-    decision model here, and the tool is executed with the selection the model
-    returned — never with an empty call that is rewritten afterwards.
+    a parameterized tool (`_context_rebuild`, `_turn_compact`) has its
+    arguments assembled by its helper here, and the tool is executed with what
+    the helper returned — never with an empty call that is rewritten afterwards.
 
     `channel` and `receipt` describe the *message* the call delivers rather than
     the tool: the loop writes the channel onto the pair's tool message (display
     metadata a rebuild reads, never a wire field) and echoes both on the
     `MessageCutIn` event.  They are empty for a call that delivers no message,
     which today is no call at all — `auto` is the cut-in's way into the loop.
+
+    **`failure` is the result of a helper whose LLM call failed**, when the
+    harness could not assemble the tool's arguments at all.  The loop still
+    writes the tool's pair, so the agent reads the failure as that tool's own
+    result, but it does not execute the tool: `arguments` is then `{}`.
     """
 
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
     channel: str = ""
     receipt: str = ""
+    failure: str = ""
 
 
 @dataclass(frozen=True)
@@ -380,12 +386,14 @@ class AgentLoop:
         and differ only in when the boundary is.
 
         **The arguments are built before the call, and the pair is that call.**
-        A tool whose body would otherwise decide — `_context_rebuild`,
-        `_turn_compact` — asks its decision model inside `auto`, and the
-        `AutoCall` carries the selection.  The tool executes on those arguments,
-        and the pair carries the same arguments; there is no empty call to
-        rewrite after the fact.  A model's own call to the same tool is the
-        other parameter provider and writes the same shape.
+        A parameterized tool — `_context_rebuild`, `_turn_compact` — has its
+        arguments assembled by its helper inside `auto`, and the `AutoCall`
+        carries them.  The tool executes on those arguments, and the pair
+        carries the same arguments; there is no empty call to rewrite after the
+        fact.  A model's own call to the same tool is the other parameter
+        provider and writes the same shape.  When the helper's model call failed,
+        the `AutoCall` carries that failure as the pair's result instead:
+        `argument assembly failed: <reason>`, with the tool not executed.
 
         What lands in the list is a **harness tool pair**, not a user message,
         and that is the whole of why it is safe: the model reads it as something
@@ -395,8 +403,8 @@ class AgentLoop:
 
         `auto` answers an `AutoCall` or `None`, and the split is deliberate: the
         caller decides *whether* something is due and assembles the call's
-        arguments — the decision model's selection for a deciding tool — while
-        this decides nothing about tools at all.  The registry is what knows a
+        arguments — through the tool's helper — while this decides nothing
+        about tools at all.  The registry is what knows a
         name.  The call's channel is written onto the pair as display metadata
         and both halves are echoed on `MessageCutIn`, so there is one answer to
         "what arrived, and for whom" whether a reader looks at the live stream
@@ -485,16 +493,25 @@ class AgentLoop:
                 # deciding tool, the decision model's selection.  It is made
                 # with them, not with an empty call rewritten afterwards.
                 call = harness_call(wanted.name, wanted.arguments)
-                # **`auto()` says a message was waiting; the tool decides whether
-                # one was taken.**  A failed call answers with an error, and a
-                # queue that emptied between the two calls (or refused an image)
-                # answers `NOTHING_WAITING`; `injected` is what the tool appends
-                # to when it really takes one, so the count across the call is
-                # the delivery verdict.  A loop with no inbox behind it has no
-                # counter and keeps the caller's word, as it always did.
-                before = injected() if injected is not None else 0
-                text, _ok = await self._tools.execute(call)
-                took = injected is None or injected() > before
+                if wanted.failure:
+                    # **A failed argument assembly is the tool's result, and the
+                    # tool does not run.**  The pair is still written under the
+                    # tool's own name, so the agent reads the failure where it
+                    # reads the tool's answers — `argument assembly failed:
+                    # <reason>` — and no call with empty arguments is dispatched.
+                    text, took = wanted.failure, False
+                else:
+                    # **`auto()` says a message was waiting; the tool decides
+                    # whether one was taken.**  A failed call answers with an
+                    # error, and a queue that emptied between the two calls (or
+                    # refused an image) answers `NOTHING_WAITING`; `injected` is
+                    # what the tool appends to when it really takes one, so the
+                    # count across the call is the delivery verdict.  A loop with
+                    # no inbox behind it has no counter and keeps the caller's
+                    # word, as it always did.
+                    before = injected() if injected is not None else 0
+                    text, _ok = await self._tools.execute(call)
+                    took = injected is None or injected() > before
                 # **The cut-in's result is fitted like every other tool
                 # result.**  This is the road a message typed mid-turn travels,
                 # and without the fit a large paste entered the conversation,

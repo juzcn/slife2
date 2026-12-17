@@ -59,11 +59,12 @@ no boundary the harness alone knows better, and each edits a view the record
 keeps.  The compaction hides messages from the rest of the turn; the rebuild
 changes only the historical selection, never the turn running (it has no id
 yet), and a dropped turn is still in the log for a later rebuild to recall.
-The decision model makes the selection when the call carries none, and a model
-that writes its own selection is filling the same schema — which is what keeps
-either call an edit rather than a deletion.  A tool that *would* do damage
-there is not protected from being one; it is simply not one — it stays
-undeclared, which is what the audience gate is for.
+When the harness invokes one of them, a helper named `__<tool>_helper` asks the
+decision model for the call's arguments — the helper is the harness's, and the
+agent never sees it; a model that writes its own selection is filling the same
+schema, which is what keeps either call an edit rather than a deletion.  A tool
+that *would* do damage there is not protected from being one; it is simply not
+one — it stays undeclared, which is what the audience gate is for.
 
 A leading `_` is the mark on those two names (:data:`HARNESS_PREFIX`) and, more
 widely, on any name that is the machinery's rather than the model's — it is a
@@ -267,12 +268,32 @@ ATTACH_IMAGE = "attach_image"
 #: pair under it.
 #:
 #: **And one of the two tools a decision call is made for.**  The harness asks
-#: the context plugin's `select_live` for the selection — the same tool, forced,
+#: its helper (`TURN_COMPACT_HELPER`) for the selection — the same tool, forced,
 #: over the live view — and calls `_turn_compact` with it; the tool body asks
 #: nothing.  The decision call costs a second model call, logged by the model
 #: server under `kind=compactor` and not added to the turn's own bill;
 #: `_context_rebuild`'s decision is the same arrangement under `kind=decision`.
 TURN_COMPACT = "_turn_compact"
+
+#: The two argument-assembly helpers: the harness's way of asking the decision
+#: model for a parameterized harness tool's arguments.
+#:
+#: **`__` marks a helper as agent-invisible.**  A helper is not a harness tool:
+#: the agent never sees it in its tool list (the audience gate keeps an
+#: unmarked tool off the model's side — see `slife2.libs.plugin.audience`), no
+#: pair is written under its name, and its instruction never enters the
+#: conversation.  The harness calls it before the automatic call to assemble
+#: `_context_rebuild`'s `keep`/`recall` or `_turn_compact`'s `compact`, and
+#: writes the tool's own pair with what it returned.
+#:
+#: **A helper's only failure is its own LLM call failing.**  When that happens
+#: the harness still writes the tool's pair — the failure counts against the
+#: tool the agent knows — and its result is `argument assembly failed:
+#: <reason>`; the tool is not executed.  Arguments the model did return are
+#: passed to the tool as they are: a selection the tool cannot read is the
+#: tool's error, where the model's own call is checked too.
+CONTEXT_REBUILD_HELPER = "__context_rebuild_helper"
+TURN_COMPACT_HELPER = "__turn_compact_helper"
 
 #: The model-facing description of `_turn_compact`, and the decision call's
 #: tool description — **one text for both callers**, for `CONTEXT_REBUILD_TEXT`'s

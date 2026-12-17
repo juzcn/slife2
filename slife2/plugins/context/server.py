@@ -18,22 +18,33 @@ embedder hop, one startup pass over every file, for the half it owns.
 
 The two decision models, and where they sit in a turn
 -----------------------------------------------------
-`restore` runs when a conversation starts.  After it, both model decisions are
-made through this plugin: `rebuild` for `_context_rebuild` at the first
-boundary, and `select_live` for `_turn_compact` when the turn crosses
-`agent.compact_at`:
+`restore` runs when a conversation starts.  After it, the harness assembles the
+arguments of each decision tool through its `__<tool>_helper` before the
+automatic call, and the tool executes with them: `__context_rebuild_helper` for
+`_context_rebuild` at the first boundary, `__turn_compact_helper` for
+`_turn_compact` when the turn crosses `agent.compact_at`:
 
 ```
 send_message
   └─ the first message for a key → restore      ← the exit-time context, replayed
   └─ per turn, inside the lock:
        run the turn (the loop appends the message)
-       first boundary → _context_rebuild        ← keep ∪ recall, one decision call
-                                                   (a second keep when recall finds candidates)
-       each compact_at crossing → _turn_compact ← what the turn still needs,
-                                                  one decision call
-       save                                     the new id joins the live list
+       first boundary → __context_rebuild_helper → _context_rebuild
+                                                     ← keep ∪ recall, one decision call
+                                                       (a second keep when recall finds candidates)
+       each compact_at crossing → __turn_compact_helper → _turn_compact
+                                                     ← what the turn still needs,
+                                                       one decision call
+       save                                           the new id joins the live list
 ```
+
+**The helpers are agent-invisible.**  Each is a `__`-prefixed tool on this
+plugin with no model audience; the agent never sees it, no pair is written
+under its name, and the forced tool call advertises the real harness tool
+(`_context_rebuild` / `_turn_compact`) with its own schema.  Its only failure is
+its own model call failing: it returns `{"arguments": …, "failure": …}`, and the
+harness writes the tool's pair with `argument assembly failed: <reason>` as its
+result — the failure counts against the tool the agent knows — and runs nothing.
 
 **The decisions are one contract.**  `_ask_tool` builds the forced request,
 `_ask_model`, `_ask_selector` and `_ask_screen` keep only their schema,
@@ -44,17 +55,14 @@ arguments and is not parsed here**: the harness calls `_context_rebuild` /
 tool error when the arguments are wrong.  The agent reads that error and can
 correct the call itself.  There is no repair round and no second check.
 
-**A decision that could not answer is still a tool call.**  The harness wraps
-the provider's failure text into the selection it passes on, so the pair carries
-a failure the agent sees rather than an empty call; `rebuild` keeps the context
-in hand and `select_live` compacts nothing, as before.
-
 **`restore` is the harness's API and not the model's.**  `rebuild` is this
 plugin's API and not the model's either — but it is reached through
 `_context_rebuild`, a *harness tool*: LLM-visible, auto-invoked at the first
 boundary, and written into the conversation as a pair whose answer reports what
 was kept and recalled (`slife2.libs.turn.tools` tells the two words apart).  The
 model has `turn_list`, `turn_read`, `_context_rebuild` and `_turn_compact`; the
+helpers `__context_rebuild_helper` and `__turn_compact_helper` assemble those
+tools' arguments for the harness and are never shown to the model; the
 decision model still decides the selection, and the footnote it reads on each
 turn is how it says what it wants kept without calling anything
 (`slife2.libs.turn.context`).
@@ -124,10 +132,12 @@ from slife2.libs.turn.messages import StreamChatResult, ToolSpec, Usage
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_REBUILD,
+    CONTEXT_REBUILD_HELPER,
     CONTEXT_REBUILD_TEXT,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
     TURN_COMPACT,
+    TURN_COMPACT_HELPER,
     TURN_COMPACT_TEXT,
 )
 
@@ -526,10 +536,11 @@ class Unanswered(RuntimeError):
     is the failure the forced choice exists to prevent.  Reading the other
     call's arguments as a decision would attribute a `{}` or an empty selection
     to the model, so the reason is reported and no arguments are handed on; the
-    harness passes the failure to the tool instead of an empty call.
+    harness writes the tool pair's result as `argument assembly failed: <reason>`
+    instead of running the tool on an empty call.
 
-    **The reason is the payload**, and it is the only one read: the two callers
-    (`_decide`, `_select_live`) log it and the tool reports it.  The model's own
+    **The reason is the payload**, and it is the only one read: the two helper
+    calls log it and the helper returns it as `failure`.  The model's own
     argument text and the tool it called instead were computed and carried
     here, and no reader ever took them.
     """
@@ -1337,34 +1348,6 @@ def build_server(
         """
         return int(current().resolve(model)[2].prompt_window)
 
-    async def _decide(
-        agent: str,
-        subagent: str,
-        model: str,
-        messages: list[dict[str, Any]],
-        usage: str = "",
-    ) -> tuple[str, str]:
-        """The decision model's raw arguments, and why there are none.
-
-        **One call, no parse, no repair.**  The arguments go to `_context_rebuild`
-        as they came; that tool checks them and answers with a tool error when
-        they are wrong.  This only reports a provider failure or a reply that is
-        not the forced call — the two cases in which there are no arguments to
-        hand on.
-        """
-        try:
-            text = await ask_model(agent, subagent, model, messages, usage=usage)
-            # The raw answer, for whoever is already looking at the protocol.
-            logger.debug("recall_decision_reply %r", text)
-            return text, ""
-        except Unanswered as exc:
-            logger.info("recall_decision_unanswered reason=%s", exc.reason)
-            return "", exc.reason
-        except Exception as exc:  # noqa: BLE001 — a fallback, not a failure mode
-            logger.info("recall_decision_failed reason=%s", decisions.failure_text(exc))
-            logger.debug("the decision call raised", exc_info=True)
-            return "", decisions.failure_text(exc)
-
     #: The decision-model call: a test's, or one client per model server kept for
     #: the process.
     model_clients: dict[str, Client] = {}
@@ -1414,35 +1397,32 @@ def build_server(
         )
     )
 
-    async def _select_live(
-        agent: str,
-        subagent: str,
-        model: str,
-        messages: list[dict[str, Any]],
-        selectable: list[str],
-        usage: str = "",
-    ) -> tuple[str, str]:
-        """The selector's raw arguments, and why there are none.
+    async def helper_answer(
+        subject: str, who: str, called: Callable[[], Awaitable[str]]
+    ) -> dict[str, Any]:
+        """One helper's forced call: its raw arguments, or its LLM call's failure.
 
-        One call, no parse, no repair: `_turn_compact` checks the arguments the
-        same way it checks the model's own call.
+        **One call, no parse, no repair.**  What the model returned is handed to
+        the harness tool as it came; the tool checks it and answers with a tool
+        error when it cannot be used.  The `failure` field is the one failure a
+        helper reports — the model call failed or did not answer with the forced
+        tool — and the harness writes the tool pair's result from it without
+        executing the tool.
         """
         try:
-            text = await select_model(
-                agent, subagent, model, messages, selectable, usage=usage
-            )
-            logger.debug("live_selector_reply %r", text)
-            return text, ""
+            arguments = await called()
+            logger.debug("%s_reply %r", subject, arguments)
+            return {"arguments": arguments, "failure": ""}
         except Unanswered as exc:
-            logger.info("live_selector_unanswered reason=%s", exc.reason)
-            return "", exc.reason
+            logger.info("%s_unanswered reason=%s", subject, exc.reason)
+            return {"arguments": "", "failure": exc.reason}
         except Exception as exc:  # noqa: BLE001 — a fallback, not a failure mode
-            logger.info("live_selector_failed reason=%s", decisions.failure_text(exc))
-            logger.debug("the selector call raised", exc_info=True)
-            return "", decisions.failure_text(exc)
+            logger.info("%s_failed reason=%s", subject, decisions.failure_text(exc))
+            logger.debug("the %s call raised", who, exc_info=True)
+            return {"arguments": "", "failure": decisions.failure_text(exc)}
 
-    @mcp.tool
-    async def decide(
+    @mcp.tool(name=CONTEXT_REBUILD_HELPER)
+    async def context_rebuild_helper(
         agent: str,
         messages: list[dict[str, Any]],
         subagent: str = "",
@@ -1450,18 +1430,20 @@ def build_server(
         context_tokens: int = 0,
         prompt_window: int = 0,
     ) -> dict[str, Any]:
-        """One decision-model call, as the raw arguments of `_context_rebuild`.
+        """Assemble `_context_rebuild`'s arguments for the harness's call.
 
-        Called by the agent server's automatic boundary, not by a model: the
-        harness asks here first, then calls `_context_rebuild` with these
-        arguments, so the tool pair carries a selection from the start.  **The
-        answer is not parsed here**: the tool checks it, and a wrong answer is
-        that tool's error result, which the agent reads and corrects.
+        **Agent-invisible**: a `__`-prefixed helper the harness calls before its
+        automatic `_context_rebuild` call, never a model tool.  One forced call
+        to `_context_rebuild` (the real tool's name, description and schema)
+        over the conversation; the answer is not parsed or checked here.
+        `arguments` is the forced call's raw argument text (`""` when `failure`
+        is set) and `failure` is `""` for an answer, otherwise why the LLM call
+        did not produce one — the only failure a helper has.  Arguments the
+        model did return go to `_context_rebuild` as they are, and a selection
+        that tool cannot read is that tool's error.
 
         The conversation is the input, exactly as the turn holds it.  No store
-        is read and nothing is written.  `arguments` is the forced call's raw
-        argument text (`""` when the provider failed or answered with no call);
-        `decision` is `""` for an answer, otherwise why there is none.
+        is read and nothing is written.
 
         Args:
             agent: Whose conversation.
@@ -1474,11 +1456,14 @@ def build_server(
         if prompt_window <= 0:
             prompt_window = _configured_prompt_window(model)
         usage, _used = decisions.context_usage(context_tokens, prompt_window)
-        arguments, status = await _decide(agent, subagent, model, messages, usage)
-        return {"arguments": arguments, "decision": status}
+        return await helper_answer(
+            "recall_decision",
+            "decision",
+            lambda: ask_model(agent, subagent, model, messages, usage=usage),
+        )
 
-    @mcp.tool
-    async def select_live(
+    @mcp.tool(name=TURN_COMPACT_HELPER)
+    async def turn_compact_helper(
         agent: str,
         messages: list[dict[str, Any]],
         selectable: list[str],
@@ -1487,25 +1472,25 @@ def build_server(
         subagent: str = "",
         context_tokens: int = 0,
     ) -> dict[str, Any]:
-        """Decide which of a running turn's live messages it no longer needs.
+        """Assemble `_turn_compact`'s arguments for the harness's call.
 
-        Called by the agent server's and an agent task's automatic boundary
-        **before `_turn_compact` is called**, not by a model: the ids are the
-        live view's, each message already carries its `[MESSAGE:{"id": …}]`, and
-        nothing is stored with them.  `messages` is the view — the list the
-        model will run on, not the turn's record — and `selectable` names the
-        ids that are candidates.
+        **Agent-invisible**, for `__context_rebuild_helper`'s reason: the
+        harness calls it before its automatic `_turn_compact` call, never a
+        model.  The ids are the live view's, each message already carries its
+        `[MESSAGE:{"id": …}]`, and nothing is stored with them.  `messages` is
+        the view — the list the model will run on, not the turn's record — and
+        `selectable` names the ids that are candidates.
 
         `context_tokens` is the conversation's last measured call and
         `prompt_window` the space its prompt has: the same pair the status bar
         shows, rendered by the same `context_usage`, so the selector and the
         person read one figure.
 
-        **The answer is not parsed here**: `arguments` is the forced call's raw
-        argument text and `decision` is `""` for an answer, otherwise why there
-        is none.  `_turn_compact` checks the arguments against the view; an
-        unknown id or a split tool exchange is that tool's error result, and the
-        agent corrects it.  The harness never applies a selection of its own.
+        `arguments` is the forced call's raw argument text and `failure` is
+        `""` for an answer, otherwise why the LLM call did not produce one.
+        `_turn_compact` checks the arguments against the view; an unknown id or
+        a split tool exchange is that tool's error result, and the agent
+        corrects it.
 
         Args:
             agent: Whose conversation.
@@ -1517,10 +1502,13 @@ def build_server(
             context_tokens: The last call's measured size.
         """
         usage, _used = decisions.context_usage(context_tokens, prompt_window)
-        arguments, status = await _select_live(
-            agent, subagent, model, messages, selectable, usage
+        return await helper_answer(
+            "live_selector",
+            "selector",
+            lambda: select_model(
+                agent, subagent, model, messages, selectable, usage=usage
+            ),
         )
-        return {"arguments": arguments, "decision": status}
 
     @mcp.tool
     async def rebuild(
@@ -1689,16 +1677,23 @@ def build_server(
                 raise ToolError(f"the selection could not be read: {refusal}")
         else:
             # **A direct RPC caller that asked the decision model.**  The agent
-            # loop never uses this path: its harness calls the `decide` tool
-            # first and passes the selection, so the tool pair carries the
-            # arguments from the start.  Here the raw answer is mapped to the
-            # internal selection and read by the same parser as any other.  A
-            # failure is the tool's error, with the reason — the agent reads it
-            # where it reads every other tool's error and can call again.
-            raw, status = await _decide(agent, subagent, model, messages, usage)
-            if not raw:
+            # loop never uses this path: its harness calls the helper first and
+            # passes the selection, so the tool pair carries the arguments from
+            # the start.  Here the raw answer is mapped to the internal
+            # selection and read by the same parser as any other.  A failure is
+            # the tool's error, with the reason — the agent reads it where it
+            # reads every other tool's error and can call again.
+            answer = await helper_answer(
+                "recall_decision",
+                "decision",
+                lambda: ask_model(agent, subagent, model, messages, usage=usage),
+            )
+            raw = answer["arguments"]
+            if answer["failure"] or not raw:
                 logger.info("recall_not_needed reason=no_decision")
-                raise ToolError(f"the decision model did not answer: {status}")
+                raise ToolError(
+                    f"the decision model did not answer: {answer['failure']}"
+                )
             try:
                 try:
                     arguments = json.loads(raw)

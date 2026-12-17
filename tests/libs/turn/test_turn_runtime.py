@@ -26,9 +26,18 @@ from slife2.libs.turn.compact import report
 from slife2.libs.turn.compact import view as compact_view
 from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.messages import Message, ToolCall, Usage
-from slife2.libs.turn.runtime import ModelRef, TurnRuntime, measured_tokens
+from slife2.libs.turn.runtime import (
+    HelperArguments,
+    ModelRef,
+    TurnRuntime,
+    measured_tokens,
+)
 from slife2.libs.turn.tokens import estimate_turn_tokens
-from slife2.libs.turn.tools import ToolRegistry
+from slife2.libs.turn.tools import (
+    CONTEXT_REBUILD_HELPER,
+    TURN_COMPACT_HELPER,
+    ToolRegistry,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -138,7 +147,7 @@ async def test_restore_refuses_a_turn_id_that_is_not_one(
     out of the restore.  Each is a store answer this build did not write, and
     an id that got in would be written back into the live-context list by the
     next publishing rebuild — the same rule `Recorder.remember_turn` and
-    `select_live` keep for the ids they read.
+    `turn_compact_helper` keep for the ids they read.
     """
     store = Store(restore={"messages": [], "turn_ids": turn_ids, "turns": []})
     with pytest.raises(UnreadableAnswer, match="turn-id list"):
@@ -807,14 +816,21 @@ async def test_a_malformed_model_selection_is_refused_as_unreadable() -> None:
 
 
 async def test_a_compaction_with_no_selection_asks_the_selector() -> None:
-    """The direct-caller seam: no selection, one `select_live` call.
+    """The direct-caller seam: no selection, one `__turn_compact_helper` call.
 
-    Both servers ask the selector before the call, so this is the context
+    Both servers ask the helper before the call, so this is the context
     plugin's asking path kept for a caller that holds no selection — the same
     seam `rebuild` keeps.  The answer is read by `parse_live`, the model's own
     call's parser.
     """
-    store = Store(select_live={"arguments": '{"compact": ["6.0"]}', "decision": ""})
+    store = Store(
+        **{
+            TURN_COMPACT_HELPER: {
+                "arguments": '{"compact": ["6.0"]}',
+                "failure": "",
+            }
+        }
+    )
     hidden: set[str] = set()
 
     result = await wired(store).compact_turn(
@@ -824,13 +840,15 @@ async def test_a_compaction_with_no_selection_asks_the_selector() -> None:
     assert (result.dropped, result.decision, result.refused) == (1, "", "")
     assert hidden == {"6.0"}
     name, arguments = store.calls[0]
-    assert name == "select_live"
+    assert name == TURN_COMPACT_HELPER
     assert arguments["selectable"] == ["6.0"]
 
 
 async def test_a_selector_failure_is_reported_and_nothing_is_hidden() -> None:
     """A provider failure is a decision's absence, not an empty answer."""
-    store = Store(select_live={"arguments": "", "decision": "RuntimeError: down"})
+    store = Store(
+        **{TURN_COMPACT_HELPER: {"arguments": "", "failure": "RuntimeError: down"}}
+    )
     hidden: set[str] = set()
 
     result = await wired(store).compact_turn(
@@ -842,66 +860,83 @@ async def test_a_selector_failure_is_reported_and_nothing_is_hidden() -> None:
     assert "did not answer" in report(result)
 
 
-async def test_the_automatic_arguments_carry_a_failure_as_its_own_words() -> None:
-    """One sentence for both servers: the failure is the tool's argument.
+async def test_the_automatic_arguments_carry_a_failure_as_the_tools_result() -> None:
+    """One sentence for both servers: the failure is the tool pair's result.
 
-    The tool body refuses what it cannot read, and the reason the agent reads is
-    the provider's own, not a status word.
+    A helper's only failure is its model call failing; the result names the
+    tool's argument assembly, the provider's own words, and the fallback.
     """
     runtime = wired(
-        Store(select_live={"arguments": "", "decision": "RuntimeError: down"})
+        Store(
+            **{TURN_COMPACT_HELPER: {"arguments": "", "failure": "RuntimeError: down"}}
+        )
     )
     assert await runtime.compact_arguments(
         IDENTITY, a_view(), ["6.0"], REF.reference, prompt_window=1024
-    ) == {"compact": "the selector did not answer: RuntimeError: down"}
-
-    runtime = wired(Store(decide={"arguments": "", "decision": "TimeoutError: slow"}))
-    assert await runtime.rebuild_arguments(
-        IDENTITY, a_view(), REF.reference, prompt_window=1024
-    ) == {
-        "keep": (
-            "the decision did not happen: the decision model did not answer: "
-            "TimeoutError: slow; nothing was rebuilt, and the context in hand "
-            "is kept"
-        ),
-        "recall": {},
-    }
-
-
-async def test_a_decision_in_another_shape_is_a_failure_selection() -> None:
-    """A decision that copied a historical argument shape still reaches the tool.
-
-    The automatic call is the harness's, and its arguments must carry the tool's
-    own names; an answer shaped `{"context": …}` is carried as a failure
-    selection, so the call binds and the tool answers with its reason instead of
-    the harness raising a validation error before the body runs.
-    """
-    runtime = wired(
-        Store(decide={"arguments": '{"context": [1], "recall": {}}', "decision": ""})
+    ) == HelperArguments(
+        failure=(
+            "argument assembly failed: RuntimeError: down; nothing was compacted, "
+            "and the turn continues on its full view"
+        )
     )
-    selection = await runtime.rebuild_arguments(
-        IDENTITY, a_view(), REF.reference, prompt_window=1024
-    )
-
-    assert set(selection) == {"keep", "recall"}
-    assert selection["recall"] == {}
-    assert selection["keep"].startswith(
-        "the decision did not happen: the selection could not be read: "
-    )
-    assert "a rebuild needs `keep`" in selection["keep"]
-    assert "nothing was rebuilt" in selection["keep"]
 
     runtime = wired(
         Store(
-            decide={
-                "arguments": '{"keep": {"turn_ids": [7]}, "recall": {}}',
-                "decision": "",
+            **{
+                CONTEXT_REBUILD_HELPER: {
+                    "arguments": "",
+                    "failure": "TimeoutError: slow",
+                }
             }
         )
     )
     assert await runtime.rebuild_arguments(
         IDENTITY, a_view(), REF.reference, prompt_window=1024
-    ) == {"keep": {"turn_ids": [7]}, "recall": {}}
+    ) == HelperArguments(
+        failure=(
+            "argument assembly failed: TimeoutError: slow; nothing was rebuilt, and "
+            "the context in hand is kept"
+        )
+    )
+
+
+async def test_a_decision_in_another_shape_is_passed_to_the_tool() -> None:
+    """Assembling arguments does not check them; the tool is the one check.
+
+    An answer shaped `{"context": …}` is mapped to the tool's own argument names
+    as it came — a missing `keep` stays `None` — and reaches `_context_rebuild`,
+    which is where a selection that cannot be read becomes the tool error.
+    """
+    runtime = wired(
+        Store(
+            **{
+                CONTEXT_REBUILD_HELPER: {
+                    "arguments": '{"context": [1], "recall": {}}',
+                    "failure": "",
+                }
+            }
+        )
+    )
+    result = await runtime.rebuild_arguments(
+        IDENTITY, a_view(), REF.reference, prompt_window=1024
+    )
+
+    assert result == HelperArguments(arguments={"keep": None, "recall": {}})
+    assert result.failure == "", "a wrong shape is not a helper failure"
+
+    runtime = wired(
+        Store(
+            **{
+                CONTEXT_REBUILD_HELPER: {
+                    "arguments": '{"keep": {"turn_ids": [7]}, "recall": {}}',
+                    "failure": "",
+                }
+            }
+        )
+    )
+    assert await runtime.rebuild_arguments(
+        IDENTITY, a_view(), REF.reference, prompt_window=1024
+    ) == HelperArguments(arguments={"keep": {"turn_ids": [7]}, "recall": {}})
 
 
 class Down(Store):
@@ -915,39 +950,42 @@ class Down(Store):
         raise self.failure
 
 
-async def test_a_decision_that_cannot_be_called_is_a_failure_selection() -> None:
-    """A transport failure keeps the context; the turn is not failed."""
+async def test_a_helper_that_cannot_be_called_is_not_a_helper_failure() -> None:
+    """A transport failure is the plugin's, not the helper's LLM call failing.
+
+    Only the model call failing is a helper failure the pair reports; an
+    unreachable context plugin fails the turn like any missing plugin.
+    """
     runtime = TurnRuntime(
         default_config(), context_client=Down(RuntimeError("the provider is down"))
     )
 
-    assert await runtime.rebuild_arguments(IDENTITY, a_view(), REF.reference) == {
-        "keep": (
-            "the decision did not happen: the decision call failed: "
-            "RuntimeError: the provider is down; nothing was rebuilt, and the "
-            "context in hand is kept"
-        ),
-        "recall": {},
-    }
-    assert await runtime.compact_arguments(
-        IDENTITY, a_view(), ["6.0"], REF.reference
-    ) == {"compact": "the selector call failed: RuntimeError: the provider is down"}
+    with pytest.raises(RuntimeError, match="the provider is down"):
+        await runtime.rebuild_arguments(IDENTITY, a_view(), REF.reference)
+    with pytest.raises(RuntimeError, match="the provider is down"):
+        await runtime.compact_arguments(IDENTITY, a_view(), ["6.0"], REF.reference)
 
 
 async def test_the_decision_does_not_read_a_harness_failure_pair() -> None:
     """The pair stays in the conversation, but not in the next decision's input.
 
-    A failed rebuild writes `_context_rebuild` with the failure sentence under
-    `keep`; the agent must read it, but the next decision model must not see it
-    as an example of the tool it is about to fill.  A valid past pair stays: it
-    is a real selection and a useful example.
+    A failed assembly writes `_context_rebuild` with no arguments and the
+    failure as its result; the agent must read it, but the next decision model
+    must not see it as an example of the tool it is about to fill.  An older
+    failure-shaped pair is filtered the same way, and a valid past pair stays:
+    it is a real selection and a useful example.
     """
     failed_call = ToolCall(
         id="_harness_context_rebuild_failed",
         name="_context_rebuild",
+        arguments={},
+    )
+    legacy_call = ToolCall(
+        id="_harness_context_rebuild_legacy",
+        name="_context_rebuild",
         arguments={
-            # The shape the failed turn stored: an older failure sentence has
-            # no `DECISION_FAILED` prefix, and the filter must drop it too.
+            # The shape an older failed turn stored: a failure sentence under
+            # `keep`; the filter must drop it too.
             "keep": "the decision model did not answer: ToolError: Request timed out",
             "recall": {},
         },
@@ -962,20 +1000,31 @@ async def test_the_decision_does_not_read_a_harness_failure_pair() -> None:
         Message(role="assistant", content=None, tool_calls=[failed_call]),
         Message(
             role="tool",
-            content="Error: the decision did not happen",
+            content=(
+                "argument assembly failed: RuntimeError: down; nothing was "
+                "rebuilt, and the context in hand is kept"
+            ),
             tool_call_id=failed_call.id,
+        ),
+        Message(role="assistant", content=None, tool_calls=[legacy_call]),
+        Message(
+            role="tool",
+            content="Error: the decision did not happen",
+            tool_call_id=legacy_call.id,
         ),
         Message(role="assistant", content=None, tool_calls=[valid_call]),
         Message(role="tool", content="kept 1/1", tool_call_id=valid_call.id),
     ]
     store = Store(
-        decide={
-            "arguments": '{"keep": {"turn_ids": [1]}, "recall": {}}',
-            "decision": "",
+        **{
+            CONTEXT_REBUILD_HELPER: {
+                "arguments": '{"keep": {"turn_ids": [1]}, "recall": {}}',
+                "failure": "",
+            }
         }
     )
 
-    await wired(store).decide_context(IDENTITY, messages, REF.reference)
+    await wired(store).context_rebuild_helper(IDENTITY, messages, REF.reference)
 
     sent = store.calls[0][1]["messages"]
     assert [message["role"] for message in sent] == ["user", "assistant", "tool"]
@@ -988,20 +1037,24 @@ async def test_the_selector_does_not_read_a_harness_failure_pair() -> None:
     failed_call = ToolCall(
         id="_harness_turn_compact_failed",
         name="_turn_compact",
-        arguments={"compact": "the selector did not answer: timeout"},
+        arguments={},
     )
     messages = [
         Message(role="user", content="hi"),
         Message(role="assistant", content=None, tool_calls=[failed_call]),
         Message(
             role="tool",
-            content="Error: the compaction selection could not be read",
+            content="argument assembly failed: RuntimeError: down",
             tool_call_id=failed_call.id,
         ),
     ]
-    store = Store(select_live={"arguments": '{"compact": []}', "decision": ""})
+    store = Store(
+        **{TURN_COMPACT_HELPER: {"arguments": '{"compact": []}', "failure": ""}}
+    )
 
-    await wired(store).select_live(IDENTITY, messages, ["cur.0"], REF.reference, 1024)
+    await wired(store).turn_compact_helper(
+        IDENTITY, messages, ["cur.0"], REF.reference, 1024
+    )
 
     sent = store.calls[0][1]["messages"]
     assert [message["role"] for message in sent] == ["user"]
@@ -1012,10 +1065,10 @@ async def test_an_unreadable_answer_fails_the_turn_rather_than_becoming_argument
 ):
     """A store from another build is a build mismatch, not a provider failure.
 
-    Reading it as a decision would keep the context for a reason nobody can
+    Reading it as an answer would keep the context for a reason nobody can
     see; `UnreadableAnswer` is the type that fails the turn (SDD Appendix C).
     """
-    failure = unreadable("the context store", "return the decision's arguments", {})
+    failure = unreadable("the context store", "return the helper's answer", {})
     runtime = TurnRuntime(default_config(), context_client=Down(failure))
 
     with pytest.raises(UnreadableAnswer):
