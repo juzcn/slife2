@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- TUI display modes `classic` and `live` (`tui.display:`), toggled with `Ctrl+L`
+  and shown in the status bar. Live mode redraws the history after a context
+  rebuild and hides messages a turn compaction hides; the toggle writes the
+  choice back to the config so the next start restores it.
+
 ### Changed
 
 - Context decision argument assembly moved into the agent-invisible helper

@@ -2656,6 +2656,14 @@ to an agent with no window is refused by name (`NO_WINDOW`).
   (§8.1).
 - **A rebuilt conversation uses the live drawing calls**, not a second rendering
   vocabulary.
+- **The display has two modes, `classic` and `live`, from `tui.display:`.** The
+  agent runs identically in both; both draw the restored history at start-up.
+  `classic` is the event transcript unchanged — rebuilds and compactions do not
+  redraw it. `live` is special: each `ContextRebuilt` redraws the history from
+  `transcript` above the running turn's anchor (keeping its widgets), and each
+  `ViewCompacted` hides the messages whose live ids it carries; a rebuild or
+  the next turn restores the whole view. `Ctrl+L` toggles the mode, the status
+  bar shows it, and the choice is written back to `tui.display:`.
 
 ### 10.3 Approval
 

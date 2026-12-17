@@ -645,6 +645,14 @@ def test_an_explicit_zero_is_not_read_as_absent(tmp_path) -> None:
         load(path)
 
 
+def test_the_tui_display_mode_defaults_to_classic_and_reads_live(tmp_path) -> None:
+    """The window's display mode is a config choice; classic is the default."""
+    assert load(write(tmp_path, "tui: {}\n")).tui.display == "classic"
+    assert load(write(tmp_path, "tui:\n  display: live\n")).tui.display == "live"
+    with pytest.raises(ConfigError, match="not a display mode"):
+        load(write(tmp_path, "tui:\n  display: fancy\n"))
+
+
 def test_the_autoload_list_defaults_to_the_names_the_system_works_by(
     tmp_path,
 ) -> None:

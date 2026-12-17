@@ -33,7 +33,7 @@ rule.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from slife2.libs.harness import notes
@@ -78,41 +78,7 @@ def restore(chat: ChatView, turns: list[dict[str, Any]]) -> None:
     if not turns:
         return
 
-    drawn = 0
-    # Suppressed for the length of the rebuild.  Every mounted widget follows
-    # the tail on its own, and following during a rebuild means a scroll per
-    # widget towards an end that is still moving — which is what made a restored
-    # transcript jitter instead of appearing.
-    chat._autoscroll = False
-    with chat.app.batch_update():
-        for turn in turns:
-            try:
-                if isinstance(turn, Mapping) and turn.get("unreadable"):
-                    # **A row whose body the store could not read is damage, not
-                    # an empty turn.**  It is drawn as the error it is and not
-                    # counted as restored; the live context refuses it
-                    # separately (`TurnRuntime.restore`), so the model never runs
-                    # on the hole.  The isinstance guard is the same tolerance
-                    # the `except` below gives every other row a failed write
-                    # left half-finished.
-                    chat.add_error(t("turn_unreadable"))
-                    logger.warning(
-                        "a stored turn's body is unreadable: turn %r",
-                        turn.get("turn_id"),
-                    )
-                    continue
-                _draw_turn(chat, turn)
-            except Exception:  # noqa: BLE001 - a stored row is not ours to trust
-                # Named on the terminal, not only in the log: the count below is
-                # what came back, and the row that did not is the difference a
-                # reader has to be able to account for.  The row itself stays in
-                # the log line, where the store it contradicts can be looked at.
-                chat.add_error(t("turn_unreadable"))
-                logger.warning(
-                    "a stored turn could not be drawn: %r", turn, exc_info=True
-                )
-            else:
-                drawn += 1
+    drawn = _draw_turns(chat, turns)
 
     # One scroll, at the end, and following live again.  `jump_to_tail` rather
     # than `scroll_end` for the reason it exists: the re-arm is stated now, so a
@@ -125,21 +91,94 @@ def restore(chat: ChatView, turns: list[dict[str, Any]]) -> None:
     chat.jump_to_tail()
 
 
+async def redraw(
+    chat: ChatView, turns: list[dict[str, Any]], hidden: Collection[str] = ()
+) -> None:
+    """Replace the history above the live turn with *turns*, keeping the turn.
+
+    **Live mode's rebuild half.**  The running turn's widgets sit after its
+    anchor and its drawing state is saved across the history draw, so a rebuild
+    mid-turn redraws the historical context without disturbing the answer still
+    arriving.  `hidden` is the compaction projection the redrawn history is
+    shown under; a rebuild clears it before calling here.
+    """
+    state = await chat.begin_history_redraw()
+    was_autoscroll = chat._autoscroll
+    chat._autoscroll = False
+    try:
+        with chat.app.batch_update():
+            _draw_turns(chat, turns)
+    finally:
+        chat._autoscroll = was_autoscroll
+        chat.end_history_redraw(state)
+        chat.set_hidden(hidden)
+        if was_autoscroll:
+            chat.follow_tail()
+
+
+def _draw_turns(chat: ChatView, turns: list[dict[str, Any]]) -> int:
+    """Draw *turns* into *chat*; answer how many rows were actually drawn."""
+    drawn = 0
+    # Suppressed for the length of the rebuild.  Every mounted widget follows
+    # the tail on its own, and following during a rebuild means a scroll per
+    # widget towards an end that is still moving — which is what made a restored
+    # transcript jitter instead of appearing.
+    was_autoscroll = chat._autoscroll
+    chat._autoscroll = False
+    try:
+        with chat.app.batch_update():
+            for turn in turns:
+                try:
+                    if isinstance(turn, Mapping) and turn.get("unreadable"):
+                        # **A row whose body the store could not read is damage,
+                        # not an empty turn.**  It is drawn as the error it is
+                        # and not counted as restored; the live context refuses
+                        # it separately (`TurnRuntime.restore`), so the model
+                        # never runs on the hole.  The isinstance guard is the
+                        # same tolerance the `except` below gives every other
+                        # row a failed write left half-finished.
+                        chat.add_error(t("turn_unreadable"))
+                        logger.warning(
+                            "a stored turn's body is unreadable: turn %r",
+                            turn.get("turn_id"),
+                        )
+                        continue
+                    _draw_turn(chat, turn)
+                except Exception:  # noqa: BLE001 - a stored row is not ours to trust
+                    # Named on the terminal, not only in the log: the count
+                    # below is what came back, and the row that did not is the
+                    # difference a reader has to be able to account for.  The
+                    # row itself stays in the log line, where the store it
+                    # contradicts can be looked at.
+                    chat.add_error(t("turn_unreadable"))
+                    logger.warning(
+                        "a stored turn could not be drawn: %r", turn, exc_info=True
+                    )
+                else:
+                    drawn += 1
+    finally:
+        chat._autoscroll = was_autoscroll
+    return drawn
+
+
 def _draw_turn(chat: ChatView, turn: dict[str, Any]) -> None:
     """One stored turn: the question, the answers, and the work between them."""
     messages = turn.get("messages") or []
+    turn_id = int(turn.get("turn_id") or 0)
     # The results are collected first because they arrive *after* the call that
     # asked for them — a tool panel is opened by an assistant message and
     # completed by a tool message further down — so one walk cannot both open a
     # panel and know what to put in it.  Each result carries its message's
     # channel because a real cut-in's delivery has one, and that is what tells
-    # it from a `_check_new_input` pair that took nothing.
-    results: dict[str, tuple[str, str]] = {}
-    for message in messages:
+    # it from a `_check_new_input` pair that took nothing; its index is the
+    # message's live id (`{turn_id}.{index}`) so a compaction can hide the pair.
+    results: dict[str, tuple[str, str, int]] = {}
+    for index, message in enumerate(messages):
         if message.get("role") == "tool" and message.get("tool_call_id"):
             results[str(message["tool_call_id"])] = (
                 _text(message.get("content")),
                 str(message.get("channel") or ""),
+                index,
             )
 
     # When the question was asked, and what every line of this turn is stamped
@@ -170,6 +209,7 @@ def _draw_turn(chat: ChatView, turn: dict[str, Any]) -> None:
 
     for index, message in enumerate(messages):
         role = message.get("role")
+        mid = f"{turn_id}.{index}"
         if role == "user":
             if message.get("content") is None:
                 continue
@@ -187,6 +227,7 @@ def _draw_turn(chat: ChatView, turn: dict[str, Any]) -> None:
                 moment=asked,
                 footnote=footnote if index == 0 else "",
                 channel=str(turn.get("channel") or ""),
+                mids=(mid,),
             )
         elif role == "assistant":
             # **The harness's record of a turn that died is a line, not an
@@ -196,13 +237,17 @@ def _draw_turn(chat: ChatView, turn: dict[str, Any]) -> None:
             # it never said.
             failed = turn_failed_error(message.get("content"))
             if failed is not None:
-                chat.add_note(notes.turn_failed(failed), ends_turn=True)
+                chat.add_note(notes.turn_failed(failed), ends_turn=True, mids=(mid,))
                 continue
-            _draw_answer(chat, message, results)
+            _draw_answer(chat, message, results, turn_id, mid)
 
 
 def _draw_answer(
-    chat: ChatView, message: dict[str, Any], results: dict[str, tuple[str, str]]
+    chat: ChatView,
+    message: dict[str, Any],
+    results: dict[str, tuple[str, str, int]],
+    turn_id: int,
+    mid: str,
 ) -> None:
     """One assistant message — its reasoning, its answer, its tool panels."""
     calls = [ToolCall.from_wire(raw) for raw in message.get("tool_calls") or []]
@@ -229,7 +274,9 @@ def _draw_answer(
             chat.append_text(answer)
 
     for call in calls:
-        text, channel = results.get(call.id, ("", ""))
+        text, channel, result_index = results.get(call.id, ("", "", -1))
+        result_mid = f"{turn_id}.{result_index}" if result_index >= 0 else ""
+        mids = (mid, result_mid)
         if call.name == CHECK_NEW_INPUT and is_harness_call(call.id):
             # **A pair that took nothing is not a line somebody sent.**  The
             # loop writes the harness pair even when the queue was empty (or
@@ -247,7 +294,7 @@ def _draw_answer(
             # below.  The channel rides along for the same reason the live
             # event carries it: it is what strips a marker the sender's channel
             # put in front of the words.
-            chat.add_note(text, channel=channel)
+            chat.add_note(text, channel=channel, mids=mids)
         elif is_harness(call.name) and is_harness_call(call.id):
             # **A pair the machinery wrote is a line the person can see.**  The
             # pair is skipped as a panel; the machinery's answer is a note — and
@@ -256,13 +303,16 @@ def _draw_answer(
             # the ordinary panel below: the call is the model's.
             if text:
                 chat.add_note(
-                    notes.unloaded(text) if call.name == FUNC_TOOL_UNLOAD else text
+                    notes.unloaded(text) if call.name == FUNC_TOOL_UNLOAD else text,
+                    mids=mids,
                 )
         else:
-            _draw_tool(chat, call, text)
+            _draw_tool(chat, call, text, mids)
 
 
-def _draw_tool(chat: ChatView, call: ToolCall, result: str) -> None:
+def _draw_tool(
+    chat: ChatView, call: ToolCall, result: str, mids: Sequence[str] = ()
+) -> None:
     """A tool panel, opened and completed — the two halves of a live call.
 
     The result is shown through `preview`, exactly as a live one is: the wire
@@ -276,7 +326,7 @@ def _draw_tool(chat: ChatView, call: ToolCall, result: str) -> None:
     # counter comes from the event.  Zero is the widget's "nobody said", which
     # leaves the counter off rather than claiming `(0)` — the same rule the
     # duration below follows.
-    chat.add_tool_start(call.id, call.name, call.arguments)
+    chat.add_tool_start(call.id, call.name, call.arguments, mids=mids)
     chat.add_tool_end(
         call.id,
         # See the module docstring: a failure is not in the record, so a rebuilt
@@ -287,6 +337,7 @@ def _draw_tool(chat: ChatView, call: ToolCall, result: str) -> None:
         # And neither is how long it took.  Zero is the widget's "nobody said",
         # which leaves the duration off the header rather than claiming none.
         0,
+        mids=mids,
     )
 
 

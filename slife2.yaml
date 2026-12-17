@@ -329,6 +329,13 @@ agent:
   # A Jinja2 template beside this file; omit for the shipped one.
   # system_prompt: prompts/jack.j2
 
+# How the terminal window displays the conversation: `classic` draws events as
+# they arrive and leaves rebuilds and compactions to the model's view; `live`
+# redraws the history after a rebuild and hides what a compaction hides.
+# `Ctrl+L` toggles it and writes the chosen mode back here.
+tui:
+  display: live
+
 # The organization model.  A profile is a catalog of **posts** — roles, not
 # agent names.  A run takes one with `--post post.profile` (for example
 # `--post coder.dev`); without `--post` the run is classic: no charter, no

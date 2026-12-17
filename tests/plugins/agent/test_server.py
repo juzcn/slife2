@@ -1515,7 +1515,12 @@ async def test_a_cut_in_says_where_it_came_from_and_which_submission_it_drew(
         event for event in seen if isinstance(event, MessageCutIn) and event.channel
     ]
     assert cut_ins == [
-        MessageCutIn(text="two", channel="wechat", receipt="window-7"),
+        MessageCutIn(
+            text="two",
+            channel="wechat",
+            receipt="window-7",
+            mids=("cur.5", "cur.6"),
+        ),
     ]
 
 

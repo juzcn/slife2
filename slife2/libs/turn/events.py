@@ -91,6 +91,34 @@ class UsageReported:
 
 
 @dataclass(frozen=True)
+class ContextRebuilt:
+    """A rebuild changed the durable live context, or cleared a compaction's view.
+
+    **One event for both changes**, because a rebuild starts the turn's
+    projection over even when the selection is what was already in hand: the
+    view a compaction hid becomes whole again, and a display tracking the model's
+    view has to redraw the history either way.  `turn_ids` is the live context
+    the conversation now runs on, oldest first; the history rows themselves are
+    read from `transcript` rather than carried on every notification.
+    """
+
+    turn_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class ViewCompacted:
+    """A compaction hid messages from the running turn's view.
+
+    **The whole hidden set, not a delta.**  A display that missed an event
+    still converges from the next one, and `set` semantics is what the server's
+    `hidden` is: ids are live ids (`{turn_id}.{index}` or `cur.{index}`), and a
+    rebuild or a new turn clears them all.
+    """
+
+    hidden: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class TextDelta:
     """A piece of the assistant's visible answer."""
 
@@ -131,6 +159,10 @@ class ToolCallStarted:
     #: rather than drawn as `(0)`.
     iteration: int = 0
     max_iterations: int = 0
+    #: The live id of the assistant message carrying this call (`cur.N` for
+    #: the running turn), so a display can tie the call's panel to the message
+    #: a compaction hides.  Empty for a message nobody can address.
+    mid: str = ""
 
 
 @dataclass(frozen=True)
@@ -215,6 +247,9 @@ class ToolCallFinished:
     result_preview: str
     result_chars: int
     elapsed_ms: int
+    #: The live id of this call's tool-result message, for the same reason as
+    #: `ToolCallStarted.mid` — the exchange is hidden by both of its ids.
+    mid: str = ""
 
 
 @dataclass(frozen=True)
@@ -241,6 +276,10 @@ class MessageCutIn:
     text: str
     channel: str = ""
     receipt: str = ""
+    #: The live ids of the harness pair behind this line (assistant call and
+    #: tool result), so a display can hide the note with the exchange when a
+    #: compaction drops it.  Empty for a line with no pair to address.
+    mids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -269,6 +308,8 @@ class TurnFinished:
 TurnEvent = (
     ToolsCounted
     | UsageReported
+    | ContextRebuilt
+    | ViewCompacted
     | TextDelta
     | ThinkingDelta
     | ToolCallStarted
@@ -357,6 +398,10 @@ def encode(event: TurnEvent) -> str:
         case UsageReported(last_usage=last_usage):
             # One per model call, so the key names can be short like the rest.
             payload = {"t": "usage", "last": last_usage.to_wire()}
+        case ContextRebuilt(turn_ids=turn_ids):
+            payload = {"t": "context_rebuilt", "ids": list(turn_ids)}
+        case ViewCompacted(hidden=hidden):
+            payload = {"t": "view_compacted", "hidden": list(hidden)}
         case TextDelta(text):
             payload = {"t": "text", "d": text}
         case ThinkingDelta(text=text):
@@ -382,6 +427,7 @@ def encode(event: TurnEvent) -> str:
                     if event.max_iterations
                     else {}
                 ),
+                **({"mid": event.mid} if event.mid else {}),
             }
         case ToolApprovalRequested(
             call_id=call_id, name=name, arguments=arguments, request_id=request_id
@@ -425,6 +471,7 @@ def encode(event: TurnEvent) -> str:
                 "d": result_preview,
                 "n": result_chars,
                 "ms": elapsed_ms,
+                **({"mid": event.mid} if event.mid else {}),
             }
         case MessageCutIn(text=text, channel=channel, receipt=receipt):
             payload = {
@@ -435,6 +482,7 @@ def encode(event: TurnEvent) -> str:
                 # the submitting window's, and a message from any other caller
                 # has none.
                 **({"r": receipt} if receipt else {}),
+                **({"m": list(event.mids)} if event.mids else {}),
             }
         case TurnFinished(text, usage, last_usage, iterations, stop_reason):
             payload = {
@@ -498,6 +546,18 @@ def _usage_ok(raw: Any) -> bool:
     return isinstance(raw, dict) and all(_int_at(raw, key) for key in _USAGE_FIELDS)
 
 
+def _int_list_ok(raw: Any) -> bool:
+    """A list of turn ids: whole ints, never bools or text."""
+    return isinstance(raw, list) and all(
+        isinstance(value, int) and not isinstance(value, bool) for value in raw
+    )
+
+
+def _str_list_ok(raw: Any) -> bool:
+    """A list of live message ids."""
+    return isinstance(raw, list) and all(isinstance(value, str) for value in raw)
+
+
 def decode(message: str) -> TurnEvent | None:
     """Decode a progress notification's `message` back into a turn event.
 
@@ -524,6 +584,10 @@ def decode(message: str) -> TurnEvent | None:
             return ToolsCounted(total=payload["n"], loaded=payload["l"])
         case "usage" if _usage_ok(payload.get("last")):
             return UsageReported(last_usage=Usage.from_wire(payload["last"]))
+        case "context_rebuilt" if _int_list_ok(payload.get("ids")):
+            return ContextRebuilt(tuple(payload["ids"]))
+        case "view_compacted" if _str_list_ok(payload.get("hidden")):
+            return ViewCompacted(tuple(payload["hidden"]))
         case "text" if isinstance(payload.get("d"), str):
             return TextDelta(text=payload["d"])
         case "thinking" if isinstance(payload.get("d"), str):
@@ -536,12 +600,16 @@ def decode(message: str) -> TurnEvent | None:
                 # `args` is omitted when empty and written as a mapping
                 # otherwise; anything else is not this build's line.
                 return None
+            mid = payload.get("mid", "")
+            if not isinstance(mid, str):
+                return None
             return ToolCallStarted(
                 call_id=payload["id"],
                 name=payload["name"],
                 arguments=arguments,
                 iteration=int(payload.get("iteration") or 0),
                 max_iterations=int(payload.get("max_iterations") or 0),
+                mid=mid,
             )
         case "tool_approval" if _strings_ok(payload, "id", "r", "name"):
             arguments = payload.get("args", {})
@@ -582,6 +650,9 @@ def decode(message: str) -> TurnEvent | None:
             and isinstance(payload.get("ok"), bool)
             and _counts_ok(payload, "n", "ms")
         ):
+            mid = payload.get("mid", "")
+            if not isinstance(mid, str):
+                return None
             return ToolCallFinished(
                 call_id=payload["id"],
                 name=payload["name"],
@@ -589,15 +660,20 @@ def decode(message: str) -> TurnEvent | None:
                 result_preview=payload["d"],
                 result_chars=payload["n"],
                 elapsed_ms=payload["ms"],
+                mid=mid,
             )
         case "cut_in" if _strings_ok(payload, "d", "c"):
             receipt = payload.get("r", "")
             if not isinstance(receipt, str):
                 return None
+            raw_mids = payload.get("m", [])
+            if not _str_list_ok(raw_mids):
+                return None
             return MessageCutIn(
                 text=payload["d"],
                 channel=payload["c"],
                 receipt=receipt,
+                mids=tuple(raw_mids),
             )
         case "done" if (
             _strings_ok(payload, "d", "stop")

@@ -369,6 +369,7 @@ default 100, `0` disables it, and it is ignored outside mirrored mode.
 | `Ctrl+C` | Copy when something is selected; otherwise interrupt; otherwise quit. |
 | `Ctrl+S` | Open the model picker. `↑`/`↓` move, `Enter` selects, `Esc` closes. |
 | `Ctrl+O` | Open the picker for subagents and running agent tasks; choosing one opens a read-only view. `Esc` closes it. |
+| `Ctrl+L` | Toggle the display mode between `classic` and `live`; the status bar names the mode and the choice is written to `tui.display:`. |
 | `Ctrl+Q` | Quit (Textual's binding; not shown because terminals with flow control may consume it). |
 | `PageUp` / `PageDown` | Page the transcript. |
 | `Home` / `End` | Jump to the start or end of the transcript. |
@@ -376,6 +377,24 @@ default 100, `0` disables it, and it is ignored outside mirrored mode.
 
 The mouse wheel scrolls the transcript. Scrolling up holds the view while new
 tokens arrive; sending a message returns it to the end.
+
+### Display modes
+
+The terminal has two display modes, chosen by `tui.display:` (`classic` by
+default) and toggled with `Ctrl+L`. The agent runs identically in both; only
+the view differs.
+
+- **`classic`** is the existing transcript: events are drawn as they arrive,
+  and a context rebuild or a compaction edits the model's view without
+  redrawing the window.
+- **`live`** follows the model's live view: a context rebuild that changes the
+  context redraws the history from the conversation the turn now runs on, and a
+  turn compaction hides the messages it removed from the view (a rebuild or the
+  next turn shows them again).
+
+Both modes draw the restored conversation when the window opens. The status bar
+shows the current mode, and `Ctrl+L` writes the chosen mode back to
+`tui.display:` so the next start restores it.
 
 ### Sending messages
 
@@ -536,6 +555,7 @@ is a `${VAR}` reference resolved at runtime.
 | `skills:` | Environment for playbooks under `skills/`. |
 | `agent:` | The iteration cap and the system-prompt template. |
 | `context:` | Limits for the context decision. |
+| `tui:` | The window's display mode (`display: classic` or `live`). |
 | `agent-task:` | `max_running`, the number of background tasks per agent. |
 | `subagent:` | `max_running` and the `org` for the local subagent network; its broker and provider are the machine config's. |
 | `peer_agent:` | The remote peer-agent network; its broker is its own and may be global (absent, it defaults to the machine's local broker). |
@@ -547,8 +567,8 @@ is a `${VAR}` reference resolved at runtime.
 sections of this file: they are the machine config's (see
 [Location](#location)).
 
-There is no `wechat:`, `cabinet:`, `schedule:`, or `tui:` section. A WeChat login
-is created by scanning a QR code and stored under the agent's directory. The
+There is no `wechat:`, `cabinet:`, or `schedule:` section. A WeChat login is
+created by scanning a QR code and stored under the agent's directory. The
 cabinet, scheduler, and terminal inbox are enabled by their servers and by the
 data they hold.
 
@@ -577,6 +597,9 @@ policy decides: some servers run keyless, others refuse in their own words.
 agent:
   max_iterations: 0          # 0 or absent means no cap
   compact_at: 0.9            # of the prompt budget (window - max_tokens); 0 disables
+
+tui:
+  display: classic           # classic | live (Ctrl+L toggles and saves)
 
 context:
   ceiling: 0.8               # of the same budget

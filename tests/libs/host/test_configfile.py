@@ -23,6 +23,7 @@ from slife2.libs.host.configfile import (
     set_default,
     set_enabled,
     set_organization,
+    set_tui_display,
     update_entry,
     upsert,
 )
@@ -742,6 +743,18 @@ def test_the_default_is_written_and_still_judged_by_the_caller(tmp_path) -> None
 def test_an_absent_default_reads_as_empty(tmp_path) -> None:
     path = write(tmp_path, REQUIRED)
     assert read_default(path=path) == ""
+
+
+def test_the_tui_display_mode_is_written_and_read_back(tmp_path) -> None:
+    """`Ctrl+L`'s write: the scalar lands under `tui:` and the loader reads it."""
+    path = write(tmp_path)
+    set_tui_display("live", path=path)
+    assert load(path).tui.display == "live"
+    assert "# slife2.yaml — the explanation lives here" in path.read_text(
+        encoding="utf-8"
+    )
+    set_tui_display("classic", path=path)
+    assert load(path).tui.display == "classic"
 
 
 def test_an_update_reads_and_writes_inside_one_lock(tmp_path) -> None:

@@ -28,10 +28,13 @@ from textual.widgets import Static
 
 import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import FUNC_TOOL_UNLOAD, ServerCounts, ToolCounts
+from slife2.libs.host import configfile
+from slife2.libs.host.config import load
 from slife2.libs.plugin.vocabulary import NOTE, Handover
 from slife2.libs.turn.context import turn_failed_note
 from slife2.libs.turn.events import (
     PREVIEW_CHARS,
+    ContextRebuilt,
     MessageCutIn,
     TextDelta,
     ThinkingDelta,
@@ -41,6 +44,7 @@ from slife2.libs.turn.events import (
     ToolsCounted,
     TurnFinished,
     UsageReported,
+    ViewCompacted,
 )
 from slife2.libs.turn.messages import Message, ToolCall, Usage
 from slife2.libs.turn.tools import (
@@ -1525,6 +1529,291 @@ async def test_a_restarted_window_shows_the_conversation_it_left() -> None:
     # only replayed the text would leave out.
     assert len(panels) == 1
     assert "Calc" in panels[0].plain_text()
+
+
+async def test_the_status_bar_shows_the_display_mode_and_ctrl_l_toggles_it() -> None:
+    """**The mode is visible and the key switches it.**  Classic is the
+    default; Ctrl+L toggles, the bar says which mode is active, and the choice
+    is written to `tui.display:` so the next start restores it."""
+    path = configfile.config_path()
+    client = FakeAgentClient(answering("ok"))
+    app = window(client)
+    app._config_path = str(path)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        assert "classic mode" in status(app)
+        assert "Live mode" not in status(app)
+
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert "Live mode" in status(app)
+        assert load(path).tui.display == "live"
+
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert "classic mode" in status(app)
+        assert load(path).tui.display == "classic"
+
+
+async def test_live_mode_still_renders_the_restored_history_at_startup() -> None:
+    """**Live mode is special only on a change.**  Opening in live mode still
+    draws the stored conversation just as classic does."""
+    client = answering_with(*CONVERSATION)
+    app = window(client, display_mode="live")
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        text = shown(app)
+    assert "You> what is 6*7?" in text
+    assert "jack> it is 42" in text
+    assert "You> and times two?" in text
+    assert "jack> 84" in text
+
+
+async def test_classic_leaves_the_view_alone_when_a_compaction_hides_messages() -> None:
+    """The classic transcript is unchanged: a view-change event draws nothing."""
+
+    def respond(prompt: str, on_event) -> str:
+        on_event(ViewCompacted(("1.1", "1.2")))
+        on_event(TextDelta("answer"))
+        return "answer"
+
+    client = answering_with(*CONVERSATION)
+    client._respond = respond
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        await submit(pilot, "hi")
+        await settle(pilot, app)
+        text = shown(app)
+    assert "You> what is 6*7?" in text
+    assert "Calc" in text
+    assert "jack> it is 42" in text
+
+
+async def test_live_mode_hides_what_a_compaction_hides_and_shows_it_on_a_rebuild() -> (
+    None
+):
+    """**Live mode follows the model's projection.**  A compaction hides the
+    tool exchange it dropped; a rebuild resets that projection and shows it
+    again."""
+
+    def respond(prompt: str, on_event) -> str:
+        on_event(ViewCompacted(("1.1", "1.2")))
+        on_event(TextDelta("answer"))
+        return "answer"
+
+    client = answering_with(*CONVERSATION)
+    client._respond = respond
+    app = window(client, display_mode="live")
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        await submit(pilot, "hi")
+        await settle(pilot, app)
+        hidden_text = shown(app)
+        assert "You> what is 6*7?" in hidden_text
+        assert "Calc" not in hidden_text
+        assert "jack> it is 42" in hidden_text
+
+    # A second window whose turn compacts and then rebuilds the context: the
+    # rebuild's reset makes the hidden exchange visible again.
+    client = answering_with(*CONVERSATION)
+    gate = asyncio.Event()
+
+    async def related(prompt, on_event, **kwargs):
+        on_event(ViewCompacted(("1.1", "1.2")))
+        on_event(ContextRebuilt((1, 2)))
+        on_event(TextDelta("answer"))
+        await gate.wait()
+        return TurnReply("answer")
+
+    client.run_turn = related  # type: ignore[method-assign]
+    app = window(client, display_mode="live")
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        reads = client.reads
+        await submit(pilot, "hi")
+        assert await settled(pilot, lambda: client.reads > reads)
+        assert await settled(pilot, lambda: "Calc" in shown(app))
+        text = shown(app)
+        assert "You> hi" in text
+        assert "jack> answer" in text
+        gate.set()
+        await settle(pilot, app)
+
+
+async def test_live_mode_hides_a_compacted_exchange_of_the_running_turn() -> None:
+    """**The running turn's messages are addressable too.**  A compaction names
+    the live ids of this turn's tool exchange; its streamed text and panel go
+    with it."""
+    gate = asyncio.Event()
+    client = FakeAgentClient(answering("unused"))
+
+    async def run_turn(prompt, on_event, **kwargs):
+        on_event(TextDelta("checking"))
+        on_event(
+            ToolCallStarted(
+                call_id="c1", name="calc", arguments={"e": "6*7"}, mid="cur.1"
+            )
+        )
+        on_event(
+            ToolCallFinished(
+                call_id="c1",
+                name="calc",
+                ok=True,
+                result_preview="42",
+                result_chars=2,
+                elapsed_ms=1,
+                mid="cur.2",
+            )
+        )
+        on_event(ViewCompacted(("cur.1", "cur.2")))
+        on_event(TextDelta("answer"))
+        await gate.wait()
+        return TurnReply("checkinganswer")
+
+    client.run_turn = run_turn  # type: ignore[method-assign]
+    app = window(client, display_mode="live")
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        await submit(pilot, "hi")
+        await pilot.pause()
+        text = shown(app)
+        assert "You> hi" in text
+        assert "checking" not in text
+        assert "Calc" not in text
+        assert "jack> answer" in text
+        gate.set()
+        await settle(pilot, app)
+
+
+async def test_switching_classic_to_live_applies_a_compaction_already_seen() -> None:
+    """What classic ignored is tracked, so Ctrl+L shows the current view."""
+    gate = asyncio.Event()
+    client = answering_with(*CONVERSATION)
+
+    async def run_turn(prompt, on_event, **kwargs):
+        on_event(ViewCompacted(("1.1", "1.2")))
+        on_event(TextDelta("answer"))
+        await gate.wait()
+        return TurnReply("answer")
+
+    client.run_turn = run_turn  # type: ignore[method-assign]
+    app = window(client)  # classic
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        await submit(pilot, "hi")
+        await pilot.pause()
+        assert "Calc" in shown(app), "classic keeps what it drew"
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert "Calc" not in shown(app), "live applies the hidden set it tracked"
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert "Calc" in shown(app), "classic shows the transcript whole again"
+        gate.set()
+        await settle(pilot, app)
+
+
+async def test_live_mode_hides_a_later_turns_compaction_of_an_earlier_turn() -> None:
+    """**A turn that ran live is redrawn under its historical ids.**  A
+    compaction in the next turn names `{turn_id}.{index}`; the redraw on the
+    view change gives the earlier turn's widgets those ids before hiding."""
+    client = FakeAgentClient(answering("unused"))
+    gate = asyncio.Event()
+    turns_run = 0
+
+    async def run_turn(prompt, on_event, **kwargs):
+        nonlocal turns_run
+        turns_run += 1
+        if turns_run == 1:
+            on_event(TextDelta("checking"))
+            on_event(
+                ToolCallStarted(
+                    call_id="c1", name="calc", arguments={"e": "6*7"}, mid="cur.1"
+                )
+            )
+            on_event(
+                ToolCallFinished(
+                    call_id="c1",
+                    name="calc",
+                    ok=True,
+                    result_preview="42",
+                    result_chars=2,
+                    elapsed_ms=1,
+                    mid="cur.2",
+                )
+            )
+            on_event(TextDelta("it is 42"))
+            # The server stores the turn before answering its caller.
+            client.turns = [CONVERSATION[0]]
+            return TurnReply("checkingit is 42")
+        on_event(ViewCompacted(("1.1", "1.2")))
+        on_event(TextDelta("second"))
+        await gate.wait()
+        return TurnReply("second")
+
+    client.run_turn = run_turn  # type: ignore[method-assign]
+    app = window(client, display_mode="live")
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "one")
+        await settle(pilot, app)
+        assert "Calc" in shown(app)
+        reads = client.reads
+        await submit(pilot, "two")
+        assert await settled(pilot, lambda: client.reads > reads)
+        assert await settled(pilot, lambda: "Calc" not in shown(app))
+        text = shown(app)
+        assert "jack> it is 42" in text
+        assert "You> two" in text
+        assert "jack> second" in text
+        gate.set()
+        await settle(pilot, app)
+
+
+async def test_live_mode_redraws_the_history_after_a_rebuild_and_keeps_the_turn() -> (
+    None
+):
+    """**The rebuild redraw.**  The window reads the rebuilt stored context and
+    replaces the history above the running turn: dropped turns disappear,
+    recalled turns appear, and the turn's own bubble and answer stay."""
+    recalled = stored(
+        Message(role="user", content="recalled question"),
+        Message(role="assistant", content="recalled answer"),
+        turn_id=9,
+    )
+    client = answering_with(*CONVERSATION)
+    gate = asyncio.Event()
+    client.prompts = []
+
+    async def run_turn(prompt, on_event, **kwargs):
+        # The rebuild lands mid-turn: the history is replaced while the running
+        # turn's own widgets must stay.
+        client.turns = [CONVERSATION[1], recalled]
+        on_event(ContextRebuilt((2, 9)))
+        on_event(TextDelta("answer"))
+        await gate.wait()
+        return TurnReply("answer")
+
+    client.run_turn = run_turn  # type: ignore[method-assign]
+    app = window(client, display_mode="live")
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        reads = client.reads
+        await submit(pilot, "now")
+        assert await settled(pilot, lambda: client.reads > reads)
+        assert await settled(pilot, lambda: "recalled question" in shown(app))
+        text = shown(app)
+        assert "You> what is 6*7?" not in text, "the dropped turn is gone"
+        assert "You> and times two?" in text
+        assert "jack> 84" in text
+        assert "You> recalled question" in text
+        assert "jack> recalled answer" in text
+        assert "You> now" in text
+        assert "jack> answer" in text
+        assert text.index("recalled answer") < text.index("You> now")
+        assert "[restored" not in text, "a redraw is not a restore"
+        gate.set()
+        await settle(pilot, app)
 
 
 async def test_a_restored_failed_turn_reads_as_the_harness_line_not_an_answer() -> None:

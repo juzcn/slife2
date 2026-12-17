@@ -304,7 +304,12 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
     # display's whole account of a message that arrived mid-turn.
     assert answered.channel == "tui"
     assert [e for e in observer.events if isinstance(e, MessageCutIn)] == [
-        MessageCutIn(text="the second message", channel="tui", receipt="submission-1")
+        MessageCutIn(
+            text="the second message",
+            channel="tui",
+            receipt="submission-1",
+            mids=("cur.3", "cur.4"),
+        )
     ]
 
     # The model's next request carries it — which is the only reason the pair is
@@ -366,7 +371,7 @@ async def test_a_failed_argument_assembly_writes_the_pair_without_running_the_to
     assert call.id.startswith("_harness_context_rebuild_")
     assert (messages[2].tool_call_id, messages[2].content) == (call.id, failure)
     assert [e for e in observer.events if isinstance(e, MessageCutIn)] == [
-        MessageCutIn(text=failure)
+        MessageCutIn(text=failure, mids=("cur.1", "cur.2"))
     ]
     assert not [e for e in observer.events if isinstance(e, ToolCallStarted)], (
         "a helper failure is not a tool panel"
@@ -411,7 +416,7 @@ async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
     answered = [m for m in messages if m.role == "tool" and m.channel == "tui"]
     assert [m.content for m in answered] == ["the fitted head"]
     assert [e for e in observer.events if isinstance(e, MessageCutIn)] == [
-        MessageCutIn(text=big, channel="tui", receipt="s-1")
+        MessageCutIn(text=big, channel="tui", receipt="s-1", mids=("cur.1", "cur.2"))
     ]
 
 
@@ -496,6 +501,7 @@ async def test_a_message_the_model_takes_early_is_the_same_cut_in() -> None:
             text="the message the model took",
             channel="wechat",
             receipt="submission-9",
+            mids=("cur.1", "cur.2"),
         )
     ]
 

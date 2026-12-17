@@ -937,6 +937,23 @@ def set_default(
     logger.info("config_set_default value=%s", value)
 
 
+def set_tui_display(value: str, *, path: Path | None = None) -> None:
+    """Write `tui.display`, the window's display mode (`classic` or `live`).
+
+    **A scalar of its section, beside the entries it does not have.**  The
+    loader judges the candidate before the swap (`_edit`), so a value the next
+    start would refuse is never written.
+    """
+    target = path or config_path()
+
+    def mutate(document: CommentedMap) -> None:
+        section = cast(CommentedMap, _section(document, "tui"))
+        section["display"] = value
+
+    _edit(target, mutate)
+    logger.info("config_set_tui_display value=%s", value)
+
+
 def _read(target: Path) -> dict[str, Any]:
     """The file, as plain data — *refused* rather than defaulted when unreadable.
 

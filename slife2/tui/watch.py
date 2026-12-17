@@ -42,6 +42,7 @@ from textual.worker import Worker
 from slife2.libs.harness.i18n import t
 from slife2.libs.turn.events import (
     ApprovalDelegated,
+    ContextRebuilt,
     MessageCutIn,
     SurfaceRequested,
     TextDelta,
@@ -52,6 +53,7 @@ from slife2.libs.turn.events import (
     ToolsCounted,
     TurnFinished,
     UsageReported,
+    ViewCompacted,
 )
 from slife2.libs.turn.watch import (
     Closed,
@@ -288,9 +290,10 @@ class WatchScreen(SlifeScreen):
                 # The same rule as an approval.  A watcher is read-only; a
                 # surface it cannot answer is not drawn.
                 return
-            case ToolsCounted() | UsageReported():
-                # The window's status bar is the only reader of these, and this
-                # screen has none (`slife2.tui.draw` says the same on its side).
+            case ToolsCounted() | UsageReported() | ContextRebuilt() | ViewCompacted():
+                # The window's status bar and live view are the readers of
+                # these, and this screen has neither (`slife2.tui.draw` says the
+                # same on its side).
                 return
             case (
                 TextDelta()

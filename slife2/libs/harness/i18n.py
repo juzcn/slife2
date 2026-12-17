@@ -541,6 +541,20 @@ _STRINGS: dict[str, dict[str, str]] = {
         "zh": "计划 {done}/{total}",
     },
     # ── the status bar (`slife2.tui.widgets.StatusBar`) ───────────────────
+    # The display mode the window is in: the classic transcript, or Live mode
+    # following the model's live view (`tui.display:`).
+    "status_mode_classic": {
+        "en": "classic mode",
+        "zh": "经典模式",
+    },
+    "status_mode_live": {
+        "en": "Live mode",
+        "zh": "Live 模式",
+    },
+    "display_mode_unsaved": {
+        "en": "the display mode was not saved: {err}",
+        "zh": "显示模式未写入配置：{err}",
+    },
     "status_working": {
         "en": "working",
         "zh": "处理中",
@@ -569,8 +583,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     # — because they are what is printed on the keyboard and a translated one
     # breaks the key-to-action scan; the words after them are the words.
     "status_keybinds": {
-        "en": "Esc/Ctrl+C interrupt  Ctrl+S model  Ctrl+O watch  Ctrl+C quit",
-        "zh": "Esc/Ctrl+C 中断  Ctrl+S 模型  Ctrl+O 观看  Ctrl+C 退出",
+        "en": "Esc/Ctrl+C interrupt  Ctrl+S model  Ctrl+O watch  Ctrl+L mode  Ctrl+C quit",
+        "zh": "Esc/Ctrl+C 中断  Ctrl+S 模型  Ctrl+O 观看  Ctrl+L 模式  Ctrl+C 退出",
     },
 }
 

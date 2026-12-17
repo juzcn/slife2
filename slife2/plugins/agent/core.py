@@ -103,11 +103,13 @@ from slife2.libs.turn.context import (
 )
 from slife2.libs.turn.events import (
     ApprovalDelegated,
+    ContextRebuilt,
     SurfaceRequested,
     ToolApprovalRequested,
     ToolsCounted,
     TurnEvent,
     TurnObserver,
+    ViewCompacted,
     emit,
     encode,
 )
@@ -2832,6 +2834,7 @@ class AgentCore:
         caller = turn_of(request_meta(ctx))
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to rebuild."
+        had_hidden = bool(loop.hidden)
         try:
             applied = await self.runtime.apply_rebuild(
                 (loop.agent, loop.subagent),
@@ -2853,6 +2856,11 @@ class AgentCore:
             return "This turn has no opening message; nothing to rebuild."
         loop.turn_opening = applied.opening
         rebuilt = applied.rebuilt
+        if (rebuilt.changed or had_hidden) and loop.live is not None:
+            # **The view the turn now runs on**, for a display following the
+            # model's live context.  A no-op selection still resets a
+            # compaction's projection, so a cleared view is a change too.
+            loop.live.view_changed(ContextRebuilt(tuple(loop.turn_ids)))
         logger.info(
             "context_rebuilt %s changed=%s kept=%d in_hand=%d outside=%d "
             "recalled=%d rerank=%s screen=%s decision=%s",
@@ -2931,6 +2939,10 @@ class AgentCore:
             )
         except compact_view.Refusal as exc:
             raise ToolError(str(exc)) from None
+        if result.dropped and loop.live is not None:
+            # **The whole hidden set**, for a display following the model's
+            # live view; a selection that dropped nothing changed nothing.
+            loop.live.view_changed(ViewCompacted(tuple(sorted(loop.hidden))))
         logger.info(
             "turn_compact %s seen=%d dropped=%d held=%d decision=%s hold=%s",
             describe((loop.agent, loop.subagent)),

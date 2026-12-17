@@ -40,7 +40,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, TypeVar
@@ -414,6 +415,24 @@ class ChatView(VerticalScroll):
         #: restore turns it off, mounts the whole history and scrolls exactly
         #: once at the end — a scroll per widget is what makes a rebuild jitter.
         self._autoscroll = True
+        #: The widget that opened the live turn being drawn (`add_user`'s
+        #: bubble), so a live-mode redraw replaces the history above it without
+        #: touching the running turn's streaming block and tool panels.
+        self._live_anchor: Widget | None = None
+        #: Set when a live turn starts; the next widget `_add` mounts is its
+        #: anchor.
+        self._awaiting_anchor = False
+        #: Where a history redraw mounts its widgets — before the live turn's
+        #: anchor, or the end of the transcript when no turn is running.
+        self._insert_before: Widget | None = None
+        #: The live-view ids (`{turn_id}.{index}`, `cur.{index}`) each message
+        #: widget belongs to.
+        self._mids: dict[Widget, set[str]] = {}
+        #: The ids a compaction has hidden from the model's view.
+        self._hidden: set[str] = set()
+        #: Assistant blocks streamed since the last tool boundary, waiting for
+        #: the call's start event to name the message they belong to.
+        self._pending_text: list[Widget] = []
 
     # --- following the tail --------------------------------------------------
 
@@ -513,12 +532,123 @@ class ChatView(VerticalScroll):
         if not await redirect_printable(self, event):
             await super()._on_key(event)
 
-    def _add(self, widget: WidgetT, classes: str = "") -> WidgetT:
+    def _mount_widget(self, widget: Widget) -> None:
+        """Mount at the end, or before the live turn's anchor during a redraw."""
+        if self._insert_before is not None:
+            self.mount(widget, before=self._insert_before)
+        else:
+            self.mount(widget)
+
+    def _add(
+        self, widget: WidgetT, classes: str = "", mids: Sequence[str] = ()
+    ) -> WidgetT:
         if classes:
             widget.add_class(classes)
-        self.mount(widget)
+        self._mount_widget(widget)
+        self._tag(widget, mids)
+        if self._awaiting_anchor:
+            self._live_anchor = widget
+            self._awaiting_anchor = False
         self.follow_tail()
         return widget
+
+    # --- the live view's message ids -----------------------------------------
+
+    def _tag(self, widget: Widget, mids: Sequence[str]) -> None:
+        """Remember the live ids *widget* shows, and hide it if one is hidden."""
+        ids = {mid for mid in mids if mid}
+        if not ids:
+            return
+        current = self._mids.setdefault(widget, set())
+        current |= ids
+        if current & self._hidden:
+            widget.display = False
+
+    def _forget(self, widget: Widget) -> None:
+        """Drop a widget's id tags when it leaves the transcript."""
+        self._mids.pop(widget, None)
+        with suppress(ValueError):
+            self._pending_text.remove(widget)
+
+    def set_hidden(self, hidden: Collection[str]) -> None:
+        """Show the transcript's messages the live view hides, or hide them.
+
+        **One rule for the whole transcript**, historical and live: a widget
+        belongs to one or two live ids (a tool panel to its call's assistant
+        message and its result message; a harness note to both halves of its
+        pair), and it is visible exactly when none of them is hidden.  A
+        cleared set shows everything again — a rebuild, a new turn and the
+        toggle back to classic all mean the model's view is whole.
+        """
+        self._hidden = set(hidden)
+        for widget, mids in list(self._mids.items()):
+            widget.display = not bool(mids & self._hidden)
+
+    def begin_live_turn(self) -> None:
+        """Mark the next widget mounted as the live turn's anchor."""
+        self._live_anchor = None
+        self._awaiting_anchor = True
+
+    def end_live_turn(self) -> None:
+        """Forget the live turn's anchor once its events are all drawn."""
+        self._live_anchor = None
+        self._awaiting_anchor = False
+
+    async def begin_history_redraw(self) -> tuple[Any, ...]:
+        """Remove the history above the live anchor; return the live state.
+
+        **The running turn's rendering state is saved and restored around the
+        history draw**, because the drawing calls are the same live calls
+        (`slife2.tui.restore`) and they reset the turn's streaming and tool map
+        as they open a message.  The caller draws the new history and calls
+        `end_history_redraw` with the returned state.
+        """
+        anchor = self._live_anchor
+        children = list(self.children)
+        if anchor is not None and anchor in children:
+            cut = children.index(anchor)
+        else:
+            anchor = None
+            cut = len(children)
+        state = (
+            self._turn_open,
+            self._turn_drawn,
+            self._streaming,
+            self._streaming_text,
+            self._tools,
+            self._pending_usage,
+            self._pending_text,
+            self._awaiting_anchor,
+        )
+        removed = children[:cut]
+        for child in removed:
+            self._forget(child)
+        if removed:
+            await self.remove_children(removed)
+        self._insert_before = anchor
+        self._turn_open = False
+        self._turn_drawn = ""
+        self._streaming = None
+        self._streaming_text = ""
+        self._tools = {}
+        self._pending_usage = 0
+        self._pending_text = []
+        self._awaiting_anchor = False
+        return state
+
+    def end_history_redraw(self, state: tuple[Any, ...]) -> None:
+        """Put the live turn's rendering state back after a history draw."""
+        (
+            self._turn_open,
+            self._turn_drawn,
+            self._streaming,
+            self._streaming_text,
+            self._tools,
+            self._pending_usage,
+            self._pending_text,
+            self._awaiting_anchor,
+        ) = state
+        self._insert_before = None
 
     def _close_block(self) -> None:
         self._streaming = None
@@ -532,6 +662,7 @@ class ChatView(VerticalScroll):
         moment: datetime | str | None = None,
         footnote: str = "",
         channel: str = WINDOW_CHANNEL,
+        mids: Sequence[str] = (),
     ) -> None:
         """`[HH:MM] <channel>> text`, the timestamp dim and the prefix bold amber.
 
@@ -561,6 +692,7 @@ class ChatView(VerticalScroll):
         """
         self._turn_open = False
         self._turn_drawn = ""
+        self._pending_text = []
         self._close_block()
         # **A new turn, so the previous turn's panels are no longer addressable.**
         # This is the one place a turn begins on this view — live and rebuilt go
@@ -568,7 +700,7 @@ class ChatView(VerticalScroll):
         # scoped to the turn that used it, so an id reused later cannot reach the
         # earlier panel and the map cannot outlive the turn it belongs to.
         self._tools.clear()
-        self._user_line(text, moment, footnote, channel)
+        self._user_line(text, moment, footnote, channel, mids)
 
     def _user_line(
         self,
@@ -576,6 +708,7 @@ class ChatView(VerticalScroll):
         moment: datetime | str | None,
         footnote: str,
         channel: str,
+        mids: Sequence[str] = (),
     ) -> None:
         """The one rendering of a message somebody sent.
 
@@ -595,7 +728,7 @@ class ChatView(VerticalScroll):
             # italic, so it reads as a note about the message rather than as
             # part of it — the distinction the styling carries, not a bracket.
             line.append(f" {footnote}", f"italic {PALETTE['dim']}")
-        self._add(Static(line), "user-message")
+        self._add(Static(line), "user-message", mids)
 
     def add_note(
         self,
@@ -604,6 +737,7 @@ class ChatView(VerticalScroll):
         ends_turn: bool = False,
         new_call: bool = False,
         channel: str | None = None,
+        mids: Sequence[str] = (),
     ) -> None:
         """A line from the harness rather than from anyone in the conversation.
 
@@ -656,7 +790,7 @@ class ChatView(VerticalScroll):
             # closes already holds so the final text is not drawn twice.
             self._turn_drawn += self._streaming_text
         self._close_block()
-        self._add(Static(plain(f"[{text}]", PALETTE["dim"])), "system-message")
+        self._add(Static(plain(f"[{text}]", PALETTE["dim"])), "system-message", mids)
 
     def add_approval(self, prompt: ApprovalPrompt) -> ApprovalPrompt:
         """Mount an approval row inline, at the tail.
@@ -667,7 +801,9 @@ class ChatView(VerticalScroll):
         """
         return self._add(prompt, "approval-prompt")
 
-    def add_error(self, text: str, *, ends_turn: bool = True) -> None:
+    def add_error(
+        self, text: str, *, ends_turn: bool = True, mids: Sequence[str] = ()
+    ) -> None:
         """A harness line whose news is bad — `add_note`'s shape, in red.
 
         **The same bracket as a note, on purpose.**  Both are the harness
@@ -691,7 +827,7 @@ class ChatView(VerticalScroll):
             (text, PALETTE["red"]),
             ("]", PALETTE["red"]),
         )
-        self._add(Static(line), "system-message")
+        self._add(Static(line), "system-message", mids)
 
     # --- the assistant's turn ------------------------------------------------
 
@@ -713,13 +849,16 @@ class ChatView(VerticalScroll):
         self._close_block()
         self._turn_open = True
         self._turn_drawn = ""
+        self._pending_text = []
         # A turn opens with no bill of its own.  `set_usage` fills this in, and
         # a count left over from a turn that never closed (a cancel, an error)
         # would otherwise print under this one's answer.
         self._pending_usage = 0
 
     def _open_block(self) -> AssistantMessage:
-        return self._add(AssistantMessage(self._agent), "assistant-message")
+        block = self._add(AssistantMessage(self._agent), "assistant-message")
+        self._pending_text.append(block)
+        return block
 
     def append_text(self, delta: str) -> None:
         """Add a delta to the current block, if a turn is still open.
@@ -789,6 +928,7 @@ class ChatView(VerticalScroll):
         if self._pending_usage:
             self._streaming.set_usage(self._pending_usage)
         self._pending_usage = 0
+        self._pending_text = []
         self._close_block()
         # `follow_tail`, not `jump_to_tail`: ending a turn is not a reason to
         # yank the viewport off somebody who scrolled up to read — which is the
@@ -821,6 +961,7 @@ class ChatView(VerticalScroll):
         arguments: dict | None = None,
         iteration: int = 0,
         max_iterations: int = 0,
+        mids: Sequence[str] = (),
     ) -> None:
         # Closes the current text block but not the turn: text may resume after.
         #
@@ -830,6 +971,11 @@ class ChatView(VerticalScroll):
         if self._streaming is not None:
             self._streaming.collapse_thinking()
         self._close_block()
+        # **The text this call's message streamed belongs to the call's live
+        # id**, so a compaction hiding the assistant message hides its block too.
+        for block in self._pending_text:
+            self._tag(block, mids)
+        self._pending_text = []
         # The same distinction for the drawn-prefix account: what a note
         # recorded before this panel belongs to the call that just ended, and
         # the authoritative answer is the *last* call's text — carrying the
@@ -844,7 +990,8 @@ class ChatView(VerticalScroll):
             max_iterations=max_iterations,
         )
         self._tools[call_id] = widget
-        self.mount(widget)
+        self._mount_widget(widget)
+        self._tag(widget, mids)
         self.follow_tail()
 
     def add_tool_end(
@@ -854,6 +1001,7 @@ class ChatView(VerticalScroll):
         result_preview: str,
         result_chars: int,
         elapsed_ms: int,
+        mids: Sequence[str] = (),
     ) -> None:
         # A miss is a result with no panel of *this* turn to complete: an id this
         # turn never started, or the same id twice.  The panel is removed as it
@@ -874,6 +1022,7 @@ class ChatView(VerticalScroll):
         # `ok` is the positive phrasing and `set_complete` wants the negative
         # one.  Naming both ends after the same thing is how these get swapped;
         # a test that asserts a success says "done" is what keeps them honest.
+        self._tag(widget, mids)
         widget.set_complete(
             result_preview,
             is_error=not ok,
@@ -919,6 +1068,8 @@ class ChatView(VerticalScroll):
             ".user-message, .assistant-message, .system-message, .tool-call, "
             ".approval-prompt"
         ):
+            if not widget.display:
+                continue
             if isinstance(widget, ToolCallWidget):
                 lines.append(widget.plain_text())
             elif isinstance(widget, Static):
@@ -2015,6 +2166,7 @@ class StatusBar(Static):
         servers: ServerCounts | None = None,
         connected: bool = True,
         connecting: bool = False,
+        display_mode: str = "classic",
     ) -> None:
         parts: list[str] = []
         if agent:
@@ -2117,6 +2269,14 @@ class StatusBar(Static):
             parts.append(
                 f"[{PALETTE['dim']}]{GLYPHS['up']} {t('tokens', n=context_tokens)}[/]"
             )
+        # **Which display mode the window is in.**  It is a state rather than an
+        # activity, so classic is dim and live wears the active colour the same
+        # way an in-flight turn does.
+        live_mode = display_mode == "live"
+        parts.append(
+            f"[{PALETTE['amber'] if live_mode else PALETTE['dim']}]"
+            f"{t('status_mode_live' if live_mode else 'status_mode_classic')}[/]"
+        )
         # Both spellings of the cancel, because they are not interchangeable:
         # the copy actions get first refusal on ctrl+c, and escape is the one
         # that stops the turn and cannot do anything else — nothing else claims

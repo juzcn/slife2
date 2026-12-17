@@ -25,6 +25,7 @@ from slife2.libs.harness.async_tasks import Deliver, schedule, started
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.model.base import Chunk, LLMBackend
 from slife2.libs.plugin.audience import ConversationKey
+from slife2.libs.turn import compact
 from slife2.libs.turn.events import (
     NULL_OBSERVER,
     MessageCutIn,
@@ -32,6 +33,7 @@ from slife2.libs.turn.events import (
     ThinkingDelta,
     ToolCallFinished,
     ToolCallStarted,
+    TurnEvent,
     TurnFinished,
     TurnObserver,
     UsageReported,
@@ -76,6 +78,23 @@ def timed_out(name: str, bound: float) -> str:
     `Error: TimeoutError: ` with neither fact in it.
     """
     return f"Error: Tool '{name}' timed out ({bound}s)."
+
+
+def live_id(messages: Sequence[Message], index: int) -> str:
+    """The live view id of the message at *index*, including one not appended yet.
+
+    **One spelling with `compact.view`**: a message carrying a historical id
+    keeps it, and a message of the turn running is `cur.{index - opening}`.
+    Future indices — an assistant answer and its tool results are appended as
+    one batch after the calls return — count the same way, so the event can
+    name the message a compaction will later hide.
+    """
+    at = compact.opening(messages)
+    if at is None or index < at:
+        return ""
+    if index < len(messages) and messages[index].mid:
+        return messages[index].mid
+    return f"cur.{index - at}"
 
 
 def harness_call(name: str, arguments: dict[str, Any] | None = None) -> ToolCall:
@@ -326,6 +345,26 @@ class AgentLoop:
         #: the callers folded into it are owed the words the conversation now
         #: holds (`slife2.plugins.agent.core` settles them from here).
         self.result: TurnResult | None = None
+        #: Live-view changes tool bodies queued for this turn's observer.  A tool
+        #: runs in the server's own request task, not the caller's progress
+        #: task, so its event rides this list and the loop emits it in the task
+        #: that holds the observer (`view_changed`).
+        self._view_events: list[TurnEvent] = []
+
+    def view_changed(self, event: TurnEvent) -> None:
+        """Queue a live-view change for this turn's observer.
+
+        **The loop emits it, not the tool body.**  A tool call crosses the hub
+        into this server's request task, whose FastMCP context is not the
+        caller's progress stream; the loop is the one task holding the
+        observer, and it drains this queue right after the call returns.
+        """
+        self._view_events.append(event)
+
+    async def _emit_view_changes(self, observer: TurnObserver) -> None:
+        """Deliver the view changes tool bodies queued since the last call."""
+        while self._view_events:
+            await emit(observer, self._view_events.pop(0))
 
     async def _retool(self) -> None:
         """Ask where the tools come from, before a model call.
@@ -461,6 +500,7 @@ class AgentLoop:
         self.usage = Usage()
         self.last_usage = Usage()
         self.result = None
+        self._view_events.clear()
         messages.append(Message(role="user", content=user))
 
         total_usage = Usage()
@@ -512,6 +552,9 @@ class AgentLoop:
                     before = injected() if injected is not None else 0
                     text, _ok = await self._tools.execute(call)
                     took = injected is None or injected() > before
+                # A live-context edit the auto call made is announced before
+                # the pair's report line, in the caller's own task.
+                await self._emit_view_changes(observer)
                 # **The cut-in's result is fitted like every other tool
                 # result.**  This is the road a message typed mid-turn travels,
                 # and without the fit a large paste entered the conversation,
@@ -548,6 +591,10 @@ class AgentLoop:
                         channel=channel if took else "",
                     )
                 )
+                pair_mids = (
+                    live_id(messages, len(messages) - 2),
+                    live_id(messages, len(messages) - 1),
+                )
                 if took and folded_commit is not None:
                     folded_commit(injected() if injected is not None else 0)
                 # **Said after the pair is written**, so a screen is told about
@@ -565,6 +612,7 @@ class AgentLoop:
                             text=text,
                             channel=channel,
                             receipt=receipt,
+                            mids=pair_mids,
                         ),
                     )
                 elif wanted.name != CHECK_NEW_INPUT:
@@ -574,7 +622,7 @@ class AgentLoop:
                     # note is the same line a cut-in's answer wears, with no
                     # channel and no receipt.  A cut-in that took nothing sends
                     # none: the window marks the submission drawn on that event.
-                    await emit(observer, MessageCutIn(text=text))
+                    await emit(observer, MessageCutIn(text=text, mids=pair_mids))
             # The tool list goes with the call, so it is asked for with the
             # call.  `specs` is read after this and never cached across
             # iterations.
@@ -711,7 +759,7 @@ class AgentLoop:
             # agent server keeps it (`send_message`'s cancellation repair).
             #
             answers: list[Message] = []
-            cutins: list[tuple[str, str, str]] = []
+            cutins: list[tuple[str, str, str, tuple[str, ...]]] = []
             took_any = False
             for index, call in enumerate(result.tool_calls):
                 text: str | None = None
@@ -720,9 +768,20 @@ class AgentLoop:
                 #: then, and the batch must keep its answer.
                 answered: list[tuple[str, bool]] = []
                 before = injected() if injected is not None else 0
+                # **The live ids the exchange will carry once the batch is
+                # appended.**  The suffix is preserved across a rebuild, so the
+                # offset from the opening stays the same while the calls run.
+                assistant_mid = live_id(messages, len(messages))
+                result_mid = live_id(messages, len(messages) + 1 + index)
                 try:
                     text, _ok = await self._one(
-                        call, observer, iteration, answered, messages
+                        call,
+                        observer,
+                        iteration,
+                        answered,
+                        messages,
+                        mid=assistant_mid,
+                        result_mid=result_mid,
                     )
                     fitted = await self._fit(call, text)
                 except asyncio.CancelledError:
@@ -791,7 +850,14 @@ class AgentLoop:
                 )
                 if took:
                     took_any = True
-                    cutins.append((text or "", channel, receipt))
+                    cutins.append(
+                        (
+                            text or "",
+                            channel,
+                            receipt,
+                            (assistant_mid, result_mid),
+                        )
+                    )
             messages.append(answer)
             messages.extend(answers)
             # **The commit follows the pair, and the whole batch is the pair.**
@@ -805,13 +871,14 @@ class AgentLoop:
             # is after its pair: a screen is told about a message the
             # conversation already holds, and a rebuilt transcript can draw the
             # same line from the channel on the tool message.
-            for cutin_text, cutin_channel, cutin_receipt in cutins:
+            for cutin_text, cutin_channel, cutin_receipt, cutin_mids in cutins:
                 await emit(
                     observer,
                     MessageCutIn(
                         text=cutin_text,
                         channel=cutin_channel,
                         receipt=cutin_receipt,
+                        mids=cutin_mids,
                     ),
                 )
 
@@ -846,6 +913,9 @@ class AgentLoop:
         iteration: int,
         answered: list[tuple[str, bool]],
         messages: list[Message],
+        *,
+        mid: str = "",
+        result_mid: str = "",
     ) -> tuple[str, bool]:
         """Run one call the way its own meta-parameters asked, and report it.
 
@@ -955,6 +1025,7 @@ class AgentLoop:
                 # does not — the panel's two spellings of the counter come from
                 # this, so it is sent rather than left for the reader to guess.
                 max_iterations=self._max_iterations,
+                mid=mid,
             ),
         )
         # Timed here because this is the only place that knows when the call ran:
@@ -970,6 +1041,7 @@ class AgentLoop:
         # the person's time, not the tool's; the panel says how long the call
         # took, and a form somebody read for a minute is not a slow tool.
         elapsed_ms = int((time.monotonic() - started) * 1000)
+        await self._emit_view_changes(observer)
         if answer.surface is not None and answer.blocking:
             if self._surface is None:
                 # **No window is not a silent drop.**  An unattended channel
@@ -1010,6 +1082,7 @@ class AgentLoop:
                 result_preview=preview(text),
                 result_chars=len(text),
                 elapsed_ms=elapsed_ms,
+                mid=result_mid,
             ),
         )
         # **One line per *foreground* tool call.**  A background call has not run

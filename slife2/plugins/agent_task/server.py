@@ -152,7 +152,12 @@ from slife2.libs.turn.context import (
     turn_prompt_lead,
     with_lead,
 )
-from slife2.libs.turn.events import TurnEvent, TurnObserver
+from slife2.libs.turn.events import (
+    ContextRebuilt,
+    TurnEvent,
+    TurnObserver,
+    ViewCompacted,
+)
 from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall
 from slife2.libs.turn.prompt import opening_messages, render_instruction
@@ -782,6 +787,8 @@ def build_server(
                 )
             except compact.Refusal as exc:
                 raise ToolFailed(str(exc)) from None
+            if result.dropped and turn.live is not None:
+                turn.live.view_changed(ViewCompacted(tuple(sorted(turn.hidden))))
             logger.info(
                 "agent task %s: turn_compact seen=%d dropped=%d held=%d "
                 "decision=%s hold=%s",
@@ -819,6 +826,7 @@ def build_server(
             verbatim, exactly as on the agent server, and the decision is made
             from the live context — the task's own opening is in it.
             """
+            had_hidden = bool(turn.hidden)
             try:
                 applied = await runtime.apply_rebuild(
                     task.identity,
@@ -837,6 +845,8 @@ def build_server(
             if applied is None:
                 return "This task has no opening message; nothing to rebuild."
             rebuilt = applied.rebuilt
+            if (rebuilt.changed or had_hidden) and turn.live is not None:
+                turn.live.view_changed(ContextRebuilt(tuple(turn.turn_ids)))
             logger.info(
                 "agent task %s: context_rebuild changed=%s kept=%d in_hand=%d "
                 "outside=%d recalled=%d rerank=%s screen=%s decision=%s",

@@ -1356,6 +1356,10 @@ def main(argv: list[str] | None = None) -> int:
                     # hub's own `servers` answer, not a second account kept by
                     # the window.
                     servers_url=servers_url(config),
+                    # The window's display mode, from `tui.display:`; `Ctrl+L`
+                    # switches it and writes the choice back to this file.
+                    display_mode=config.tui.display,
+                    config_path=str(config_path),
                 )
                 # **The whole of `--headless`, and it is the window either
                 # way.**  Nothing is passed in and nothing above changes: the

@@ -283,12 +283,22 @@ subagent 网络通过自己的入口模块 `python -m slife2.plugins.a2a.local_s
 | `Ctrl+C` | 有选中内容时复制；否则打断；再否则退出。 |
 | `Ctrl+S` | 打开模型选择器。`↑`/`↓` 移动，`Enter` 选择，`Esc` 关闭。 |
 | `Ctrl+O` | 打开 subagent 和正在运行的 agent task 的选择器；选中一个会打开只读视图。`Esc` 关闭。 |
+| `Ctrl+L` | 在 `classic` 与 `live` 显示模式之间切换；状态栏显示当前模式，并把选择写回 `tui.display:`。 |
 | `Ctrl+Q` | 退出（Textual 的绑定；不显示，因为带流控的终端可能截获它）。 |
 | `PageUp` / `PageDown` | 翻页浏览对话记录。 |
 | `Home` / `End` | 跳到对话记录的开头或结尾。 |
 | `Ctrl+A` / `Ctrl+E` | 移到草稿的开头或结尾。 |
 
 鼠标滚轮滚动对话记录。向上滚动时，新 token 到达不会把视图拉走；发送消息后回到结尾。
+
+### 显示模式
+
+终端有两种显示模式，由 `tui.display:` 选择（默认 `classic`），用 `Ctrl+L` 切换。两种模式下 agent 的工作完全相同，只有显示不同。
+
+- **`classic`**：现有的对话记录显示——事件到达即绘制，上下文重建或压缩只改模型的视图，不重画窗口。
+- **`live`**：跟随模型的实时视图——上下文重建改变了上下文时，按这一轮当前运行的对话重画历史；轮次压缩隐藏它从视图中移除的消息（重建或下一轮会重新显示）。
+
+两种模式在窗口打开时都会绘制恢复的对话。状态栏显示当前模式；`Ctrl+L` 会把所选模式写回 `tui.display:`，下次启动按最后退出时的模式恢复。
 
 ### 发送消息
 
@@ -367,6 +377,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `skills:` | `skills/` 下 playbook 的环境。 |
 | `agent:` | 迭代上限和 system-prompt 模板。 |
 | `context:` | 上下文决策的限额。 |
+| `tui:` | 窗口的显示模式（`display: classic` 或 `live`）。 |
 | `agent-task:` | `max_running`，每个 agent 的后台任务数。 |
 | `subagent:` | `max_running` 和本地 subagent 网络的 `org`；broker 和 provider 属于机器配置。 |
 | `peer_agent:` | 远端 peer-agent 网络；它的 broker 是自己的，可以是全域的（缺省时使用机器的本地 broker）。 |
@@ -376,7 +387,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 `servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:` 不是本文件的节：它们属于机器配置（见[位置](#位置)）。
 
-没有 `wechat:`、`cabinet:`、`schedule:` 或 `tui:` 节。微信登录通过扫描二维码创建，并保存在 agent 的目录下。文件柜、调度器和终端收件箱由各自的 server 及其持有的数据启用。
+没有 `wechat:`、`cabinet:` 或 `schedule:` 节。微信登录通过扫描二维码创建，并保存在 agent 的目录下。文件柜、调度器和终端收件箱由各自的 server 及其持有的数据启用。
 
 ### 秘密
 
@@ -392,6 +403,9 @@ What is wrong with this layout? D:\shots\screenshot.png
 agent:
   max_iterations: 0          # 0 or absent means no cap
   compact_at: 0.9            # of the prompt budget (window - max_tokens); 0 disables
+
+tui:
+  display: classic           # classic | live（Ctrl+L 切换并保存）
 
 context:
   ceiling: 0.8               # of the same budget

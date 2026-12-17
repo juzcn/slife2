@@ -6,8 +6,9 @@ turn and a turn the person typed cannot come to look different: every widget
 call here is the one the live transcript has always made
 (`slife2.tui.restore` is the same argument for the history half).
 
-Three events are deliberately not drawn here, because they are not display in
-the same sense:
+The live-view change events are drawn by the window's own live mode, not here;
+a watch screen and the classic view ignore them.  Three events are deliberately
+not drawn here, because they are not display in the same sense:
 
 * **`ToolApprovalRequested`** is a question, and the only party who can answer it
   is the turn's own caller (`Pending.watched`).  The window draws the prompt and
@@ -33,6 +34,7 @@ from typing import assert_never
 from slife2.libs.harness import notes
 from slife2.libs.turn.events import (
     ApprovalDelegated,
+    ContextRebuilt,
     MessageCutIn,
     SurfaceRequested,
     TextDelta,
@@ -44,6 +46,7 @@ from slife2.libs.turn.events import (
     TurnEvent,
     TurnFinished,
     UsageReported,
+    ViewCompacted,
 )
 from slife2.libs.turn.tools import (
     CHECK_NEW_INPUT,
@@ -71,19 +74,20 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
             # `_check_new_input` included — falls through to the ordinary panel
             # below.
             return
-        case ToolCallFinished(call_id=call_id, name=name, result_preview=text) if (
-            is_harness(name) and is_harness_call(call_id)
-        ):
+        case ToolCallFinished(
+            call_id=call_id, name=name, result_preview=text, mid=mid
+        ) if is_harness(name) and is_harness_call(call_id):
             # The machinery's own sentence is a note — the compaction's count,
             # the trim's five lists as the names that left.  `_check_new_input`
             # is the one finish that adds nothing: its answer is the delivered
             # message, and the `MessageCutIn` note is that message's line.
             if name != CHECK_NEW_INPUT and text:
                 chat.add_note(
-                    notes.unloaded(text) if name == FUNC_TOOL_UNLOAD else text
+                    notes.unloaded(text) if name == FUNC_TOOL_UNLOAD else text,
+                    mids=(mid,),
                 )
             return
-        case MessageCutIn(text=text, channel=channel):
+        case MessageCutIn(text=text, channel=channel, mids=mids):
             # **A cut-in is a harness note like every other pair's answer.**  The
             # delivered words are the `_check_new_input` tool's own answer — from
             # any channel: a person, a peer, a subagent — so the line is the note
@@ -92,7 +96,7 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
             # rides the note so a channel's marker — the model's address, not
             # the person's words — is taken off exactly where the bubble takes
             # it off.
-            chat.add_note(text, new_call=True, channel=channel)
+            chat.add_note(text, new_call=True, channel=channel, mids=mids)
         case TextDelta(text=text):
             chat.append_text(text)
         case ThinkingDelta(text=text):
@@ -103,6 +107,7 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
             arguments=arguments,
             iteration=iteration,
             max_iterations=max_iterations,
+            mid=mid,
         ):
             chat.add_tool_start(
                 call_id,
@@ -110,6 +115,7 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
                 arguments,
                 iteration=iteration,
                 max_iterations=max_iterations,
+                mids=(mid,),
             )
         case ToolCallFinished(
             call_id=call_id,
@@ -117,14 +123,17 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
             result_preview=preview_text,
             result_chars=chars,
             elapsed_ms=elapsed,
+            mid=mid,
         ):
-            chat.add_tool_end(call_id, ok, preview_text, chars, elapsed)
+            chat.add_tool_end(call_id, ok, preview_text, chars, elapsed, mids=(mid,))
         case (
             ApprovalDelegated()
             | ToolApprovalRequested()
             | SurfaceRequested()
             | ToolsCounted()
             | UsageReported()
+            | ContextRebuilt()
+            | ViewCompacted()
             | TurnFinished()
         ):
             return
