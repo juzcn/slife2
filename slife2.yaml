@@ -225,6 +225,8 @@ mcp:
       - --from
       - arxiv-mcp-server[pdf]
       - arxiv-mcp-server
+    env:
+      UV_DEFAULT_INDEX: https://pypi.tuna.tsinghua.edu.cn/simple
     description: arXiv 论文检索与全文阅读 —— blazickjp/arxiv-mcp-server v0.8.2（Apache-2.0），本地 stdio，直接走 arXiv 公开 API，无需任何 key。19 个工具：search_papers / get_abstract / download_paper / read_paper / list_papers、LaTeX 原文分段读取、search_paper_text、export_citations(BibTeX)、watch_topic/check_alerts 主题追踪、semantic_search(需 [pro] extra)、citation_graph(走 Semantic Scholar 匿名配额，易 429；拿到 key 后再把 SEMANTIC_SCHOLAR_API_KEY 加进 env)。论文缓存在 `~/.arxiv-mcp-server/papers`，引文图缓存在其下 citation_graphs/。包只在 PyPI，npm 同名包无关。Python 必须 3.11。
   crossref:
     command: npx
@@ -282,6 +284,11 @@ mcp:
     env:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
     description: DeepSeek 独立工具 API（Search / Fetch / OCR / ASR / TTS）的社区 MCP 封装（非官方，npm deepseek-tools-mcp 0.1.0）。工具：deepseek_search、deepseek_fetch、deepseek_ocr（PDF/Word/PPT/图片，按页返回文本）、deepseek_asr（16-bit PCM WAV 或 Ogg Opus，≤8MiB/≤120s）、deepseek_tts（stella/tide，wav/pcm 写到本地文件）。
+  eps-data:
+    url: https://mcp.sozdata.com/mcp
+    headers:
+      Authorization: Bearer ${SOZDATA_API_KEY}
+    description: EPS 商业数据 MCP 平台（EPSHub，mcp.sozdata.com）统一远程入口 — Streamable HTTP，Bearer 认证经 SOZDATA_API_KEY 注入。工具：EPS 宏观数据目录检索 eps_macro.eps_catalog_search 等（按次计费）。
 rest-api:
   github:
     spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
