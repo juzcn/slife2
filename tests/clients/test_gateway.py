@@ -412,6 +412,64 @@ async def test_a_listing_that_is_fresh_is_not_read_again() -> None:
 
 
 @pytest.mark.asyncio
+async def test_structured_content_reaches_the_model_beside_the_text() -> None:
+    """An answer kept only in `structuredContent` still reaches the model.
+
+    A server may put a note in the text blocks pointing at `structuredContent`
+    and the data itself only in the structured form; joining the text blocks
+    alone answered the model with a sentence saying where the data was.  The
+    structured value is appended as JSON, and not repeated when the text blocks
+    already hold it — FastMCP writes both forms for an ordinary return.
+    """
+    mcp = FastMCP("structured")
+
+    @mcp.tool
+    def catalog() -> ToolResult:
+        """Look up a catalog."""
+        return ToolResult(
+            content=[
+                TextContent(
+                    type="text",
+                    text="Catalog candidates are available in structuredContent.",
+                )
+            ],
+            structured_content={"candidates": [{"cube_id": "C1"}]},
+        )
+
+    @mcp.tool
+    def bare() -> ToolResult:
+        """Answer only in structured content."""
+        return ToolResult(content=[], structured_content={"ok": True})
+
+    @mcp.tool
+    def plain() -> dict[str, int]:
+        """Return a dict."""
+        return {"a": 1}
+
+    @mcp.tool
+    def nums() -> list[int]:
+        """Return a list."""
+        return [1, 2]
+
+    link = Connection(settings(), transport=lambda _settings: mcp)
+    assert await link.ready() is True
+    try:
+        answer = await link.call_result("catalog", {})
+        assert answer.text == (
+            "Catalog candidates are available in structuredContent.\n"
+            '{"candidates": [{"cube_id": "C1"}]}'
+        )
+
+        assert (await link.call_result("bare", {})).text == '{"ok": true}'
+        assert (await link.call_result("plain", {})).text == '{"a":1}'
+        # FastMCP wraps a non-object return as `{"result": ...}` in the
+        # structured form while the text block holds the bare value.
+        assert (await link.call_result("nums", {})).text == "[1,2]"
+    finally:
+        await link.close()
+
+
+@pytest.mark.asyncio
 async def test_non_text_blocks_ride_beside_the_text() -> None:
     """A picture or a recording is media, not only a sentence about it.
 

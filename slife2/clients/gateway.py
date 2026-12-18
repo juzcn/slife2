@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -373,15 +374,40 @@ def _media_of(block: Any) -> dict[str, Any] | None:
     return None
 
 
-def split_content(content: Any) -> tuple[str, tuple[dict[str, Any], ...]]:
-    """A call result's blocks as `(text, media)`.
+def _carries_structured(text: str, structured: Any) -> bool:
+    """Whether the text already holds `structured` as JSON.
+
+    FastMCP writes the value into a text block beside the structured form, in
+    compact JSON whose spacing differs from `json.dumps`; comparing parsed
+    values rather than strings catches that.  A non-object return is wrapped by
+    FastMCP as `{"result": value}` in the structured form while the text block
+    holds the bare value — plain text for a string, JSON for anything else.
+    """
+    value = structured
+    if isinstance(structured, dict) and list(structured) == ["result"]:
+        value = structured["result"]
+    if isinstance(value, str) and text == value:
+        return True
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return False
+    return parsed == value
+
+
+def split_content(
+    content: Any, *, structured: Any = None
+) -> tuple[str, tuple[dict[str, Any], ...]]:
+    """A call result's blocks as `(text, media)`, including structured content.
 
     Text is joined; a media block is returned as the descriptor the hops carry
     *and* described in the text, so a caller that cannot attach it still sees
     that an image or recording came back — and a model that can read it sees
-    both the description and the part.  A result with no blocks at all comes
-    back as a note saying so, so that an empty string is never mistaken for
-    "the tool returned nothing".
+    both the description and the part.  Structured content is appended as JSON
+    unless the text blocks already carry it — a server may put the answer only
+    in `structuredContent` and leave a note in the text blocks pointing there.
+    A result with neither comes back as a note saying so, so that an empty
+    string is never mistaken for "the tool returned nothing".
     """
     blocks = content if isinstance(content, list) else [content]
     parts: list[str] = []
@@ -395,7 +421,11 @@ def split_content(content: Any) -> tuple[str, tuple[dict[str, Any], ...]]:
         if found is not None:
             media.append(found)
         parts.append(_described(block))
-    return "\n".join(parts) or "(the tool returned nothing)", tuple(media)
+    text = "\n".join(parts)
+    if structured is not None and not _carries_structured(text, structured):
+        rendered = json.dumps(structured, ensure_ascii=False)
+        text = f"{text}\n{rendered}" if text else rendered
+    return text or "(the tool returned nothing)", tuple(media)
 
 
 def flatten(content: Any) -> str:
@@ -1060,7 +1090,9 @@ class Connection:
                 False,
             )
         surface, blocking = _surface_of(getattr(result, "meta", None))
-        text, media = split_content(result.content)
+        text, media = split_content(
+            result.content, structured=getattr(result, "structured_content", None)
+        )
         return CallAnswer(text, not result.is_error, surface, blocking, media)
 
     async def close(self) -> None:
