@@ -28,11 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The bundled `arxiv` MCP server installs its package from the Tsinghua PyPI
   mirror (`UV_DEFAULT_INDEX`).
 
-### Removed
-
-- The installer scripts `scripts/install.sh`, `scripts/install.ps1`,
-  `scripts/install.cmd` and `scripts/install_helper.py`.
-
 ### Fixed
 
 - MCP tool results include `structuredContent` as JSON in the text unless the
