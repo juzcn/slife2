@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   rebuild and hides messages a turn compaction hides; switching back to classic
   restores the classic transcript. The toggle writes the choice back to the
   config so the next start restores it.
+- The `eps-data` remote MCP server (`https://mcp.sozdata.com/mcp`, Streamable
+  HTTP, Bearer auth via `SOZDATA_API_KEY`).
 
 ### Changed
 
@@ -23,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   only failure is its own LLM call; that failure is written as the harness
   tool pair's result (`argument assembly failed: <reason>`), and the harness
   tool itself validates every argument it receives.
+- The bundled `arxiv` MCP server installs its package from the Tsinghua PyPI
+  mirror (`UV_DEFAULT_INDEX`).
+
+### Removed
+
+- The installer scripts `scripts/install.sh`, `scripts/install.ps1`,
+  `scripts/install.cmd` and `scripts/install_helper.py`.
 
 ### Fixed
 
