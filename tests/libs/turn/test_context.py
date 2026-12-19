@@ -19,12 +19,14 @@ from slife2.libs.turn.context import (
     RECALL_REPLY,
     SCREEN_REPLY,
     consistent,
+    conversation_text,
     decision_instruction,
     fit_recent,
     parse_live,
     parse_screen,
     parse_with_reason,
     rebuild_report,
+    without_decision_pairs,
 )
 from slife2.libs.turn.messages import UnreadableMessage
 from slife2.libs.turn.tools import (
@@ -580,3 +582,109 @@ def test_one_result_does_not_answer_two_calls_with_one_id() -> None:
 
     assert repaired == [call("x"), repair("x"), call("x"), answer("x")]
     assert consistent(repaired) == repaired, "and the repair is idempotent"
+
+
+def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory() -> None:
+    """One-shot decisions read what was said, not how it was produced.
+
+    A turn's tool calls, results and reasoning are the past run's trace — and
+    every turn carries a past `_context_rebuild` pair.  The text copy keeps the
+    system prompt, the person's messages and the model's answers (footnotes
+    included), drops the rest, and never touches the agent's own list.
+    """
+    rebuild = {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+            "name": CONTEXT_REBUILD,
+            "arguments": '{"keep": {"turn_ids": []}, "recall": {}}',
+        },
+    }
+    search = {
+        "id": "call_2",
+        "type": "function",
+        "function": {"name": "turn_search", "arguments": "{}"},
+    }
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": 'question [TURN:{"turn_id": 1}]'},
+        {
+            "role": "assistant",
+            "content": "reasoning text",
+            "thinking": "hidden",
+            "tool_calls": [rebuild, search],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "keep in hand 0/1"},
+        {"role": "tool", "tool_call_id": "call_2", "content": "results"},
+        {"role": "assistant", "content": None, "tool_calls": [rebuild]},
+        {"role": "assistant", "content": "the answer"},
+        {"role": "user", "content": 'next [TURN:{"turn_id": 2}]'},
+    ]
+
+    text = conversation_text(messages)
+
+    assert text == [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": 'question [TURN:{"turn_id": 1}]'},
+        {"role": "assistant", "content": "reasoning text"},
+        {"role": "assistant", "content": "the answer"},
+        {"role": "user", "content": 'next [TURN:{"turn_id": 2}]'},
+    ]
+    assert messages[2]["tool_calls"] == [rebuild, search], (
+        "the agent's list is untouched"
+    )
+    assert messages[2]["thinking"] == "hidden"
+
+
+def test_the_selector_view_drops_past_decision_pairs_and_keeps_the_rest() -> None:
+    """A past decision pair is not an example; the rest of the view is its work."""
+    rebuild = {
+        "id": "r1",
+        "type": "function",
+        "function": {"name": CONTEXT_REBUILD, "arguments": "{}"},
+    }
+    compact = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": TURN_COMPACT, "arguments": "{}"},
+    }
+    search = {
+        "id": "s1",
+        "type": "function",
+        "function": {"name": "turn_search", "arguments": "{}"},
+    }
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "question"},
+        {"role": "assistant", "content": None, "tool_calls": [rebuild]},
+        {"role": "tool", "tool_call_id": "r1", "content": "keep in hand 0/1"},
+        {"role": "assistant", "content": None, "tool_calls": [compact]},
+        {"role": "tool", "tool_call_id": "c1", "content": "hides nothing"},
+        {
+            "role": "assistant",
+            "content": "text beside",
+            "tool_calls": [dict(rebuild, id="r2"), search],
+        },
+        {"role": "tool", "tool_call_id": "r2", "content": "dropped"},
+        {"role": "tool", "tool_call_id": "s1", "content": "found"},
+        {
+            "role": "assistant",
+            "content": "a note",
+            "tool_calls": [dict(compact, id="c2")],
+        },
+    ]
+
+    kept = without_decision_pairs(messages)
+
+    assert [message["role"] for message in kept] == [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+    assert kept[2]["content"] == "text beside"
+    assert [call["id"] for call in kept[2]["tool_calls"]] == ["s1"]
+    assert kept[3] == {"role": "tool", "tool_call_id": "s1", "content": "found"}
+    assert kept[4] == {"role": "assistant", "content": "a note"}
+    assert messages[2]["tool_calls"] == [rebuild], "the agent's view is untouched"

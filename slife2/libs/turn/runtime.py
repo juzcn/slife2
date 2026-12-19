@@ -89,7 +89,6 @@ from slife2.libs.turn.tools import (
     ApprovalRequest,
     ApprovalVerdict,
     ToolRegistry,
-    is_harness_call,
 )
 
 logger = logging.getLogger(__name__)
@@ -281,71 +280,6 @@ def _context_message(message: Message) -> dict[str, Any]:
     if message.mid:
         payload["_mid"] = message.mid
     return payload
-
-
-def _readable_selection(call: ToolCall) -> bool:
-    """Whether a harness call's arguments are the current selection shape.
-
-    **Only the schema decides what an example is.**  A valid past
-    `_context_rebuild` / `_turn_compact` pair is a real selection the model
-    made and may be kept; a failed-assembly pair carries no arguments, and a
-    tool refusal (or an older build's failure pair) carries a string under the
-    selection field — neither is one.  The check is the tool's own
-    (`rebuild_selection` for the rebuild, the list shape for the compaction), so
-    the filter and the tool agree about what "readable" means.
-    """
-    if call.name == CONTEXT_REBUILD:
-        try:
-            decisions.rebuild_selection(
-                call.arguments.get("keep"), call.arguments.get("recall")
-            )
-        except ValueError:
-            return False
-        return True
-    if call.name == TURN_COMPACT:
-        return isinstance(call.arguments.get("compact"), list)
-    return True
-
-
-def _decision_messages(messages: list[Message]) -> list[Message]:
-    """The live context a decision model reads, without harness failure pairs.
-
-    **A failed decision's pair is not an example.**  When the helper's model
-    call fails the harness writes `_context_rebuild` / `_turn_compact` with no
-    arguments and `argument assembly failed: <reason>` as the result; a tool
-    that refused a selection left its error under the assistant call too (an
-    older build wrote a failure sentence under the selection field).  The agent
-    must read that pair, so it stays in the conversation — but the next
-    decision model is about to fill the same tool, and a model that copies the
-    pair's shape reproduces the failure.  The filter is for the decision call
-    only: the turn's own list, the record and its `[MESSAGE:…]` ids are
-    untouched.  A valid past pair is kept; it is a real selection and a useful
-    example.
-
-    A tool result whose call was dropped goes with it; leaving it behind would
-    show the decision model a result with no call, which is not a conversation
-    any provider accepts.
-    """
-    failed: set[str] = set()
-    kept: list[Message] = []
-    for message in messages:
-        if message.role == "assistant" and message.tool_calls:
-            bad = {
-                call.id
-                for call in message.tool_calls
-                if is_harness_call(call.id)
-                and call.name in (CONTEXT_REBUILD, TURN_COMPACT)
-                and not _readable_selection(call)
-            }
-            if bad:
-                # The assistant message goes whole: dropping only the failed
-                # call would leave a call whose result no longer follows it.
-                failed.update(bad)
-                continue
-        if message.role == "tool" and message.tool_call_id in failed:
-            continue
-        kept.append(message)
-    return kept
 
 
 def _turn_id_list(payload: dict[str, Any]) -> list[int]:
@@ -928,15 +862,16 @@ class TurnRuntime:
         prints — the same one the status bar shows.  An answer this build cannot
         read is the context store's refusal (`unreadable`), not a decision.
 
-        **A harness failure pair is not handed on.**  The conversation keeps the
-        pair a failed rebuild wrote; the decision model must not see it as an
-        example of the tool it is about to fill (`_decision_messages`).
+        **The conversation goes as the agent holds it.**  The context plugin
+        shapes the decision model's one-shot input (text only, no past
+        trajectories); the pairs every turn leaves in the conversation are
+        untouched here and in the record.
         """
         return await self._helper_reply(
             CONTEXT_REBUILD_HELPER,
             _helper_fields(
                 identity,
-                [_context_message(message) for message in _decision_messages(messages)],
+                [_context_message(message) for message in messages],
                 model,
                 context_tokens,
                 prompt_window,
@@ -1125,17 +1060,15 @@ class TurnRuntime:
         turn.  `context_tokens` and `prompt_window` are the figure the status
         bar shows, carried so the selector's instruction can print the same one.
 
-        **A harness failure pair is not handed on**, for
-        `context_rebuild_helper`'s reason: the view still holds the failed
-        `_turn_compact` pair, and a selector that copied its string shape would
-        write the same failure.  The view the tool itself applies a selection to
-        is untouched.
+        **The view goes as the agent holds it.**  The context plugin drops past
+        decision pairs from the selector's one-shot input; the view the tool
+        itself applies a selection to is untouched.
         """
         return await self._helper_reply(
             TURN_COMPACT_HELPER,
             _helper_fields(
                 identity,
-                [message.to_wire() for message in _decision_messages(messages)],
+                [message.to_wire() for message in messages],
                 model,
                 context_tokens,
                 prompt_window,

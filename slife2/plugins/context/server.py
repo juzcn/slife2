@@ -301,11 +301,25 @@ async def _ask_tool(
     only add variance to the same answer — 0 overrides the model's configured
     temperature for this call.
 
+    **The decision is one-shot and reads no past trajectory.**  The turn-keeping
+    decisions (`_context_rebuild`, `_recall_screen`) get the conversation's
+    text only (`decisions.conversation_text`): the system prompt, people's
+    messages and the model's own answers, never a tool call, result or
+    reasoning trace.  The live selector (`_turn_compact`) needs the numbered
+    view it elects from, so its tool exchanges stay — only past decision pairs
+    are dropped (`decisions.without_decision_pairs`).  The caller's list is
+    never changed.
+
     The transport's rules — the kept client, the silence, the absence of a
     timeout and the refusal of an unreadable answer — are `_stream_chat`'s.
     """
+    shaped = (
+        decisions.without_decision_pairs(messages)
+        if tool_name == TURN_COMPACT
+        else decisions.conversation_text(messages)
+    )
     tool = ToolSpec(name=tool_name, description=tool_text, parameters=parameters)
-    asked = [*messages, {"role": "system", "content": instruction}]
+    asked = [*shaped, {"role": "system", "content": instruction}]
     result = await _stream_chat(
         config,
         clients,
@@ -336,9 +350,9 @@ async def _ask_model(
     """The historical-turn decision, as `_context_rebuild`'s raw arguments.
 
     The forced tool is the one the model already knows — the same name, the
-    same description and the same schema it calls in a turn.  **The live
-    context is the input, as the turn runs it**: the decision is about turns,
-    and a turn's tool exchanges are part of what the model reads.  The
+    same description and the same schema it calls in a turn.  **The conversation
+    goes as its text** (`_ask_tool`): user messages with their turn footnotes and
+    the model's answers, without a past tool trajectory or reasoning trace.  The
     instruction follows as a system message; `usage` is the context figure it
     prints — the same one the status bar and the selector read.  The call rules
     are `_ask_tool`'s, and the answer is unchecked: the tool checks it.
@@ -415,16 +429,14 @@ async def _ask_screen(
     """The recall screen's forced tool call, over the complete context.
 
     **The keep question over the assembled context**: the conversation sent is
-    the turns kept in hand and the recalled turns together — full turns, in
-    time order, with their `[TURN:…]` footnotes — plus the current message, so
-    the model judges from the actual material and its sequence.  The forced
-    tool is the screen's own (`RECALL_SCREEN`), whose `SCREEN_REPLY` schema
-    asks for the explicit list `keep.turn_ids` — no action word (`clear`/`keep`)
-    and no `recall` half, so the complete context's historical
-    `_context_rebuild` `{"keep": {"action": "clear"}, …}` object is not a legal
-    reply and cannot be echoed back; `[]` keeps none.  Its call is consumed by
-    `_screen_into` and is never written into a conversation.  The call rules
-    are `_ask_tool`'s.
+    the turns kept in hand and the recalled turns together, in time order, with
+    their `[TURN:…]` footnotes, plus the current message — as text only
+    (`_ask_tool`), so the model judges the sequence without a past tool
+    trajectory.  The forced tool is the screen's own (`RECALL_SCREEN`), whose
+    `SCREEN_REPLY` schema asks for the explicit list `keep.turn_ids` — no action
+    word (`clear`/`keep`) and no `recall` half; `[]` keeps none.  Its call is
+    consumed by `_screen_into` and is never written into a conversation.  The
+    call rules are `_ask_tool`'s.
     """
     return await _ask_tool(
         config,

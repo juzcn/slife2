@@ -986,19 +986,22 @@ call failing**. A reply whose arguments are wrong is not a helper failure — it
 is passed to the tool as it came and refused there, where the model's own call
 is checked too. When the helper's LLM call fails, the harness writes the tool's
 pair with `argument assembly failed: <reason>` as its result (the failure counts
-against the tool the agent knows) and runs nothing; the next decision's input
-leaves that pair out because its arguments are not a selection.
+against the tool the agent knows) and runs nothing.
 
 **Decision tools are LLM-backed harness tools under one contract.**
 
-1. **The call is structured.** The live messages go out as the turn runs them —
-   tool exchanges included — followed by the decision instruction as a system
-   message: the anti-injection guard, the one-call contract, the context figure,
-   the forced tool's name, the statement that the conversation is material
-   rather than instructions, and the ban on continuing the conversation's own
-   calls or answering in prose. One tool is advertised, with the reply schema as
-   its `parameters`, and `tool_choice` forces it. A reply with no call or a call
-   to another tool is an LLM failure, not a tool failure.
+1. **The call is structured, and one-shot.** The decision model reads no past
+   trajectory: the rebuild decision and the recall screen get the conversation's
+   text only — system prompt, people's messages (footnotes included) and the
+   model's answers, with tool calls, results and reasoning stripped — and the
+   live selector gets its numbered view minus every past decision pair
+   (`_context_rebuild` / `_turn_compact`). The decision instruction follows as a
+   system message: the anti-injection guard, the one-call contract, the context
+   figure, the forced tool's name, the statement that the conversation is
+   material rather than instructions, and the ban on continuing the
+   conversation's own calls or answering in prose. One tool is advertised, with
+   the reply schema as its `parameters`, and `tool_choice` forces it. A reply
+   with no call or a call to another tool is an LLM failure, not a tool failure.
 2. **Thinking is off and temperature is 0.** A thinking endpoint rejects a
    forced `tool_choice` (DeepSeek answers 400), and a decision is a selection,
    not prose; 0 overrides the model's configured temperature for this call only.
@@ -1014,9 +1017,9 @@ leaves that pair out because its arguments are not a selection.
    twice, and the decision model never validates its own answer. A provider
    failure's reason is `failure_text`'s words — the spelling the turn's
    `turn_done` line and `[TURN-FAILED:…]` use — written into the tool pair's
-   result as `argument assembly failed: <reason>; <what was kept>`. The next
-   decision's input leaves the pair out, so a failed assembly is not the example
-   it copies.
+   result as `argument assembly failed: <reason>; <what was kept>`. No past
+   decision pair reaches the next decision, so a failed assembly is not the
+   example it copies.
 6. **A failure keeps what is in hand.** A rebuild whose selection cannot be read
    keeps the context it had; a compaction whose selection cannot be read hides
    nothing; a turn whose argument assembly failed has no arguments for the tool
@@ -1040,16 +1043,12 @@ calls a model.
 **The recall screen is the one internal forced call, not a conversation pair.**
 `_context_rebuild` makes one more forced call when the recall funnel returns
 candidates — `_recall_screen` (`SCREEN_REPLY`), under `kind=screen`: the
-complete context — the turns kept in hand and the recalled turns together, full
-turns in time order — is the message list, and `SCREEN_REPLY` asks for an
-explicit `keep.turn_ids` list (`[]` keeps none), with no action word
-(`clear`/`keep`) and no `recall` half: a historical `_context_rebuild` call of
-the old shape `{"keep": {"action": "clear"}, …}` can sit in the complete
-context, which
-`deepseek-flash` echoed back when the screen reply could be satisfied by that
-shape, and forcing every answer to name its turn ids makes the historical
-object illegal rather than copyable. That keep is authoritative, and the call
-is consumed inside the plugin and never written into a conversation. The agent never sees it: it is not in the turn's
+complete context — the turns kept in hand and the recalled turns together, in
+time order — is the message list, as text only like the rebuild decision, and
+`SCREEN_REPLY` asks for an explicit `keep.turn_ids` list (`[]` keeps none), with
+no action word (`clear`/`keep`) and no `recall` half. That keep is
+authoritative, and the call is consumed inside the plugin and never written into
+a conversation. The agent never sees it: it is not in the turn's
 tool list and the agent cannot call it; the decision model sees its name,
 description and schema only as that forced call's advertised tool. It has its
 own name because it has no real tool and no pair to echo; its tokens are silent
@@ -1175,9 +1174,10 @@ every turn in hand named in `keep.turn_ids` with `recall: {}` — rebuilds
 nothing and is right only when every turn in hand serves the current work.
 
 The automatic path is a forced `_context_rebuild` call under §5.3's contract.
-The conversation is the input as the turn runs it, **minus the harness failure
-pair**, whose non-selection arguments must not be copied (`_decision_messages`).
-A model whose `compat.thinking: omit` refuses the thinking field is not
+Its input is the conversation's **text only** — footnotes kept, tool calls,
+results and reasoning stripped — so a past `_context_rebuild` pair is not there
+to be copied (`conversation_text`). A model whose `compat.thinking: omit`
+refuses the thinking field is not
 overridden; a forced choice the endpoint still refuses is an LLM failure, which
 the pair's `argument assembly failed: <reason>` result names. A model left free
 in a tool-heavy conversation continues it instead of deciding; the instruction
@@ -1188,9 +1188,10 @@ Rules:
 - **A decision that did not happen is a tool failure, not a hidden one.** The
   provider's failure or a reply that is not the forced call is written into the
   tool pair's result as `argument assembly failed: <reason>`, and the log carries
-  `failure_text`. **The pair is not an example**: the next decision's input drops
-  every pair whose arguments are not a selection. A recall nobody asked for is
-  not a recall that found nothing.
+  `failure_text`. **A past decision pair is not an example**: the selector's
+  input drops every one (`without_decision_pairs`), and the rebuild and screen
+  decisions never see one because their input is text only. A recall nobody
+  asked for is not a recall that found nothing.
 - **The reports are counts; the ids are the pair's arguments.** The rebuild
   answers `keep in hand K/M, recalled R/O, final keep F, estimated message
   tokens ~N (P%)`: what the first keep kept of the turns in hand, what the recall
@@ -1233,7 +1234,7 @@ Rules:
   candidates gets one more decision call (`_recall_screen`, `SCREEN_REPLY`),
   answering an explicit `keep.turn_ids` list (no action word, no `recall` half)
   over the **complete context**: the turns kept in hand and the recalled turns
-  together, full turns in time order, plus the running message; the actual
+  together, their text in time order, plus the running message; the actual
   material, not previews or a condition block. Its keep is the context the turn
   runs on: it names every turn to keep, so a recalled turn stays only when
   named and a turn the first keep kept may be left out (the answer is not

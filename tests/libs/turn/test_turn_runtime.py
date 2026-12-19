@@ -966,54 +966,22 @@ async def test_a_helper_that_cannot_be_called_is_not_a_helper_failure() -> None:
         await runtime.compact_arguments(IDENTITY, a_view(), ["6.0"], REF.reference)
 
 
-async def test_the_decision_does_not_read_a_harness_failure_pair() -> None:
-    """The pair stays in the conversation, but not in the next decision's input.
+async def test_the_helper_carries_the_conversation_as_the_agent_holds_it() -> None:
+    """Decision-input shaping is the context plugin's; the helper is transport.
 
-    A failed assembly writes `_context_rebuild` with no arguments and the
-    failure as its result; the agent must read it, but the next decision model
-    must not see it as an example of the tool it is about to fill.  An older
-    failure-shaped pair is filtered the same way, and a valid past pair stays:
-    it is a real selection and a useful example.
+    The harness writes a pair into the conversation and the agent keeps it;
+    the plugin shapes the one-shot decision input before the model call, so
+    the helper hands the conversation over unchanged.
     """
-    failed_call = ToolCall(
-        id="_harness_context_rebuild_failed",
-        name="_context_rebuild",
-        arguments={},
-    )
-    legacy_call = ToolCall(
-        id="_harness_context_rebuild_legacy",
-        name="_context_rebuild",
-        arguments={
-            # The shape an older failed turn stored: a failure sentence under
-            # `keep`; the filter must drop it too.
-            "keep": "the decision model did not answer: ToolError: Request timed out",
-            "recall": {},
-        },
-    )
-    valid_call = ToolCall(
+    rebuild_call = ToolCall(
         id="_harness_context_rebuild_valid",
         name="_context_rebuild",
         arguments={"keep": {"turn_ids": [1]}, "recall": {}},
     )
     messages = [
         Message(role="user", content="status?"),
-        Message(role="assistant", content=None, tool_calls=[failed_call]),
-        Message(
-            role="tool",
-            content=(
-                "argument assembly failed: RuntimeError: down; nothing was "
-                "rebuilt, and the context in hand is kept"
-            ),
-            tool_call_id=failed_call.id,
-        ),
-        Message(role="assistant", content=None, tool_calls=[legacy_call]),
-        Message(
-            role="tool",
-            content="Error: the decision did not happen",
-            tool_call_id=legacy_call.id,
-        ),
-        Message(role="assistant", content=None, tool_calls=[valid_call]),
-        Message(role="tool", content="kept 1/1", tool_call_id=valid_call.id),
+        Message(role="assistant", content=None, tool_calls=[rebuild_call]),
+        Message(role="tool", content="kept 1/1", tool_call_id=rebuild_call.id),
     ]
     store = Store(
         **{
@@ -1028,36 +996,7 @@ async def test_the_decision_does_not_read_a_harness_failure_pair() -> None:
 
     sent = store.calls[0][1]["messages"]
     assert [message["role"] for message in sent] == ["user", "assistant", "tool"]
-    assert sent[1]["tool_calls"][0]["id"] == valid_call.id
-    assert sent[2]["tool_call_id"] == valid_call.id
-
-
-async def test_the_selector_does_not_read_a_harness_failure_pair() -> None:
-    """The same rule for `_turn_compact`: the failed pair is not an example."""
-    failed_call = ToolCall(
-        id="_harness_turn_compact_failed",
-        name="_turn_compact",
-        arguments={},
-    )
-    messages = [
-        Message(role="user", content="hi"),
-        Message(role="assistant", content=None, tool_calls=[failed_call]),
-        Message(
-            role="tool",
-            content="argument assembly failed: RuntimeError: down",
-            tool_call_id=failed_call.id,
-        ),
-    ]
-    store = Store(
-        **{TURN_COMPACT_HELPER: {"arguments": '{"compact": []}', "failure": ""}}
-    )
-
-    await wired(store).turn_compact_helper(
-        IDENTITY, messages, ["cur.0"], REF.reference, 1024
-    )
-
-    sent = store.calls[0][1]["messages"]
-    assert [message["role"] for message in sent] == ["user"]
+    assert len(messages) == 3
 
 
 async def test_an_unreadable_answer_fails_the_turn_rather_than_becoming_arguments() -> (

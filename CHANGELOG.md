@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Decision calls are one-shot over the conversation's text: the rebuild
+  decision and the recall screen no longer read past tool calls, results or
+  reasoning (so a past `_context_rebuild` pair such as an empty
+  `keep.turn_ids: []` is not an example to copy), and the live selector's view
+  drops past decision pairs. The agent's own conversation and record keep their
+  tool pairs unchanged.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

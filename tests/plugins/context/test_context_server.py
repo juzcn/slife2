@@ -2705,13 +2705,16 @@ async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_decision_reads_the_conversation_as_it_runs(monkeypatch) -> None:
-    """**The live context is the input, tool exchanges included.**
+async def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory(
+    monkeypatch,
+) -> None:
+    """**One-shot: the rebuild decision reads what was said, not the trajectory.**
 
-    `_context_rebuild` is a turn-level decision, and a turn's tool exchanges are
-    part of the conversation it reads.  Nothing is removed before the call: the
-    messages go out as the turn holds them, and the decision instruction is the
-    one message appended.
+    Tool calls, results and reasoning are the past run's trace, and a past
+    `_context_rebuild` pair is a selection in the shape this call is about to
+    fill.  The conversation's text — the system prompt, the person's messages
+    and the model's answers — is the input; the instruction is the one message
+    appended; the caller's messages are never changed.
     """
     seen: list[list[dict[str, Any]]] = []
 
@@ -2756,7 +2759,8 @@ async def test_the_decision_reads_the_conversation_as_it_runs(monkeypatch) -> No
         {"role": "user", "content": "one"},
         {
             "role": "assistant",
-            "content": "thinking",
+            "content": "the answer",
+            "thinking": "hidden reasoning",
             "tool_calls": [old_call, search_call],
         },
         {"role": "tool", "tool_call_id": "old", "content": "the old report"},
@@ -2770,9 +2774,15 @@ async def test_the_decision_reads_the_conversation_as_it_runs(monkeypatch) -> No
         object(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
     )
 
-    assert seen[0][:-1] == hold, "the conversation goes out as it runs"
+    assert seen[0][:-1] == [
+        SYSTEM,
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": "the answer"},
+        {"role": "user", "content": "two"},
+    ], "the one-shot decision reads the conversation's text, not its trajectory"
     assert seen[0][-1]["role"] == "system"
     assert "Decision call" in seen[0][-1]["content"]
+    assert len(hold) == 8 and hold[2]["tool_calls"] == [old_call, search_call]
 
 
 @pytest.mark.asyncio
@@ -2863,6 +2873,124 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
     assert tool["parameters"] == LIVE_REPLY
     assert call["tool_choice"] == TURN_COMPACT
     assert call["thinking"] == "disabled"
+
+
+@pytest.mark.asyncio
+async def test_the_selector_drops_past_decision_pairs_from_its_view(
+    monkeypatch,
+) -> None:
+    """The selector needs the view it elects from, not past decision traces.
+
+    Every tool exchange in the view stays — tool results are what it hides —
+    but a past `_context_rebuild` / `_turn_compact` pair is a selection the
+    one-shot call must not copy, so call and result go together.
+    """
+    seen: list[list[dict[str, Any]]] = []
+
+    async def capture(
+        _config: Any,
+        _clients: Any,
+        _opening: Any,
+        _agent: str,
+        _subagent: str,
+        _model: str,
+        asked: list[dict[str, Any]],
+        **_options: Any,
+    ) -> StreamChatResult:
+        seen.append(asked)
+        return StreamChatResult(
+            tool_calls=(
+                ToolCall(id="call_2", name=TURN_COMPACT, arguments={"compact": []}),
+            ),
+            stop_reason="tool_calls",
+        )
+
+    monkeypatch.setattr(context_server, "_stream_chat", capture)
+    rebuild = {
+        "id": "r1",
+        "type": "function",
+        "function": {
+            "name": CONTEXT_REBUILD,
+            "arguments": '{"keep": {"turn_ids": []}, "recall": {}}',
+        },
+    }
+    search = {
+        "id": "s1",
+        "type": "function",
+        "function": {"name": "turn_search", "arguments": "{}"},
+    }
+    hold = [
+        SYSTEM,
+        {"role": "user", "content": 'question [MESSAGE:{"id": "1.0"}]'},
+        {"role": "assistant", "content": None, "tool_calls": [rebuild]},
+        {"role": "tool", "tool_call_id": "r1", "content": "keep in hand 0/1"},
+        {"role": "assistant", "content": None, "tool_calls": [search]},
+        {
+            "role": "tool",
+            "tool_call_id": "s1",
+            "content": 'found [MESSAGE:{"id": "1.3"}]',
+        },
+    ]
+
+    await context_server._ask_selector(
+        object(), {}, asyncio.Lock(), "jack", "", "m", hold, ["1.3"]
+    )
+
+    assert seen[0][:-1] == [SYSTEM, hold[1], hold[4], hold[5]]
+
+
+@pytest.mark.asyncio
+async def test_the_screen_reads_the_conversation_text_not_its_tool_trajectory(
+    monkeypatch,
+) -> None:
+    """The second keep is one-shot too: its complete context is text only."""
+    seen: list[list[dict[str, Any]]] = []
+
+    async def capture(
+        _config: Any,
+        _clients: Any,
+        _opening: Any,
+        _agent: str,
+        _subagent: str,
+        _model: str,
+        asked: list[dict[str, Any]],
+        **_options: Any,
+    ) -> StreamChatResult:
+        seen.append(asked)
+        return StreamChatResult(
+            tool_calls=(
+                ToolCall(
+                    id="call_3",
+                    name=RECALL_SCREEN,
+                    arguments={"keep": {"turn_ids": [1]}},
+                ),
+            ),
+            stop_reason="tool_calls",
+        )
+
+    monkeypatch.setattr(context_server, "_stream_chat", capture)
+    rebuild = {
+        "id": "r1",
+        "type": "function",
+        "function": {"name": CONTEXT_REBUILD, "arguments": "{}"},
+    }
+    hold = [
+        SYSTEM,
+        {"role": "user", "content": 'one [TURN:{"turn_id": 1}]'},
+        {"role": "assistant", "content": None, "tool_calls": [rebuild]},
+        {"role": "tool", "tool_call_id": "r1", "content": "keep in hand 1/1"},
+        {"role": "assistant", "content": "1"},
+        {"role": "user", "content": "the current question"},
+    ]
+
+    await _ask_screen(object(), {}, asyncio.Lock(), "jack", "", "m", hold)
+
+    assert seen[0][:-1] == [
+        SYSTEM,
+        {"role": "user", "content": 'one [TURN:{"turn_id": 1}]'},
+        {"role": "assistant", "content": "1"},
+        {"role": "user", "content": "the current question"},
+    ]
 
 
 @pytest.mark.asyncio

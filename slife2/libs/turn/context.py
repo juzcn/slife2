@@ -1309,6 +1309,93 @@ def messages_from_turns(
     return built
 
 
+#: The two decision tools whose calls stay in a turn's record as pairs.
+_DECISION_TOOLS = (CONTEXT_REBUILD, TURN_COMPACT)
+
+
+def conversation_text(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The conversation's text, without its tool trajectories or reasoning.
+
+    **A one-shot decision reads what was said, not how it was produced.**  The
+    system prompt, the person's messages and the model's own answers remain —
+    footnotes included, so a keep-list still names the ids it read — while a
+    tool call, its result and the assistant's reasoning are the past run's
+    trace.  A model that reads them can copy a call or an older argument shape
+    instead of deciding, and every past `_context_rebuild` pair leaves with
+    them.  The copy never touches the live list or the record.
+    """
+    kept: list[dict[str, Any]] = []
+    for message in messages:
+        role = message.get("role")
+        if role == "tool":
+            continue
+        if role == "assistant":
+            if message.get("tool_calls") and not message.get("content"):
+                continue
+            if (
+                message.get("tool_calls")
+                or message.get("thinking")
+                or message.get("reasoning")
+            ):
+                message = {
+                    key: value
+                    for key, value in message.items()
+                    if key not in ("tool_calls", "thinking", "reasoning")
+                }
+        kept.append(dict(message))
+    return kept
+
+
+def _decision_call(call: Any) -> bool:
+    """Whether one wire tool call names a decision tool."""
+    function = call.get("function") if isinstance(call, Mapping) else None
+    return isinstance(function, Mapping) and function.get("name") in _DECISION_TOOLS
+
+
+def without_decision_pairs(
+    messages: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """The messages a decision model reads, without past decision pairs.
+
+    **A past decision's pair is not an example.**  Every turn's first boundary
+    leaves a `_context_rebuild` call and its report in the conversation, and a
+    compaction leaves a `_turn_compact` pair; each is a selection in the exact
+    shape the one-shot decision model is about to fill, and a model that copies
+    one (an empty `keep.turn_ids: []` above all) restates an older decision
+    instead of making this one.  The pair stays in the agent's conversation,
+    the record and its `[MESSAGE:…]` ids; only the decision call's input drops
+    it, call and result together.  A mixed assistant message keeps its other
+    calls, and a tool result whose call was dropped goes with it.
+    """
+    dropped: set[str] = set()
+    kept: list[dict[str, Any]] = []
+    for message in messages:
+        if message.get("role") == "assistant" and message.get("tool_calls"):
+            calls = list(message.get("tool_calls") or ())
+            gone = {
+                call.get("id")
+                for call in calls
+                if _decision_call(call) and isinstance(call.get("id"), str)
+            }
+            if gone:
+                dropped.update(gone)
+                remaining = [call for call in calls if not _decision_call(call)]
+                if remaining:
+                    message = {**message, "tool_calls": remaining}
+                elif message.get("content"):
+                    message = {
+                        key: value
+                        for key, value in message.items()
+                        if key != "tool_calls"
+                    }
+                else:
+                    continue
+        if message.get("role") == "tool" and message.get("tool_call_id") in dropped:
+            continue
+        kept.append(dict(message))
+    return kept
+
+
 def consistent(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Repair orphaned tool calls, so the list is one a provider will accept.
 
