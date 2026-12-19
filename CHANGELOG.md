@@ -24,4 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   tool pair's result (`argument assembly failed: <reason>`), and the harness
   tool itself validates every argument it receives.
 
+### Fixed
+
+- MCP tool results include `structuredContent` as JSON in the text unless the
+  text blocks already carry it, so a server that points at the structured form
+  in its text and keeps the answer only there no longer hides the data.
+
 [Unreleased]: https://github.com/juzcn/slife2/compare/v0.6.0...HEAD
