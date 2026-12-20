@@ -25,12 +25,11 @@ import pytest
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
-from mcp import MCPError
-from mcp.types import ImageContent, TextContent
+from mcp import ConnectionClosedError
+from mcp.types import CONNECTION_CLOSED, ImageContent, TextContent
 
 import slife2.helpers.timeouts as _T
 from slife2.clients.gateway import (
-    LINK_DOWN_CODE,
     flatten,
     make_client,
     mcp_config,
@@ -2890,10 +2889,11 @@ class FakeClient:
     async def call_tool(self, name: str, arguments: Any = None, **_: Any) -> Any:
         self.calls += 1
         if self.dies:
-            # The dispatcher's own refusal for a send onto a torn-down
-            # transport: "nothing reached the far end", which is the only case
-            # that earns a retry (`slife2.clients.gateway.LINK_DOWN_CODE`).
-            raise MCPError(code=LINK_DOWN_CODE, message="Connection closed")
+            # A dead link reports the SDK's ConnectionClosedError; the link is
+            # dropped and the next ask rebuilds it.
+            raise ConnectionClosedError(
+                code=CONNECTION_CLOSED, message="Connection closed"
+            )
         return types.SimpleNamespace(
             content=[types.SimpleNamespace(text="answered")], is_error=self.refuses
         )

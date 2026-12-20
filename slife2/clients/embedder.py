@@ -24,8 +24,7 @@ from typing import Any
 
 import httpx2
 from fastmcp import Client
-from mcp import MCPError
-from mcp.types import CONNECTION_CLOSED
+from mcp import ConnectionClosedError
 
 import slife2.helpers.timeouts as _T
 from slife2.libs.host.config import EMBEDDINGS_SERVER_NAME, plugin
@@ -40,29 +39,26 @@ logger = logging.getLogger(__name__)
 #: now the registry's, and a client that spells one is a fourth place for it.
 EMBEDDINGS_KEY = plugin("embeddings").key
 
-#: The SDK's JSON-RPC code for a link that is gone, read from `mcp.types` where
-#: the SDK states it rather than spelled again here.
-LINK_DOWN_CODE = CONNECTION_CLOSED
-
 
 def _link_was_lost(exc: BaseException) -> bool:
     """Whether a failed call died with its connection rather than being answered.
 
     **Two shapes reach the caller, and which one is a race.**  Measured against
-    mcp 2.3.0 / fastmcp 4.2.0: a request on a connection the server has closed
+    mcp 2.4.0 / fastmcp 4.2.10: a request on a connection the server has closed
     dies inside the transport's POST task, which tears the whole MCP session
-    down; the pending waiter is woken with `MCPError(CONNECTION_CLOSED)`, and
-    when the session task wins instead, its own `ReadError` is what
+    down; the pending waiter is woken with `ConnectionClosedError`, and when
+    the session task wins instead, its own `ReadError` is what
     `_await_with_session_monitoring` raises.  Groups are unwrapped because a
     task group is how such a death travels in some timings — the caller must
     not depend on which branch won.
 
-    **This is not "the peer refused".**  A tool error, a timeout or a malformed
-    answer is the far end's answer and reaches the caller unchanged; only a
-    link this process no longer has is worth opening again.
+    **This is not "the peer refused".**  A tool error, a timeout, a malformed
+    answer, or a peer error that happens to carry the closed code is the far
+    end's answer and reaches the caller unchanged; only a link this process no
+    longer has is worth opening again.
     """
-    if isinstance(exc, MCPError):
-        return getattr(exc, "code", None) == LINK_DOWN_CODE
+    if isinstance(exc, ConnectionClosedError):
+        return True
     if isinstance(exc, (httpx2.ReadError, httpx2.RemoteProtocolError)):
         return True
     if isinstance(exc, BaseExceptionGroup):
@@ -191,7 +187,7 @@ class RemoteEmbedder:
         **The repeat reopens the connection, because that is the whole
         recovery.**  A keep-alive the server closed surfaces as a dead MCP
         session, not as a bad socket a pool can silently replace: asking the
-        same client again answers `CONNECTION_CLOSED` (measured; see
+        same client again answers `ConnectionClosedError` (measured; see
         :func:`_link_was_lost`).  So the connection is opened again — a new
         session, and a new `describe` that must agree about the model — and the
         call is made once more.  Embedding and reranking are idempotent, which
@@ -240,7 +236,7 @@ class RemoteEmbedder:
         the first listings embed while the connection is fresh, then
         `agent-task` and `schedule` start (they wait for the hub), and their
         listings are the first request after an idle gap.  The death reaches
-        this call as `MCPError(CONNECTION_CLOSED)`, and `_call` reopens the
+        this call as `ConnectionClosedError`, and `_call` reopens the
         connection and asks again.  Embedding is idempotent, which is what
         makes the repeat safe; a second failure is a server that is really
         gone and reaches the caller as before.

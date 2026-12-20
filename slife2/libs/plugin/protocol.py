@@ -71,21 +71,18 @@ import json
 import logging
 import os
 import sys
-from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx2
 from fastmcp import Client, FastMCP
-from fastmcp.client.transports.base import ClientTransport, TransportOptions
+from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.server import http as _fastmcp_http
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
 from mcp.server.transport_security import RequestBodyLimitMiddleware
-from mcp.shared._httpx_utils import create_mcp_http_client
 
 import slife2.helpers.logcontext as logcontext
 import slife2.helpers.loglevel as loglevel
@@ -574,7 +571,7 @@ async def identifies(client: Client, expected_name: str, *, fallback_tool: str) 
     return fallback_tool in names
 
 
-class _Ours(ClientTransport):
+def _ours_transport(url: str) -> StreamableHttpTransport:
     """One connection to one of *our* servers, with no bound on a single event.
 
     **The 1 MiB ceiling on an SSE event is not ours to apply.**  It is the MCP
@@ -584,7 +581,7 @@ class _Ours(ClientTransport):
     server nobody here started, and no guard at all on loopback to a daemon we
     did.  So `slife2.clients.gateway`, which dials the entries under `mcp:` and
     `rest-api:`, keeps it; every hop that goes through `open_server` does not.
-    That split is the point of this class rather than a global setting: the
+    That split is the point of this setting rather than a global one: the
     question is *who is on the other end*, and the two paths are the two answers.
 
     **And this system needs it off.**  Whole conversations travel in single
@@ -599,57 +596,49 @@ class _Ours(ClientTransport):
     What is given up is the *reporting*: an overrun is now the machine's memory
     instead of a named `SSEError`.  That is the trade, and it is only acceptable
     because the peer is a process this system started.
-
-    **Why this is a transport of its own rather than an argument**: FastMCP
-    4.0.11 does not pass `max_sse_event_size` to `streamable_http_client`
-    (`fastmcp/client/transports/http.py`), and its own `StreamableHttpTransport`
-    takes no such parameter — so `Client(url)` cannot reach the knob at all.
-    Everything else here is what that transport does: the same http client from
-    the same helper, the same timeout, and the caller's session class.
     """
+    return StreamableHttpTransport(
+        url,
+        max_sse_event_size=None,
+        httpx_client_factory=_ours_http_client,
+    )
 
-    def __init__(self, url: str) -> None:
-        self.url = url
 
-    @asynccontextmanager
-    async def connect_session(
-        self,
-        *,
-        transport_options: TransportOptions | None = None,
-        **session_kwargs: Any,
-    ) -> AsyncGenerator[ClientSession]:
-        options = transport_options or TransportOptions()
-        # The request deadline arrives as a *session* argument rather than as a
-        # transport one — `Client(url, timeout=…)` turns it into
-        # `read_timeout_seconds` and carries it in `session_kwargs` — so it is
-        # read from there and turned into the http client's own clocks, exactly
-        # as FastMCP's transport does it.
-        #
-        # **Read and write are None, and that is the whole of this hop's own
-        # opinion.**  A bound here applies to *every* message that crosses this
-        # socket, so a number meant for one layer becomes the deadline for
-        # whatever the far end is doing — and a tool that takes twenty minutes
-        # (a render) is a tool doing its job, not a link to give up on.  A
-        # request that stated a deadline keeps it (`read_timeout_seconds`); one
-        # that did not has none.
-        #
-        # Connect is not a duration anybody waits *through*: it is the bound that
-        # keeps a port that hangs instead of refusing from holding a turn open.
-        read_timeout_seconds = session_kwargs.get("read_timeout_seconds")
-        timeout = httpx2.Timeout(
+def _ours_http_client(
+    headers: dict[str, str] | None = None,
+    timeout: httpx2.Timeout | None = None,
+    auth: httpx2.Auth | None = None,
+    **_: Any,
+) -> httpx2.AsyncClient:
+    """The HTTP client behind :func:`_ours_transport`: this hop's own clocks.
+
+    **No HTTP read timeout.**  A read timeout on a POST closes the whole
+    session, while the session enforces the request deadline itself
+    (`Client(timeout=…)` becomes the session's `read_timeout_seconds`, and a
+    per-call timeout overrides it).  `timeout` is accepted for the factory
+    signature and deliberately ignored: it carries httpx's 30 s connect, not
+    this system's bound.  FastMCP 4.2.10's transport leaves `read` unset for
+    the same reason.
+
+    Write and pool are unbounded as well: a bound here applies to *every*
+    message that crosses this socket, so a tool that takes twenty minutes (a
+    render) is a tool doing its job, not a link to give up on.  Connect is not
+    a duration anybody waits *through*: it is the bound that keeps a port that
+    hangs instead of refusing from holding a turn open.
+    """
+    options: dict[str, Any] = {
+        "timeout": httpx2.Timeout(
             connect=_T.timeouts.ready.connect_ours,
-            read=read_timeout_seconds,
+            read=None,
             write=None,
             pool=None,
-        )
-        async with create_mcp_http_client(timeout=timeout) as http_client:
-            async with streamable_http_client(
-                self.url, http_client=http_client, max_sse_event_size=None
-            ) as (read_stream, write_stream):
-                async with options.session_class(
-                    read_stream, write_stream, **session_kwargs
-                ) as session:
-                    yield session
+        ),
+    }
+    if headers is not None:
+        options["headers"] = headers
+    if auth is not None:
+        options["auth"] = auth
+    return httpx2.AsyncClient(**options)
 
 
 class Peer(Client):
@@ -746,7 +735,7 @@ async def open_server(
                 f"{parts.hostname}:{parts.port} — the address did not resolve"
             )
 
-    client: Client = Peer(_Ours(str(url)), timeout=timeout)
+    client: Client = Peer(_ours_transport(str(url)), timeout=timeout)
     try:
         await client.__aenter__()
         if name and not await identifies(client, name, fallback_tool=fallback_tool):
@@ -1009,8 +998,8 @@ def _live_owner(url: str) -> ServerRecord | None:
 #:
 #: **The MCP SDK's 4 MiB default is not this system's ceiling to apply.**  It
 #: exists to keep a peer nobody here started from making this process buffer an
-#: unbounded message — the argument `_Ours` makes for the 1 MiB SSE default on
-#: the client side — and our own clients send a whole conversation per call,
+#: unbounded message — the argument `_ours_transport` makes for the 1 MiB SSE
+#: default on the client side — and our own clients send a whole conversation per call,
 #: with attached images carried inline (`slife2.libs.turn.attachments.MAX_BYTES`
 #: allows 20 MB for one file before base64 inflates it by a third).  4 MiB
 #: therefore refused an attachment the system itself says is valid: `attach_image`

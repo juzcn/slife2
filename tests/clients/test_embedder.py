@@ -2,7 +2,7 @@
 
 A kept-alive connection may be closed by the server while it is idle; the next
 request then dies with the MCP session, and the caller sees
-`MCPError(CONNECTION_CLOSED)` (measured against mcp 2.3.0 / fastmcp 4.2.0) or
+`ConnectionClosedError` (measured against mcp 2.4.0 / fastmcp 4.2.10) or
 the session task's own `ReadError` when that task wins the race.  Repeating the
 call on the same client cannot work, because the session is gone — the retry
 reopens the connection and asks once.  These tests pin the boundary: the shapes
@@ -22,7 +22,7 @@ from typing import Any
 import httpx2
 import pytest
 from fastmcp import FastMCP
-from mcp import MCPError
+from mcp import ConnectionClosedError, MCPError
 from mcp.types import CONNECTION_CLOSED, INTERNAL_ERROR
 
 from slife2.clients.embedder import EmbedderConnection, RemoteEmbedder
@@ -41,9 +41,9 @@ DESCRIBED = {
 }
 
 
-def closed() -> MCPError:
+def closed() -> ConnectionClosedError:
     """What a request on a dead MCP session raises."""
-    return MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+    return ConnectionClosedError(code=CONNECTION_CLOSED, message="Connection closed")
 
 
 class _Client:
@@ -125,6 +125,20 @@ async def test_a_refusal_is_not_retried() -> None:
     with pytest.raises(MCPError) as caught:
         await embedder.embed(["a"])
     assert caught.value is refused
+    assert reopen.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_a_peer_error_with_the_closed_code_is_not_a_death() -> None:
+    """The code is not the verdict: a peer's answer with that code is still an answer."""
+    answered = MCPError(code=CONNECTION_CLOSED, message="the peer said closed")
+    old = _Client([answered])
+    reopen = _Reopen(_Client())
+    embedder = RemoteEmbedder(old, DESCRIBED, reopen=reopen)
+
+    with pytest.raises(MCPError) as caught:
+        await embedder.embed(["a"])
+    assert caught.value is answered
     assert reopen.calls == 0
 
 
@@ -367,7 +381,7 @@ async def test_a_read_error_on_the_wire_is_recovered_over_http(
     """The real stack's shape, through a real server and a real MCP session.
 
     A request on a connection the server closed dies inside the transport and
-    takes the whole session with it (measured: `MCPError(CONNECTION_CLOSED)`),
+    takes the whole session with it (measured: `ConnectionClosedError`),
     so a retry that merely repeated the call would keep failing.  This forces
     that read at the transport's own boundary and pins the recovery: the
     connection is reopened, the embedding is answered, and the session that

@@ -12,9 +12,13 @@ requires-python = ">=3.13"
 # Every module this project imports is declared here, even one a dependency
 # already brings transitively.
 dependencies = [
-    # 4.1.1 is the floor: make_client pins `Client(mode="legacy")`, which 4.0
-    # does not accept.
-    "fastmcp>=4.1.1",
+    # 4.2.10 is the floor: Streamable HTTP leaves the request deadline to the
+    # session (an HTTP read timeout closes the whole session), and
+    # `Client(mode="legacy")` is still accepted (4.0 rejects it).
+    "fastmcp>=4.2.10",
+    # 2.4.0 is the floor: ConnectionClosedError tells a transport death from a
+    # peer error that happens to carry the same code.
+    "mcp>=2.4.0",
     "starlette>=1.7.0",
     # The file tunnel's share listener is its own loopback server; the MCP
     # servers' uvicorn is FastMCP's private copy.  Declared for that reason.

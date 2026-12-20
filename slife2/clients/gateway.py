@@ -93,8 +93,7 @@ from typing import Any
 from fastmcp import Client
 from fastmcp.client.messages import MessageHandler
 from fastmcp.client.transports import StdioTransport
-from mcp import MCPError
-from mcp.types import CONNECTION_CLOSED
+from mcp import ConnectionClosedError
 
 import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import SEPARATOR
@@ -106,37 +105,24 @@ from slife2.libs.turn.attachments import media_item
 
 logger = logging.getLogger(__name__)
 
-#: The SDK's JSON-RPC code for a link that is gone, read from `mcp.types`
-#: where the SDK states it rather than spelled again here.
-#:
-#: **It says the link is gone.  It says nothing about how far a request got**,
-#: and reading it as "nothing was asked" is what would run a model's tool twice.
-#: The dispatcher raises it for a send onto a transport that is already torn down —
-#: nothing reached the far end — and, with the same code, to wake *every request
-#: already in flight* when the read stream ends
-#: (`mcp/shared/jsonrpc_dispatcher.py`'s `_fan_out_closed`), and the streamable
-#: HTTP transport synthesises it for a request whose SSE stream ended with no
-#: answer (`mcp/client/streamable_http.py`).  So it is a reason to drop the link
-#: and never a reason to run the call again.  `REQUEST_TIMEOUT` is outside the
-#: class for the same reason: a call that timed out went out, and may still be
-#: running.
-LINK_DOWN_CODE = CONNECTION_CLOSED
-
 
 def _link_is_down(exc: BaseException) -> bool:
     """Whether a failed call is the link's failure rather than the peer's answer.
 
-    True for the dispatcher's `CONNECTION_CLOSED` and for nothing else — see
-    :data:`LINK_DOWN_CODE`.  **It is not "nothing was asked"**, which is why the
-    call it came from is never run again: the same code wakes a request that was
-    in flight when the stream ended, so the only thing this licenses is letting
-    the link go.
+    True for the SDK's `ConnectionClosedError` and for nothing else: the
+    dispatcher raises it for a send onto a torn-down transport and to wake every
+    request in flight when the read stream ends, and the streamable HTTP
+    transport raises it for an SSE stream that ended with no answer.  **It is
+    not "nothing was asked"**, which is why the call it came from is never run
+    again; the only thing this licenses is letting the link go.
 
-    Everything else means the request went out and this is the far end's answer:
-    a peer that refused, or a tool whose body threw.  Neither is a reason to
-    rebuild, and neither is a reason to run the call again.
+    An error response from the peer is a plain `MCPError` even when it carries
+    the same code; a timeout (`RequestTimeoutError`) or a tool whose body threw
+    is the far end's answer too, and a call that timed out may still be running.
+    None of them is a reason to rebuild, and none is a reason to run the call
+    again.
     """
-    return isinstance(exc, MCPError) and getattr(exc, "code", None) == LINK_DOWN_CODE
+    return isinstance(exc, ConnectionClosedError)
 
 
 #: How a client is built from a transport.  A seam rather than a direct call,
@@ -949,9 +935,9 @@ class Connection:
         would only repeat it.  A call that *did* go out and then failed is not
         retried either, and that is the more important half of the rule: it may
         be running at the far end, so a second attempt is a second render, a
-        second file write, a second message sent.  There is no exception whose
-        code can tell that case from a send onto a link that was already gone
-        (see :data:`LINK_DOWN_CODE`), so no failure is read as licence to retry.
+        second file write, a second message sent.  `ConnectionClosedError` covers
+        both a send onto a link that was already gone and a request that was in
+        flight when the link went, so no failure is read as licence to retry.
 
         **The one thing tried again is a call there was no client to make**, and
         it is safe precisely because it was never asked: `_call_once` returns
@@ -1025,10 +1011,10 @@ class Connection:
         running the call after connecting is running it once — that is the whole
         of what makes the caller's reconnect safe, and it is decided *here*,
         before the call, rather than read out of an exception afterwards.  No
-        exception can carry that claim: the SDK raises `CONNECTION_CLOSED` both
-        for a send onto a torn-down link and for a request that was in flight
-        when the link went (:data:`LINK_DOWN_CODE`), and reading the second as
-        the first is what ran a model's file write twice.
+        exception can carry that claim: `ConnectionClosedError` covers both a
+        send onto a torn-down link and a request that was in flight when the
+        link went, and reading the second as the first is what ran a model's
+        file write twice.
 
         **A transport failure and a refusal are still told apart**, because they
         want different things: a refusal is the peer's answer, and the link is

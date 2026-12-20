@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   MIT-style terms for everyone except Anthropic, PBC and its affiliates,
   who are granted no rights. pyproject.toml declares
   LicenseRef-MITNC-1.0 and drops the OSI MIT classifier.
+- Upgraded to mcp 2.4.0 and fastmcp 4.2.10 (declared floors raised to
+  match). A lost link is now the SDK's `ConnectionClosedError` rather than a
+  code match, so a peer error carrying the same code is treated as an answer;
+  the loopback client uses FastMCP's `StreamableHttpTransport` with no HTTP
+  read timeout, so a request deadline no longer closes the whole session.
 
 ### Fixed
 
