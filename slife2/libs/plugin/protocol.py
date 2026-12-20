@@ -79,10 +79,12 @@ from urllib.parse import urlsplit
 import httpx2
 from fastmcp import Client, FastMCP
 from fastmcp.client.transports import StreamableHttpTransport
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import DisabledError, NotFoundError, ToolError, ValidationError
 from fastmcp.server import http as _fastmcp_http
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from mcp import MCPError
 from mcp.server.transport_security import RequestBodyLimitMiddleware
+from mcp.types import INVALID_PARAMS
 
 import slife2.helpers.logcontext as logcontext
 import slife2.helpers.loglevel as loglevel
@@ -384,6 +386,14 @@ class MaskingMiddleware(Middleware):
     clear, so the rule is applied here — once, to every server `house_server`
     builds — rather than left to each tool remembering.  The log formatter
     applies the same mask to every line.
+
+    **The exception keeps its kind, so the protocol can tell them apart.**
+    An `MCPError` (notably `-32021` MissingRequiredClientCapability) is a
+    JSON-RPC error with a code, and FastMCP's `ValidationError` is a tool
+    result with `isError`; flattening either into `ToolError` would change
+    what the client receives.  An unknown or disabled tool is the spec's
+    protocol error `-32602`.  Only an unexpected exception becomes a
+    `ToolError`.
     """
 
     async def on_call_tool(self, context, call_next):
@@ -391,6 +401,20 @@ class MaskingMiddleware(Middleware):
             result = await call_next(context)
         except ToolError as exc:
             raise ToolError(masked(str(exc))) from exc
+        except MCPError as exc:
+            # A protocol error is a JSON-RPC error with a code the client acts
+            # on; keep the code and mask only the text and data.
+            raise MCPError(
+                code=exc.code,
+                message=masked(exc.message),
+                data=masked_obj(exc.data),
+            ) from exc
+        except (NotFoundError, DisabledError) as exc:
+            # An unknown tool is a protocol error (MCP 2026-07-28 tools:
+            # unknown tool -> -32602), not a tool result with `isError`.
+            raise MCPError(code=INVALID_PARAMS, message=masked(str(exc))) from exc
+        except ValidationError as exc:
+            raise ValidationError(masked(str(exc)), log_level=exc.log_level) from exc
         except Exception as exc:  # noqa: BLE001 — the text is leaving the process
             # FastMCP would fold this into a ToolError carrying the exception's
             # own words; the traceback is logged here so it is not lost, and the
@@ -952,7 +976,13 @@ class ServeTheCallersHome(Middleware):
         # That is how a Windows instance reusing a WSL server's ports ended up
         # with its catalogue under `runtime/D:\Dev\Workspace\slife2`.
         if foreign := foreign_home(named):
-            raise ToolError(FOREIGN_HOME.format(home=foreign))
+            # A caller-supplied `_meta` value this machine cannot resolve is a
+            # bad parameter (JSON-RPC -32602), not an internal failure: an
+            # internal error would hide which field was wrong.
+            raise MCPError(
+                code=INVALID_PARAMS,
+                message=FOREIGN_HOME.format(home=foreign),
+            )
         with in_home(named):
             return await call_next(context)
 

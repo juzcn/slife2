@@ -3359,6 +3359,33 @@ async def test_a_mesh_that_will_not_disconnect_is_named_rather_than_swallowed(
 
 
 @pytest.mark.asyncio
+async def test_hold_open_progress_values_increase(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The keepalive's progress value increases on every notification.
+
+    MCP requires a progress value to increase with each notification; a
+    constant zero would break that rule even though the caller ignores the
+    number.
+    """
+    monkeypatch.setattr(_T.timeouts.deliver, "keepalive", 0.001)
+    seen: list[float] = []
+
+    class Ctx:
+        async def report_progress(
+            self, progress: float, total: float | None, message: str | None
+        ) -> None:
+            seen.append(progress)
+            if len(seen) == 3:
+                raise RuntimeError("window gone")
+
+    with pytest.raises(RuntimeError, match="window gone"):
+        await a2a_server._hold_open(Ctx())  # type: ignore[arg-type]
+
+    assert seen == [1, 2, 3]
+
+
+@pytest.mark.asyncio
 @pytest.mark.integration
 async def test_a_window_that_goes_away_takes_the_agent_off_the_mesh(
     monkeypatch: pytest.MonkeyPatch, window: Window

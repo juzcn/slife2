@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- MCP protocol compliance in the shared plugin layer: tool errors keep their
+  kind through masking — `-32021` MissingRequiredClientCapability stays a
+  JSON-RPC error with HTTP 400, an unknown tool returns `-32602`, invalid
+  arguments stay tool results with `isError`, and a foreign home in `_meta` is
+  `-32602` instead of `-32603`. The A2A `join` keepalive increments its
+  progress value on every notification instead of repeating 0.
 - Decision calls are one-shot over the conversation's text: the rebuild
   decision and the recall screen no longer read past tool calls, results or
   reasoning (so a past `_context_rebuild` pair such as an empty

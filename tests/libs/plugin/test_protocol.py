@@ -26,7 +26,12 @@ import pytest
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
-from mcp.types import TextContent
+from mcp import MCPError
+from mcp.types import (
+    INVALID_PARAMS,
+    MISSING_REQUIRED_CLIENT_CAPABILITY,
+    TextContent,
+)
 
 from slife2 import __version__
 from slife2.libs.host import paths
@@ -322,6 +327,58 @@ async def test_a_resolved_secret_is_masked_from_a_refusal() -> None:
 
     assert "sk-live-123456" not in str(raised.value)
     assert "***" in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_a_protocol_error_keeps_its_code_and_is_masked() -> None:
+    """`-32021` must stay a JSON-RPC error, not become a tool result.
+
+    FastMCP lets an `MCPError` from a tool through when it is a missing client
+    capability, and the wire status depends on its code.  Masking its words
+    must not flatten its kind or lose its data.
+    """
+    from slife2.libs.host import secrets
+
+    secrets.reset()
+    secrets.register("sk-live-123456")
+    try:
+        mcp: FastMCP = house_server("slife2-test")
+
+        @mcp.tool
+        async def needs_capability() -> str:
+            raise MCPError(
+                code=MISSING_REQUIRED_CLIENT_CAPABILITY,
+                message="client lacks sampling: sk-live-123456",
+                data={
+                    "requiredCapabilities": {"sampling": {}},
+                    "key": "sk-live-123456",
+                },
+            )
+
+        with pytest.raises(MCPError) as raised:
+            async with Client(mcp) as client:
+                await client.call_tool("needs_capability", {})
+    finally:
+        secrets.reset()
+
+    assert raised.value.code == MISSING_REQUIRED_CLIENT_CAPABILITY
+    assert "sk-live-123456" not in str(raised.value)
+    assert "***" in str(raised.value)
+    assert raised.value.data["requiredCapabilities"] == {"sampling": {}}
+    assert "sk-live-123456" not in str(raised.value.data)
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_tool_is_a_protocol_error() -> None:
+    """MCP 2026-07-28 names an unknown tool a protocol error (`-32602`)."""
+    mcp: FastMCP = house_server("slife2-test")
+
+    with pytest.raises(MCPError) as raised:
+        async with Client(mcp) as client:
+            await client.call_tool("no_such_tool", {})
+
+    assert raised.value.code == INVALID_PARAMS
+    assert "Unknown tool" in str(raised.value)
 
 
 def test_the_log_formatter_masks_a_registered_secret() -> None:
@@ -660,12 +717,13 @@ async def test_a_home_spelled_on_another_platform_is_refused(
 
     server = _home_server()
     async with Client(server) as client:
-        with pytest.raises(ToolError) as caught:
+        with pytest.raises(MCPError) as caught:
             await client.call_tool(
                 "where", {}, meta=conversation_meta("jack", home=foreign)
             )
         after = await client.call_tool("where", {})
 
+    assert caught.value.code == INVALID_PARAMS
     assert "not an absolute path on this machine" in str(caught.value)
     assert paths.Path(after.data) == mine, "the refusal is this call's, not a wedge"
 

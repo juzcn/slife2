@@ -603,10 +603,16 @@ async def _hold_open(ctx: Context) -> None:
     still held and still leaves when its stream is cancelled, but nothing here
     can hasten the noticing, and that is a fact about the caller rather than
     something to paper over.
+
+    The tick is a **counter**, not a constant zero: MCP requires a progress
+    value to increase on every notification (`progress: 0` repeated would
+    break that rule).  The caller reads the notification, not the number.
     """
+    tick = 0
     while True:
         await asyncio.sleep(_T.timeouts.deliver.keepalive)
-        await ctx.report_progress(0, None, None)
+        tick += 1
+        await ctx.report_progress(tick, None, None)
 
 
 async def run_turn(
