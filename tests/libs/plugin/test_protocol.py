@@ -381,6 +381,44 @@ async def test_an_unknown_tool_is_a_protocol_error() -> None:
     assert "Unknown tool" in str(raised.value)
 
 
+@pytest.mark.asyncio
+async def test_house_server_preserves_json_schema_2020_12_keywords() -> None:
+    """SEP-2106: `$defs`, `$anchor` and `$ref` survive `tools/list`."""
+    from fastmcp.tools import FunctionTool
+
+    mcp: FastMCP = house_server("slife2-test")
+
+    def schema_tool(name: str = "", address: dict[str, Any] | None = None) -> str:
+        """A tool with a JSON Schema 2020-12 input schema."""
+        return "called"
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "$defs": {
+            "address": {
+                "$anchor": "addressDef",
+                "type": "object",
+                "properties": {"street": {"type": "string"}},
+            }
+        },
+        "properties": {
+            "name": {"type": "string"},
+            "address": {"$ref": "#/$defs/address"},
+        },
+        "additionalProperties": False,
+    }
+    tool = FunctionTool.from_function(schema_tool, name="schema_tool")
+    tool.parameters = schema
+    mcp.add_tool(tool)
+
+    async with Client(mcp) as client:
+        tools = await client.list_tools()
+
+    found = next(tool for tool in tools if tool.name == "schema_tool")
+    assert found.input_schema == schema
+
+
 def test_the_log_formatter_masks_a_registered_secret() -> None:
     from slife2.libs.host import secrets
 

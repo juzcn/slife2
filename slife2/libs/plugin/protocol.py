@@ -82,6 +82,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import DisabledError, NotFoundError, ToolError, ValidationError
 from fastmcp.server import http as _fastmcp_http
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.utilities.json_schema import dereference_refs
 from mcp import MCPError
 from mcp.server.transport_security import RequestBodyLimitMiddleware
 from mcp.types import INVALID_PARAMS
@@ -491,6 +492,44 @@ def _masked_tool(tool: Any) -> Any:
     return tool.model_copy(update=updates) if updates else tool
 
 
+def _has_ref(value: Any) -> bool:
+    if isinstance(value, dict):
+        return "$ref" in value or any(_has_ref(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_ref(item) for item in value)
+    return False
+
+
+class _DereferenceGenerated(Middleware):
+    """Inline `$ref` in generated schemas, preserving authored schemas as written.
+
+    FastMCP's own ``dereference_schemas`` middleware rewrites every schema with
+    `$defs`/`$ref`, which strips `$defs` and `$anchor` from an authored JSON
+    Schema 2020-12 schema — vocabulary MCP 2026-07-28 (SEP-2106) requires to
+    survive `tools/list`.  Pydantic-generated schemas (our tools) carry no
+    explicit `$schema` and are inlined so model providers that do not resolve
+    `$ref` still see every constraint; an authored schema declaring its dialect
+    is passed through untouched.
+    """
+
+    async def on_list_tools(self, context, call_next):
+        tools = await call_next(context)
+        return [_dereference_generated(tool) for tool in tools]
+
+
+def _dereference_generated(tool: Any) -> Any:
+    updates: dict[str, Any] = {}
+    for field in ("parameters", "output_schema"):
+        schema = getattr(tool, field, None)
+        if (
+            isinstance(schema, dict)
+            and "$schema" not in schema
+            and ("$defs" in schema or _has_ref(schema))
+        ):
+            updates[field] = dereference_refs(schema)
+    return tool.model_copy(update=updates) if updates else tool
+
+
 def house_server(
     name: str,
     *,
@@ -500,7 +539,7 @@ def house_server(
 ) -> FastMCP:
     """A FastMCP server with this project's conventions applied.
 
-    Two conventions are constructor options, and they are worth stating rather
+    Three conventions are constructor options, and they are worth stating rather
     than defaulting:
 
     * ``mask_error_details=False`` — FastMCP's default replaces an exception's
@@ -513,6 +552,13 @@ def house_server(
       before a client believes a server is one of ours, and FastMCP's own
       default is *its* version, which is the same for every build of this
       system and says nothing about the tool signatures behind the name.
+    * ``dereference_schemas=False`` plus ``_DereferenceGenerated`` — FastMCP's
+      own dereferencing inlines `$ref` in every schema and drops `$defs`, which
+      strips an authored JSON Schema 2020-12 schema of `$defs`/`$anchor`
+      (SEP-2106 requires them to survive `tools/list`).  Here only generated
+      schemas — those with no explicit ``$schema`` — are inlined, so their
+      constraints stay visible to model providers that do not resolve `$ref`;
+      an authored schema is sent as written.
 
     ``stateless_http`` and ``json_response`` are *not* here: they are
     ``mcp.run(...)`` options rather than constructor options, and :func:`serve`
@@ -537,6 +583,7 @@ def house_server(
         version=__version__,
         lifespan=lifespan,
         mask_error_details=False,
+        dereference_schemas=False,
     )
     # **Order is the masking rule, because FastMCP wraps `reversed(middleware)`
     # and the first added is therefore the outermost.**  `TraceMiddleware` is
@@ -549,6 +596,7 @@ def house_server(
     mcp.add_middleware(TraceMiddleware())
     mcp.add_middleware(MaskingMiddleware())
     mcp.add_middleware(ServeTheCallersHome())
+    mcp.add_middleware(_DereferenceGenerated())
     return mcp
 
 
