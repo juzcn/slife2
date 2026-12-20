@@ -221,7 +221,7 @@ async def call(hub: Client, name: str, arguments: dict[str, Any] | None = None):
     return result.data
 
 
-async def wait_until_ready(hub: Client, name: str, *, timeout: float = 15.0) -> None:
+async def wait_until_ready(hub: Client, name: str, *, timeout: float = 60.0) -> None:
     """Wait until a configured source has answered with its tool list.
 
     **`list_tools` deliberately does not wait for a server that is still
@@ -230,6 +230,12 @@ async def wait_until_ready(hub: Client, name: str, *, timeout: float = 15.0) -> 
     Without this a load can run while the child is still coming up, fail with
     "not answering", and the next `list_tools` then omits a tool the test
     expected to be loaded.
+
+    **The patience matches `wait_until_settled`'s.**  Each `servers` ask can
+    spend both bounded settles — the hub's over its plugins and the plugin's
+    over the entries it holds — and on an overloaded Windows runner one ask can
+    take ten seconds; a 15 s budget left room for one ask and expired while the
+    source was still coming up (2026-12-20).
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
