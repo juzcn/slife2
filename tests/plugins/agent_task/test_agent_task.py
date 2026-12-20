@@ -53,6 +53,7 @@ import slife2.helpers.timeouts as _T
 from slife2.libs.harness.markers import strip as strip_marker
 from slife2.libs.host import statefile
 from slife2.libs.host.config import (
+    AGENT_SERVER_NAME,
     AgentTaskSettings,
     Config,
     ToolResultSettings,
@@ -1880,7 +1881,7 @@ def declaring_agent(reached: list[str]) -> FastMCP:
     is the aliasing the task's own bodies exist to prevent.  So every body
     records itself, and a test asserts the list stayed empty.
     """
-    mcp = FastMCP("agent")
+    mcp = FastMCP(AGENT_SERVER_NAME)
 
     @mcp.tool(name=CHECK_NEW_INPUT, meta=FOR_THE_MODEL)
     async def check_new_input(ctx: Context) -> str:

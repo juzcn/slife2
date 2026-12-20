@@ -18,10 +18,11 @@ here rather than in whichever server was written first: how a server is
 started, how it records that it is here, and the two options that are pinned
 because flipping either is *silent*.
 
-It also holds the client half of the same question — :func:`identifies` and
-:func:`open_server` — because "is this server the one I think it is", "is it
-there at all", and "what does it mean to be one of our servers" are the same
-piece of protocol knowledge, and splitting them is how the halves drift.
+It also holds the client half of the same question — :func:`identifies`,
+:func:`plugin_transport`, :func:`plugin_client` and :func:`open_server` —
+because "is this server the one I think it is", "is it there at all", and
+"what does it mean to be one of our servers" are the same piece of protocol
+knowledge, and splitting them is how the halves drift.
 
 Nothing here is LLM-specific.  That is the point of the module: the serving
 scaffold every plugin shares does not belong inside the LLM package.
@@ -78,6 +79,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 from fastmcp import Client, FastMCP
+from fastmcp.client.messages import MessageHandler
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import DisabledError, NotFoundError, ToolError, ValidationError
 from fastmcp.server import http as _fastmcp_http
@@ -643,7 +645,7 @@ async def identifies(client: Client, expected_name: str, *, fallback_tool: str) 
     return fallback_tool in names
 
 
-def _ours_transport(url: str) -> StreamableHttpTransport:
+def plugin_transport(url: str) -> StreamableHttpTransport:
     """One connection to one of *our* servers, with no bound on a single event.
 
     **The 1 MiB ceiling on an SSE event is not ours to apply.**  It is the MCP
@@ -652,7 +654,8 @@ def _ours_transport(url: str) -> StreamableHttpTransport:
     process buffer an unbounded message — which is exactly the right guard for a
     server nobody here started, and no guard at all on loopback to a daemon we
     did.  So `slife2.clients.gateway`, which dials the entries under `mcp:` and
-    `rest-api:`, keeps it; every hop that goes through `open_server` does not.
+    `rest-api:`, keeps it; every hop through this transport — `open_server`'s
+    per-call client and the hub's held plugin upstreams — does not.
     That split is the point of this setting rather than a global one: the
     question is *who is on the other end*, and the two paths are the two answers.
 
@@ -682,7 +685,7 @@ def _ours_http_client(
     auth: httpx2.Auth | None = None,
     **_: Any,
 ) -> httpx2.AsyncClient:
-    """The HTTP client behind :func:`_ours_transport`: this hop's own clocks.
+    """The HTTP client behind :func:`plugin_transport`: this hop's own clocks.
 
     **No HTTP read timeout.**  A read timeout on a POST closes the whole
     session, while the session enforces the request deadline itself
@@ -750,6 +753,46 @@ class Peer(Client):
         )
 
 
+def plugin_client(
+    transport: Any,
+    handler: MessageHandler | None = None,
+    *,
+    timeout: float | None = None,
+) -> Client:
+    """The one client every connection to one of *our* servers is built from.
+
+    Both the per-call `open_server` client and the toolhub's held
+    `gateway.Connection` for an upstream plugin come through here: the same
+    `Peer` (meta injection), the same modern-capable `mode="auto"` protocol
+    negotiation, the same `connect_ours` handshake bound, and — when the
+    transport is the real one — the same `plugin_transport` HTTP clocks and
+    no SSE ceiling.  `handler` is the message handler a held connection needs
+    (`gateway.Watching`); `timeout` is `open_server`'s optional default
+    per-request deadline, while a held connection leaves the bound to the
+    caller that awaits each call.
+    """
+    return Peer(
+        transport,
+        message_handler=handler,
+        init_timeout=_T.timeouts.ready.connect_ours,
+        timeout=timeout,
+    )
+
+
+async def identity_mismatch(
+    client: Client, expected_name: str, fallback_tool: str
+) -> str:
+    """`""` when *client* reached *expected_name*, else what it reached.
+
+    The one identity test for both connection paths, so a hub upstream and a
+    per-call peer refuse the same wrong server with the same sentence.
+    """
+    if await identifies(client, expected_name, fallback_tool=fallback_tool):
+        return ""
+    names = sorted(tool.name for tool in await client.list_tools())
+    return f"not {expected_name} (tools: {names or 'none'})"
+
+
 async def open_server(
     url: str,
     *,
@@ -807,12 +850,11 @@ async def open_server(
                 f"{parts.hostname}:{parts.port} — the address did not resolve"
             )
 
-    client: Client = Peer(_ours_transport(str(url)), timeout=timeout)
+    client: Client = plugin_client(plugin_transport(str(url)), timeout=timeout)
     try:
         await client.__aenter__()
-        if name and not await identifies(client, name, fallback_tool=fallback_tool):
-            names = sorted(tool.name for tool in await client.list_tools())
-            raise ConnectionError(f"not {name} (tools: {names or 'none'})")
+        if name and (mismatch := await identity_mismatch(client, name, fallback_tool)):
+            raise ConnectionError(mismatch)
     except asyncio.CancelledError:
         # **A cancellation is a `BaseException`, so it walks straight past the
         # `except Exception` below.**  This function is awaited inside tasks that
@@ -1076,7 +1118,7 @@ def _live_owner(url: str) -> ServerRecord | None:
 #:
 #: **The MCP SDK's 4 MiB default is not this system's ceiling to apply.**  It
 #: exists to keep a peer nobody here started from making this process buffer an
-#: unbounded message — the argument `_ours_transport` makes for the 1 MiB SSE
+#: unbounded message — the argument `plugin_transport` makes for the 1 MiB SSE
 #: default on the client side — and our own clients send a whole conversation per call,
 #: with attached images carried inline (`slife2.libs.turn.attachments.MAX_BYTES`
 #: allows 20 MB for one file before base64 inflates it by a third).  4 MiB

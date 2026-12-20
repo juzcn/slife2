@@ -441,9 +441,12 @@ back to the server's own probe tool. The build is advertised and recorded, not
 compared: a daemon from another build answers to the right name, and whether
 its tool surface fits the caller is a question only the call that uses it can
 answer — two builds may be compatible, and a stop at the handshake would refuse
-them. `status` reports the build each daemon wrote down. `open_server` is the
-single place a client connects to one of our servers; it raises, naming what
-could not be reached, rather than returning a client that will fail later.
+them. `status` reports the build each daemon wrote down. Every connection to
+one of our servers is built by `protocol.plugin_client` over
+`protocol.plugin_transport` — both the per-call `open_server` path and the
+toolhub's held upstream connections — and both check identity with
+`identifies`. `open_server` raises, naming what could not be reached, rather
+than returning a client that will fail later.
 
 ### 3.7 Refusal vocabulary
 
@@ -491,7 +494,8 @@ over 4 MiB. Our own hops have neither ceiling — a conversation and its attache
 images travel inline, and a daemon this system started is bounded by the
 model's context and the attachment cap. The gateway to an external MCP server
 keeps the SDK's ceilings: an external server is a peer, and they protect a
-process from a peer making it buffer an unbounded message.
+process from a peer making it buffer an unbounded message. The toolhub's own
+plugin upstreams use the plugin transport, so they carry no SSE ceiling either.
 
 ## 4. Machine and agent lifecycle
 

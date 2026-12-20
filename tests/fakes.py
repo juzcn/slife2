@@ -29,7 +29,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 
-from slife2.libs.host.config import Config
+from slife2.libs.host.config import Config, plugin
 from slife2.libs.model.base import Chunk, Stream
 from slife2.libs.plugin.vocabulary import NOTE, Handover
 from slife2.libs.turn.events import TurnEvent
@@ -788,7 +788,7 @@ def plugin_transports(
             return lambda settings: build_restapi_tools(
                 config, transports=overrides, client_factory=client_factory
             )
-        return lambda settings: blank_plugin()
+        return lambda settings: blank_plugin(plugin(name).name)
 
     transports: dict[str, Any] = {
         name: for_plugin(name) for name in config.plugins() if name != "toolhub"
@@ -853,16 +853,18 @@ async def wait_until_settled(hub: Any, *, timeout: float = 60.0) -> None:
     )
 
 
-def blank_plugin() -> Any:
+def blank_plugin(name: str = "plugin") -> Any:
     """One of our own servers, answering, with nothing for the model.
 
     The ordinary case, and the one worth being able to state: a plugin whose
     tools belong to its own code is asked for a list like every other, and the
-    answer is empty rather than absent.
+    answer is empty rather than absent.  Its advertised MCP name has to be the
+    real plugin's, because a held upstream verifies identity exactly as a
+    per-call `open_server` does.
     """
     from fastmcp import FastMCP
 
-    return FastMCP("plugin")
+    return FastMCP(name)
 
 
 _OPERATORS = {

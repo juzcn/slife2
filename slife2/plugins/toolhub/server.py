@@ -200,7 +200,6 @@ from slife2.clients.gateway import (
     CallAnswer,
     ClientFactory,
     Connection,
-    mcp_config,
     proxied_name,
     sanitise,
 )
@@ -212,8 +211,9 @@ from slife2.libs.host.config import (
     ToolServerSettings,
     for_the_call,
     load_cached,
+    plugin,
 )
-from slife2.libs.host.paths import catalogue_db, data_dir, home_key, in_home
+from slife2.libs.host.paths import catalogue_db, home_key, in_home
 from slife2.libs.plugin.audience import (
     for_the_model,
     forwarded_conversation,
@@ -227,6 +227,8 @@ from slife2.libs.plugin.protocol import (
     LIST_SOURCES,
     close_names,
     house_server,
+    plugin_client,
+    plugin_transport,
     serve_plugin,
     unknown_name,
 )
@@ -1233,6 +1235,8 @@ class Upstream:
         transport: Callable[[ToolServerSettings], Any],
         catalogue: Catalogue,
         client_factory: ClientFactory | None = None,
+        expected_name: str = "",
+        fallback_tool: str = "",
     ) -> None:
         self.settings = settings
         #: Where this server's tools are *recorded*.
@@ -1269,7 +1273,7 @@ class Upstream:
         self._connection = Connection(
             settings,
             transport=transport,
-            client_factory=client_factory,
+            client_factory=client_factory or plugin_client,
             on_listed=self._listed,
             on_failed=self._failed,
             # **The hub's own links do not pace themselves.**  These are
@@ -1280,6 +1284,8 @@ class Upstream:
             # just set.  Somebody else's `mcp:`/`rest-api:` entry is the case
             # the pause is for, and `Family` keeps it.
             retry=False,
+            expected_name=expected_name,
+            fallback_tool=fallback_tool,
         )
 
     # --- what the hub reports ------------------------------------------------
@@ -2857,7 +2863,6 @@ def build_server(
     an accident; the model-facing prose it used to mix in lives at module level
     already (`_results_as_text`, `_load_as_text`, `_unload_as_text`).
     """
-    directory = data_dir()
 
     def current() -> Config:
         """The config the call in front of us is served from.
@@ -2872,13 +2877,13 @@ def build_server(
     def default_transport(settings: ToolServerSettings) -> Any:
         """Every upstream here is a plugin — a server this system started.
 
-        So it is the hub's own hop, and it takes no ceiling on one message:
-        a plugin's `list_sources` carries its whole section, and a REST spec's
-        rows can exceed the MCP SDK's 1 MiB SSE default.  The gateway's own
-        entries are peers and keep that ceiling; `mcp_config(ours=True)` is
-        where the difference is written (`slife2.clients.gateway`).
+        So it is the hub's own hop: the shared plugin transport carries no
+        ceiling on one message (a plugin's `list_sources` carries its whole
+        section, and a REST spec's rows can exceed the MCP SDK's 1 MiB SSE
+        default), and `Upstream` builds it through the shared
+        `protocol.plugin_client` rather than the external gateway client.
         """
-        return mcp_config(settings, cwd=str(directory), ours=True)
+        return plugin_transport(settings.url)
 
     async def open_catalogue() -> ToolStore:
         """The tool catalogue's own file, with both its indexes current.
@@ -2974,6 +2979,8 @@ def build_server(
             transport=(transports or {}).get(name, default_transport),
             catalogue=catalogue,
             client_factory=client_factory,
+            expected_name=plugin(name).name,
+            fallback_tool=plugin(name).probe,
         )
         for name in config.plugins()
         if name != CONFIG_KEY

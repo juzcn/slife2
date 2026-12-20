@@ -41,6 +41,7 @@ from slife2.libs.host.config import (
     ToolServerSettings,
     default_config,
     load_cached,
+    plugin,
 )
 from slife2.libs.host.paths import catalogue_db, in_home
 from slife2.libs.host.paths import home as home_dir
@@ -53,7 +54,7 @@ from slife2.libs.plugin.audience import (
     with_turn,
 )
 from slife2.libs.plugin.family import Family, Link, Links
-from slife2.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES
+from slife2.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES, plugin_transport
 from slife2.libs.store.answer import MATCH_FLOOR, WEAK_FLOOR, confidence
 from slife2.libs.store.catalogue import DEFAULT_TOOL_PAGE, LOADED, UNLOADED, ToolStore
 from slife2.plugins.cli.server import build_server as build_cli
@@ -778,7 +779,7 @@ async def test_a_local_tool_that_says_no_is_a_refusal(isolated_runtime: Path) ->
 
 def declaring(answer: dict[str, Any]) -> FastMCP:
     """A plugin that answers `list_sources` with exactly what it is handed."""
-    server = FastMCP("declaring")
+    server = FastMCP(plugin("cli-server").name)
 
     @server.tool(name=LIST_SOURCES)
     def list_sources() -> dict[str, Any]:
@@ -842,7 +843,7 @@ class ReDeclaring:
         self.answer = answer
 
     def server(self) -> FastMCP:
-        server = FastMCP("declaring")
+        server = FastMCP(plugin("cli-server").name)
 
         @server.tool(name=LIST_SOURCES)
         def list_sources() -> dict[str, Any]:
@@ -884,8 +885,8 @@ async def test_declarations_are_asked_together() -> None:
     peak = 0
     together = asyncio.Event()
 
-    def barrier_declaring(source: str, row: str) -> FastMCP:
-        server = FastMCP("declaring")
+    def barrier_declaring(source: str, row: str, name: str) -> FastMCP:
+        server = FastMCP(name)
 
         @server.tool(name=LIST_SOURCES)
         async def list_sources() -> dict[str, Any]:
@@ -910,8 +911,12 @@ async def test_declarations_are_asked_together() -> None:
         return server
 
     connected = {
-        "cli-server": lambda settings: barrier_declaring("cli:one", "cli:first"),
-        "mcp-tools": lambda settings: barrier_declaring("mcp:two", "mcp:second"),
+        "cli-server": lambda settings: barrier_declaring(
+            "cli:one", "cli:first", plugin("cli-server").name
+        ),
+        "mcp-tools": lambda settings: barrier_declaring(
+            "mcp:two", "mcp:second", plugin("mcp-tools").name
+        ),
     }
     async with Client(hub_for(connected=connected)) as hub:
         first = await found(hub, "cli:first")
@@ -1136,7 +1141,7 @@ def plugin_with_two_kinds_of_tool() -> FastMCP:
     one namespace: two plugins cannot offer a name between them, and the db in
     this hub is the real one.
     """
-    server = FastMCP("plugin")
+    server = FastMCP(plugin("agent").name)
 
     @server.tool(meta=FOR_THE_MODEL)
     def digest(limit: int = 10) -> str:
@@ -1191,7 +1196,7 @@ async def test_a_turn_rides_beside_a_call_the_hub_routes() -> None:
     """
     seen: dict[str, Any] = {}
 
-    server = FastMCP("plugin")
+    server = FastMCP(plugin("agent").name)
 
     @server.tool(meta=FOR_THE_MODEL)
     def digest(ctx: Context) -> str:
@@ -1285,7 +1290,7 @@ async def test_two_plugins_cannot_offer_one_name() -> None:
     outcome: one of them holds the name, and the model's list does not come back
     short.
     """
-    server = FastMCP("plugin")
+    server = FastMCP(plugin("agent").name)
 
     @server.tool(meta=FOR_THE_MODEL)
     def turn_list() -> str:
@@ -1310,6 +1315,59 @@ async def test_two_plugins_cannot_offer_one_name() -> None:
     # claim and the half a bare truthiness check left to the reader.
     assert refused["error"], "the report says why a plugin was refused"
     assert "not answering" not in refused["error"], refused["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_answering_under_another_name_is_refused_by_the_hub() -> None:
+    """The hub's held upstream is built by the shared plugin client, so it
+    verifies identity exactly as `open_server` does: a wrong server on the
+    plugin's port is refused even though it answers `tools/list`."""
+    wrong = FastMCP("not-the-agent")
+
+    @wrong.tool(meta=FOR_THE_MODEL)
+    def digest() -> str:
+        """A tool from the server that is not the one configured."""
+        return "wrong"
+
+    async with Client(
+        hub_for(
+            connected={"agent": lambda settings: wrong},
+            autoload=("digest",),
+        )
+    ) as hub:
+        with pytest.raises(ToolError, match="a plugin is not answering"):
+            await hub.call_tool("list_tools", {})
+        reported = await hub.call_tool("servers", {})
+
+    row = next(one for one in reported.data["servers"] if one["name"] == "agent")
+    assert row["state"] != "ready"
+    assert f"not {plugin('agent').name}" in row["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_hubs_plugin_upstreams_are_built_with_the_shared_plugin_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every held upstream connection comes from `protocol.plugin_client`,
+    the same factory `open_server` uses — not the external gateway client."""
+    import slife2.plugins.toolhub.server as toolhub_module
+
+    calls: list[Any] = []
+    original = toolhub_module.plugin_client
+
+    def spy(
+        transport: Any, handler: Any = None, *, timeout: float | None = None
+    ) -> Any:
+        calls.append(handler)
+        return original(transport, handler, timeout=timeout)
+
+    monkeypatch.setattr(toolhub_module, "plugin_client", spy)
+    async with Client(hub_for()) as hub:
+        listed = await hub.call_tool("list_tools", {})
+
+    assert listed.data["tools"]
+    assert len(calls) >= len(default_config().plugins()) - 1
+    assert all(handler is not None for handler in calls)
 
 
 @pytest.mark.asyncio
@@ -2046,7 +2104,7 @@ async def test_a_plugin_whose_declaration_fails_keeps_its_address_book_entry() -
             self.attempts = 0
 
         def server(self) -> FastMCP:
-            server = FastMCP("declaring")
+            server = FastMCP(plugin("cli-server").name)
 
             @server.tool(name=LIST_SOURCES)
             def list_sources() -> dict[str, Any]:
@@ -2734,7 +2792,7 @@ async def test_a_turns_list_waits_for_a_plugin_that_has_just_come_up() -> None:
         attempts += 1
         if not answering:
             raise FileNotFoundError("still starting")
-        server = FastMCP("plugin")
+        server = FastMCP(plugin("agent").name)
 
         @server.tool(meta=FOR_THE_MODEL)
         def answered() -> str:
@@ -2793,6 +2851,8 @@ async def test_the_waiting_ask_re_asks_a_dial_that_failed_while_it_waited(
 
     class SlowFailure(FakeClient):
         """Refused, then slow to fail, then answered."""
+
+        server_info = types.SimpleNamespace(name=plugin("agent").name)
 
         async def __aenter__(self) -> FakeClient:
             nonlocal attempts
@@ -3403,16 +3463,8 @@ def test_our_own_upstream_has_no_ceiling_on_one_message() -> None:
     exceeded the 1048576 byte limit") and kept the rows from the last refresh,
     so `github__*` never reached the catalogue although the plugin held them.
     """
-    built = mcp_config(
-        ToolServerSettings(name="restapi-tools", url="http://127.0.0.1:24034/mcp"),
-        cwd="/data",
-        ours=True,
-    )
-    assert built["mcpServers"]["restapi-tools"] == {
-        "url": "http://127.0.0.1:24034/mcp",
-        "transport": "http",
-        "max_sse_event_size": None,
-    }
+    built = plugin_transport("http://127.0.0.1:24034/mcp")
+    assert built.max_sse_event_size is None
 
 
 def test_somebody_elses_entry_keeps_the_sse_ceiling() -> None:
@@ -3695,7 +3747,7 @@ async def test_a_relist_reaches_a_home_that_is_not_asking(
     monkeypatch.setattr(_T.timeouts.pacing, "relist_after", 0.0)
     base = default_config()
 
-    grown = FastMCP("grown")
+    grown = FastMCP(plugin("media").name)
 
     @grown.tool(meta=FOR_THE_MODEL)
     def first() -> str:
@@ -3951,7 +4003,7 @@ class DeclaringPerHome:
         self.per_home: dict[str, dict[str, Any]] = {}
 
     def server(self) -> FastMCP:
-        server = FastMCP("declaring-per-home")
+        server = FastMCP(plugin("cli-server").name)
         per_home = self.per_home
 
         @server.tool(name=LIST_SOURCES)
@@ -4228,7 +4280,7 @@ async def test_a_surface_rides_beside_the_text() -> None:
     returns both, because the agent's loop and the window's registry need the
     surface and the model needs the text.
     """
-    server = FastMCP("surface-server")
+    server = FastMCP(plugin("cli-server").name)
 
     @server.tool(meta=FOR_THE_MODEL)
     def show() -> ToolResult:
@@ -4257,7 +4309,7 @@ async def test_a_surface_rides_beside_the_text() -> None:
 @pytest.mark.asyncio
 async def test_a_tools_media_rides_beside_its_text() -> None:
     """Non-text blocks cross the hub as media, not only as a description."""
-    server = FastMCP("media-server")
+    server = FastMCP(plugin("cli-server").name)
 
     @server.tool(meta=FOR_THE_MODEL)
     def shot() -> ToolResult:
@@ -4284,7 +4336,7 @@ async def test_a_tools_media_rides_beside_its_text() -> None:
 @pytest.mark.asyncio
 async def test_a_declared_sources_media_is_unpacked_from_its_json_answer() -> None:
     """`call_source` carries media inside its JSON answer, under the same key."""
-    server = FastMCP("declaring-media")
+    server = FastMCP(plugin("cli-server").name)
 
     @server.tool(name=LIST_SOURCES)
     def list_sources() -> dict[str, Any]:

@@ -5,8 +5,10 @@ tool, say whether it is answering.  That is the whole of it, and the point of th
 module is what it *does not* know — no catalogue, no category, no config section,
 no naming rule, no idea that a model exists.  A plugin that fronts somebody
 else's servers needs exactly this and nothing more (`slife2.libs.plugin.family` is the
-rest of that plugin), and so does the toolhub for the plugins it talks to, which
-is why it is a module both import rather than a copy in each.
+rest of that plugin), and the toolhub imports it for the connection lifecycle it
+shares.  The client and transport for one of our own plugins come from
+`slife2.libs.plugin.protocol` (`plugin_client` / `plugin_transport`); this
+module's `make_client` / `transport_for` are for somebody else's server.
 
 **It returns; the caller records.**  This is the seam, and it is the reason the
 class is shaped the way it is.  What a tool list *means* — which of those tools
@@ -100,6 +102,7 @@ from slife2.clients.toolclient import SEPARATOR
 from slife2.libs.host.config import ToolServerSettings
 from slife2.libs.host.runtime import entry_log_path, truncate_if_huge
 from slife2.libs.plugin.audience import with_home
+from slife2.libs.plugin.protocol import identity_mismatch
 from slife2.libs.plugin.vocabulary import BLOCKING_META_KEY, SURFACE_META_KEY
 from slife2.libs.turn.attachments import media_item
 
@@ -174,9 +177,7 @@ def proxied_name(server: str, tool: str) -> str:
     return f"{sanitise(server)}{SEPARATOR}{sanitise(tool)}"
 
 
-def mcp_config(
-    settings: ToolServerSettings, *, cwd: str, ours: bool = False
-) -> dict[str, Any]:
+def mcp_config(settings: ToolServerSettings, *, cwd: str) -> dict[str, Any]:
     """One server, in the shape an MCP client takes.
 
     The standard `mcpServers` document, which is the ecosystem's own config
@@ -194,17 +195,11 @@ def mcp_config(
     a daemon's own working directory is its runtime folder, which is nobody's
     idea of where their files are.
 
-    **`ours` lifts the 1 MiB ceiling on one SSE event, for an HTTP entry.**  The
-    ceiling is the MCP SDK's default and the right guard for somebody else's
-    server — it stops a peer making this process buffer an unbounded message —
-    and no guard at all on loopback to a daemon this process started.  It is not
-    theoretical: a plugin answers `list_sources` with every row its section
-    holds, GitHub's spec is 1272 operations and a declaration of 1.07 MB, so the
-    hub refused it ("Server-sent event exceeded the 1048576 byte limit") and kept
-    the rows from the last refresh — the tools were never merged.  `None` is
-    FastMCP's `RemoteMCPServer.max_sse_event_size` spelling "no ceiling"; SDD
-    §3.2 states the split.  Only the hub's own upstreams pass this — the
-    gateway's entries under `mcp:` and `rest-api:` are peers and keep it.
+    **This is for somebody else's server**, so the MCP SDK's 1 MiB SSE ceiling
+    stays in place — it is the right guard against a peer making this process
+    buffer an unbounded message.  Our own servers are reached through
+    `slife2.libs.plugin.protocol.plugin_transport`, which lifts it because the
+    peer is a daemon this system started (SDD §3.2).
     """
     entry: dict[str, Any] = {}
     if settings.url:
@@ -212,8 +207,6 @@ def mcp_config(
         entry["transport"] = "http"
         if settings.headers:
             entry["headers"] = settings.resolved_headers()
-        if ours:
-            entry["max_sse_event_size"] = None
     else:
         entry["command"] = settings.command
         entry["args"] = list(settings.args)
@@ -302,10 +295,9 @@ def make_client(transport: Any, handler: MessageHandler) -> Client:
     the same `fetch` entry connected in 22.2 s with `"legacy"` and never with
     `"auto"`.  **A longer timeout does not help**: nothing in an old server will
     ever answer that probe.  `initialize` is the one handshake
-    every MCP server implements, and our own FastMCP servers answer it too, so
-    this hop speaks the handshake era.  The hop that dials *our* servers
-    (`slife2.libs.plugin.protocol.Peer`) keeps the modern probe, where both
-    ends of the wire are ours.
+    every MCP server implements.  The hop that dials *our* servers
+    (`slife2.libs.plugin.protocol.plugin_client`, which wraps `Peer`) keeps the
+    modern probe, where both ends of the wire are ours and answer it.
     """
     return Client(
         transport,
@@ -488,7 +480,12 @@ def _surface_of(meta: Any) -> tuple[dict[str, Any] | None, bool]:
 
 
 class Connection:
-    """One server somebody else runs, and the link this process keeps to it.
+    """One server and the link this process keeps to it.
+
+    Somebody else's server uses `make_client` and `transport_for`; one of our
+    own plugins uses `protocol.plugin_client` and `protocol.plugin_transport`
+    and passes its expected identity, so a wrong server on that port is refused
+    here by the same check `open_server` makes.
 
     **The connection is kept, not opened per call.**  For an HTTP server that is
     a handshake saved; for a stdio one it is everything, because the process
@@ -515,10 +512,17 @@ class Connection:
         on_listed: Callable[[list[Any]], Awaitable[None]] | None = None,
         on_failed: Callable[[Exception], None] | None = None,
         retry: bool = True,
+        expected_name: str = "",
+        fallback_tool: str = "",
     ) -> None:
         self.settings = settings
         self._transport = transport
         self._make_client = client_factory or make_client
+        #: The MCP name and fallback tool a held upstream must identify as;
+        #: empty means "do not check" (a server somebody else runs, whose name
+        #: the operator may have pointed us at without knowing).
+        self._expected_name = expected_name
+        self._fallback_tool = fallback_tool
         #: Handed every listing, and the reason this class holds none: what a
         #: tool list becomes is the caller's business, and a copy here would be a
         #: second thing to keep in step.
@@ -729,6 +733,12 @@ class Connection:
                         Watching(self.invalidate),
                     )
                     await client.__aenter__()
+                    if self._expected_name:
+                        mismatch = await identity_mismatch(
+                            client, self._expected_name, self._fallback_tool
+                        )
+                        if mismatch:
+                            raise ConnectionError(mismatch)
                 except asyncio.CancelledError:
                     # Only a shutdown cancels an attempt, and a half-entered
                     # client would hold a connection nobody owns.

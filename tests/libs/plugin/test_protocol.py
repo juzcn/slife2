@@ -553,6 +553,35 @@ def stub(monkeypatch, transport: StubTransport) -> None:
     monkeypatch.setattr(protocol_module, "Peer", lambda *a, **k: transport)
 
 
+def test_plugin_client_is_the_shared_factory_for_our_servers(monkeypatch) -> None:
+    """Every hop to one of our servers — per-call and held by the hub — builds
+    its client here: `Peer`, the modern-capable default mode, the connect
+    bound, and the optional default request timeout."""
+    from fastmcp.client.messages import MessageHandler
+
+    import slife2.helpers.timeouts as _T
+
+    seen: dict[str, Any] = {}
+
+    class FakePeer:
+        def __init__(self, transport: Any, **kwargs: Any) -> None:
+            seen["transport"] = transport
+            seen.update(kwargs)
+
+    monkeypatch.setattr(protocol_module, "Peer", FakePeer)
+    handler = MessageHandler()
+    built = protocol_module.plugin_client("the-transport", handler, timeout=7.5)
+
+    assert isinstance(built, FakePeer)
+    assert seen == {
+        "transport": "the-transport",
+        "message_handler": handler,
+        "init_timeout": _T.timeouts.ready.connect_ours,
+        "timeout": 7.5,
+    }
+    assert "mode" not in seen, "Client's default is the modern-capable auto mode"
+
+
 @pytest.mark.asyncio
 async def test_a_port_with_nothing_on_it_is_refused_before_the_protocol() -> None:
     """Ask the port first, because asking the protocol costs seconds.

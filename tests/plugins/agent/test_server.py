@@ -53,6 +53,7 @@ from ruamel.yaml import YAML
 import slife2.helpers.timeouts as _T
 from slife2.libs.harness.markers import strip as strip_marker
 from slife2.libs.host.config import (
+    AGENT_SERVER_NAME,
     DEFAULT_AGENT,
     LOCAL_AGENT,
     A2ASettings,
@@ -3959,7 +3960,7 @@ def failing_rebuild_agent(reached: list[str]) -> FastMCP:
     The hub's declaration is what makes the auto call; the body is never
     reached, which is the transport failure the test below is about.
     """
-    mcp = FastMCP("agent")
+    mcp = FastMCP(AGENT_SERVER_NAME)
 
     @mcp.tool(name=CONTEXT_REBUILD, meta=FOR_THE_MODEL)
     async def context_rebuild(
@@ -5784,10 +5785,10 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
     the loop hands it to this server's handler, the handler injects the picture
     on the last user message and the tool result keeps the note saying so.
     """
-    from slife2.libs.host.config import ToolLoadSettings
+    from slife2.libs.host.config import CLI_SERVER_NAME, ToolLoadSettings
     from slife2.plugins.toolhub.server import build_server as build_hub
 
-    media_server = FastMCP("media-server")
+    media_server = FastMCP(CLI_SERVER_NAME)
 
     @media_server.tool(meta=FOR_THE_MODEL)
     def shot() -> ToolResult:

@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   code match, so a peer error carrying the same code is treated as an answer;
   the loopback client uses FastMCP's `StreamableHttpTransport` with no HTTP
   read timeout, so a request deadline no longer closes the whole session.
+- One client path for our own plugins: the toolhub's held upstream links now
+  use the shared `protocol.plugin_client` and `protocol.plugin_transport`
+  (modern handshake, shared HTTP clocks, no SSE ceiling) and verify the
+  plugin's advertised identity, instead of the external gateway's legacy
+  `mcp_config` path. External MCP servers keep the gateway client, transport
+  and SSE ceiling.
 
 ### Fixed
 
