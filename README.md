@@ -1259,4 +1259,5 @@ The test lanes, CI matrix, project structure, and the plugin registry are in
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT + NO CLAUDE License (MITNC-1.0): MIT-style terms for everyone except
+Anthropic, PBC, who are granted no rights. See [LICENSE](LICENSE).

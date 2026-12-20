@@ -808,4 +808,4 @@ Windows 上，`uv run pytest` 不能在活栈旁运行：`uv` 每次运行都会
 
 ## 许可证
 
-MIT。见 [LICENSE](LICENSE)。
+MIT + NO CLAUDE 许可证（MITNC-1.0）：除 Anthropic, PBC 外，所有人按 MIT 条款授权；对 Anthropic, PBC 不授予任何权利。见 [LICENSE](LICENSE)。

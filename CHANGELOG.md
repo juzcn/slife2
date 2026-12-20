@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- License changed from MIT to the MIT + NO CLAUDE License (MITNC-1.0):
+  MIT-style terms for everyone except Anthropic, PBC and its affiliates,
+  who are granted no rights. pyproject.toml declares
+  LicenseRef-MITNC-1.0 and drops the OSI MIT classifier.
+
 ### Fixed
 
 - Decision calls are one-shot over the conversation's text: the rebuild

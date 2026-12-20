@@ -3,7 +3,8 @@ name = "slife2"
 version = "0.7.0"
 description = "Terminal-based AI agent"
 readme = "README.md"
-license = { text = "MIT" }
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 authors = [
     { name = "juzcn", email = "zhangjun@cueb.edu.cn" },
 ]
@@ -61,7 +62,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3 :: Only",
