@@ -581,12 +581,12 @@ def test_anthropic_assembles_a_signed_thinking_block_across_events() -> None:
 
 
 def test_anthropic_does_not_replay_an_unsigned_thinking_block() -> None:
-    """A gateway that signs nothing has no block this build could replay.
+    """A gateway that signs nothing leaves no opaque block to replay.
 
-    The readable text still streams; the opaque payload is simply absent, which
-    is the behaviour before the payload existed — and a block invented without
-    its signature would be the 400 this fix exists to prevent.  A redacted
-    block needs no text and is complete when it starts.
+    The readable text still streams, and `to_anthropic_messages` replays it as
+    an unsigned thinking block when there is no opaque payload; the payload
+    itself holds signed blocks only, so an unsigned one is not emitted into it.
+    A redacted block needs no text and is complete when it starts.
     """
     state = ThinkingBlocks()
     anthropic_translate(
@@ -2568,19 +2568,15 @@ def test_the_filler_is_only_for_models_that_reason() -> None:
     assert carried[0]["reasoning_content"] == "because"
 
 
-def test_the_other_two_protocols_drop_reasoning_altogether() -> None:
-    """Not sent, and not quietly carried either.
+def test_the_responses_wire_drops_readable_reasoning_altogether() -> None:
+    """That shape has nowhere to put a model's own earlier reasoning.
 
-    The Anthropic and Responses shapes have nowhere to put a model's own earlier
-    reasoning, so it is simply not built into their requests, and that is why
-    the rename lives in one adapter rather than in `to_wire`.  Asserted by
-    asking what keys reached the request, because a field that leaked would be
-    present and unnoticed rather than wrong.
+    Its reasoning items are the opaque payload (`reasoning_items`), so the
+    readable text is not built into the request.  Asserted by asking what keys
+    reached the request, because a field that leaked would be present and
+    unnoticed rather than wrong.
     """
     assistant = Message(role="assistant", content="42", thinking="sevens")
-
-    _, blocks = to_anthropic_messages([assistant])
-    assert not (keys_in(blocks) & {"thinking", "reasoning_content"})
 
     request = responses_build_request([assistant], [], ModelSettings(model="m"))
     assert not (keys_in(request) & {"thinking", "reasoning_content"})
@@ -2757,6 +2753,7 @@ def test_anthropic_replays_thinking_blocks_before_the_answer() -> None:
     assistant = Message(
         role="assistant",
         content="answer",
+        thinking="hmm",
         reasoning=payload,
         tool_calls=[ToolCall(id="c1", name="t", arguments={})],
     )
@@ -2799,6 +2796,46 @@ def test_anthropic_replays_reasoning_only_when_thinking_was_asked_for() -> None:
     omitted = ModelSettings(model="m", reasoning=True, thinking="omit", max_tokens=2000)
     request = anthropic_build_request([assistant], [], omitted)
     assert [block["type"] for block in request["messages"][0]["content"]] == ["text"]
+
+
+def test_anthropic_replays_unsigned_thinking_as_a_thinking_block() -> None:
+    """A gateway that signs nothing still gets the model's own reasoning back.
+
+    Bailian's Anthropic-compatible endpoint streams thinking without a
+    signature, so `Message.reasoning` is empty; the readable `thinking` is the
+    block, with an empty signature — the shape its clients round-trip.  It goes
+    only when thinking was asked for, and a signed payload is never doubled by
+    its readable text.
+    """
+    assistant = Message(role="assistant", content="answer", thinking="sevens")
+
+    asked = ModelSettings(model="m", reasoning=True, max_tokens=2000)
+    request = anthropic_build_request([assistant], [], asked)
+    assert request["messages"][0]["content"] == [
+        {"type": "thinking", "thinking": "sevens", "signature": ""},
+        {"type": "text", "text": "answer"},
+    ]
+
+    quiet = ModelSettings(model="m", max_tokens=2000)
+    request = anthropic_build_request([assistant], [], quiet)
+    assert request["messages"][0]["content"] == [{"type": "text", "text": "answer"}]
+
+    signed = Message(
+        role="assistant",
+        content="answer",
+        thinking="sevens",
+        reasoning={
+            "model": "m",
+            "blocks": [
+                {"type": "thinking", "thinking": "sevens", "signature": "sig-1"}
+            ],
+        },
+    )
+    _, converted = to_anthropic_messages([signed], model="m")
+    assert converted[0]["content"] == [
+        {"type": "thinking", "thinking": "sevens", "signature": "sig-1"},
+        {"type": "text", "text": "answer"},
+    ]
 
 
 def test_anthropic_thinking_budget_leaves_room_to_answer() -> None:

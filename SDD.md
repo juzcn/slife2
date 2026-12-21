@@ -1526,7 +1526,10 @@ redacted-thinking blocks, the Responses API's reasoning items — stamped with t
 model that produced it. The adapter that wrote it returns it beside the tool
 results, and only to that model: a conversation moved with `model_switch` does
 not replay model A's signed blocks to model B. This is what makes a first-party
-reasoning model's second tool-loop call work. A Responses request with
+reasoning model's second tool-loop call work. **A turn whose gateway signed no
+block goes back as its readable `thinking`, unsigned** — the gateway verifies
+no signature it never issued, and the model needs its own reasoning to continue
+rather than re-think from tool pairs on every call. A Responses request with
 `store: false` asks for `reasoning.encrypted_content` in the same breath, because
 a stateless server has no other copy to replay.
 

@@ -669,9 +669,10 @@ class AgentLoop:
                 # log is where a conversation is read back from.  Whether it
                 # goes to the model again is the provider adapter's decision
                 # and not this one: `Message.to_wire` carries it, the openai
-                # server re-sends it as DeepSeek's `reasoning_content`, and
-                # the anthropic and responses servers drop it because they
-                # have nowhere to put it (`Message.thinking`).
+                # server re-sends it as DeepSeek's `reasoning_content`, the
+                # anthropic server as a `thinking` block, and the responses
+                # server drops it because that shape has nowhere to put it
+                # (`Message.thinking`).
                 thinking=result.thinking,
                 reasoning=result.reasoning or None,
                 tool_calls=list(result.tool_calls),

@@ -208,13 +208,14 @@ def estimate_message_tokens(message: Mapping[str, Any]) -> int:
     tools — the name and the arguments of each call.
 
     **`thinking` counts because it goes back on the wire.**  A turn stores it and
-    the `openai-completions` backend re-sends it as `reasoning_content` on every
-    assistant message once thinking has been asked for (the DeepSeek reasoners
-    require it), so a message the model is handed is larger than its visible
-    answer by exactly this.  Leaving it out is not a rounding error: the recall
-    budget is headroom below a ceiling, and a reasoner's thinking is the largest
-    single thing a stored turn carries, so a budget that ignored it would admit
-    the very overrun it exists to prevent.
+    the `openai-completions` backend re-sends it as `reasoning_content`, and the
+    `anthropic-messages` backend as a `thinking` block, on every assistant
+    message once thinking has been asked for (the DeepSeek reasoners require
+    it), so a message the model is handed is larger than its visible answer by
+    exactly this.  Leaving it out is not a rounding error: the recall budget is
+    headroom below a ceiling, and a reasoner's thinking is the largest single
+    thing a stored turn carries, so a budget that ignored it would admit the
+    very overrun it exists to prevent.
 
     `arguments` is counted **as text**, not as its decoded length.  On the wire
     it is the JSON string the model emitted, and its own spelling is what the

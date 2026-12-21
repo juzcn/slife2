@@ -269,7 +269,10 @@ def to_anthropic_messages(
     API requires them returned unmodified beside the tool results when thinking
     is on — without them the second call of every tool loop is a 400 — and it
     rejects blocks signed by another model, so this replays exactly the blocks
-    of the model being called (`reasoning_blocks`).
+    of the model being called (`reasoning_blocks`).  **A message whose gateway
+    signed no block still goes back as an unsigned `thinking` block**: the
+    gateway verifies no signature it never issued, and without its own
+    reasoning the model re-thinks from tool pairs alone on every call.
     """
     system_parts: list[str] = []
     converted: list[dict[str, Any]] = []
@@ -315,10 +318,23 @@ def to_anthropic_messages(
         if message.role == "assistant":
             # **Thinking blocks first**, which is the order the API emitted them
             # in and the order it requires them back in.
-            blocks = [
-                *reasoning_blocks(message.reasoning, model),
-                *to_anthropic_blocks(message.content),
-            ]
+            thinking = reasoning_blocks(message.reasoning, model)
+            if not message.reasoning and model and message.thinking:
+                # **The readable thinking is the block when nothing was signed.**
+                # A gateway that signs no thinking block (bailian's
+                # Anthropic-compatible endpoint) accepts its own text back
+                # unsigned — it verifies no signature it never issued — and the
+                # model needs its reasoning to continue the loop.  A payload
+                # from another model is not replaced by readable text: its
+                # signed block belongs to the model that signed it.
+                thinking = [
+                    {
+                        "type": "thinking",
+                        "thinking": message.thinking,
+                        "signature": "",
+                    }
+                ]
+            blocks = [*thinking, *to_anthropic_blocks(message.content)]
             for call in message.tool_calls:
                 # **A damaged call's original text has no place here.**  This
                 # wire's `input` is an object by protocol, so a call whose
@@ -520,11 +536,12 @@ class ThinkingBlocks:
     signature together, unmodified.  So the pieces are kept here, one entry per
     content-block index, and the block is emitted at `content_block_stop`.
 
-    A block with no signature is not emitted: a gateway that speaks this wire
-    without signing its thinking cannot have its block replayed, and inventing
-    an unsigned one would be a 400 from the endpoints that check.  Those
-    gateways do not require the replay anyway, so dropping it is exactly the
-    old behaviour rather than a new loss.
+    A block with no signature is not emitted into the opaque payload: a gateway
+    that speaks this wire without signing its thinking cannot have its block
+    replayed as a signed one, and inventing a signature would be a 400 from the
+    endpoints that check.  The readable text still streams, and
+    `to_anthropic_messages` replays it as an unsigned block when there is no
+    opaque payload to return.
     """
 
     def __init__(self) -> None:

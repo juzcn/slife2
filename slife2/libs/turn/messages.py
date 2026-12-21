@@ -226,8 +226,9 @@ class Message:
     #: builds its own request from it — so a field the provider has no name for
     #: can ride here and be renamed or dropped at the edge.  That is what makes
     #: the two things reasoning has to do possible at once: `openai_server`
-    #: re-sends it as DeepSeek's `reasoning_content`, and `anthropic_server` and
-    #: the responses server drop it, because those two have nowhere to put it.
+    #: re-sends it as DeepSeek's `reasoning_content`, `anthropic_server` as a
+    #: `thinking` block (signed, or unsigned when the gateway signed nothing),
+    #: and the responses server drops it, because that shape has no place for it.
     #:
     #: Kept on the message rather than only streamed at the reader, because the
     #: turn log stores messages: a conversation read back after a restart that
