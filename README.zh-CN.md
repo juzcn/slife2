@@ -234,7 +234,7 @@ Commands:
 
 只有整套栈完全可用时，`status` 和 `down` 才以 0 退出：任一配置的 server 或 broker 未运行时，`status` 返回 2；server 或 broker 未停止，或命令因另一个客户端活着而被拒绝时，`down` 返回 2。server 无法启动时，`run` 返回 2。
 
-`--headless` 是同一个窗口去掉显示，不是另一种 agent。system prompt 会被告知没有人在看。
+`--headless` 是同一个窗口去掉显示，不是另一种 agent。system prompt 会被告知没有人在看，而且那里没人能回答，所以它的轮次无人值守：`_approve` 按“背后没人”的规则处理，阻塞式 surface 会立即被拒绝。
 
 `slife2 probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行该轮，模型的 `task_response` 就是回答；它需要 `peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这一轮的所有内容。`--channel tui` 像人打字一样（`tui` channel）把消息提交给 agent 的窗口，提交后下一条结束的 turn 就是回答——它开启的那一轮，或把消息折入的正在运行的那一轮。三种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
 
@@ -344,7 +344,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 - **catalog**：`a2ui.catalog` 默认 `terminal`，即随附的
   `https://slife2.local/a2ui/terminal/catalog.json`；也可以指向一个自定义 JSON 文档。支持的组件是 Text、Row、Column、Card、Divider、Button、TextField、CheckBox、ChoicePicker、Slider。
-- **谁能看到**：只有正在显示该对话的终端窗口（watched turn）能展示。WeChat、peer、计划任务和 subagent 的轮次没有窗口可画，会拒绝这次调用。
+- **谁能看到**：只有正在显示该对话的终端窗口（watched turn）能展示。WeChat、peer、计划任务、headless 和 subagent 的轮次背后没有人可画，会拒绝这次调用。
 - **生命周期**：工具调用会等待用户提交；提交后返回用户的 `action`，按 Esc 取消后返回 `The user cancelled the surface.`。界面像模型选择器一样挂在输入框上方，并且是临时的——重启后只保留对话里的工具调用和结果。
 - **限制**：没有图片、视频、音频或图标；v1 只支持 `action.event`，不支持 `action.functionCall`；每个 blocking surface 必须至少包含一个带 `action.event` 的 Button，否则会被拒绝。
 
@@ -617,10 +617,10 @@ agent task 是发起对话——agent 自己的，或某个 subagent 的——�
 |---|---|
 | `agent_task_start` | 启动任务并立即返回其 id。 |
 | `agent_task_status` | 报告任务正在做什么。从不返回其结果。 |
-| `agent_task_list` | 列出本 agent 的任务，正在运行的在前。 |
+| `agent_task_list` | 列出本对话的任务，正在运行的在前。 |
 | `agent_task_cancel` | 停止任务，并报告调用之后的状态。 |
 
-任务以发起它的对话身份运行：agent 的任务使用 agent 的 system prompt、模型、工具，以及自己的上下文决策；subagent 的任务使用 subagent 的 prompt、角色和模型。**上下文是克隆**：任务读取对话的上下文，并选择它这一轮运行在什么之上；任务结束时，对话存储的上下文保持不变。它没有启动它的那一轮，因此描述必须复述相关上下文。它的回答带着 `[AgentTaskResult:{…}]` marker 从 `agent-task:<name>` channel 到达，显示为 `AsyncTask(<name>)>`。subagent 没有窗口，因此 subagent 的任务回答会投递到其 agent 的对话。任务停止时如果没有窗口正在显示该 agent，任务以 `failed` 结束——回答就是产物，不会被保留——日志会说明原因。
+任务以发起它的对话身份运行：agent 的任务使用 agent 的 system prompt、模型、工具，以及自己的上下文决策；subagent 的任务使用 subagent 的 prompt、角色和模型。**上下文是克隆**：任务读取对话的上下文，并选择它这一轮运行在什么之上；任务结束时，对话存储的上下文保持不变。它没有启动它的那一轮，因此描述必须复述相关上下文。它的回答带着 `[AgentTaskResult:{…}]` marker 从 `agent-task:<name>` channel 到达，显示为 `AsyncTask(<name>)>`。谁调用，结果就回到谁那儿：任务的句柄（`agent_task_list`、`status`、`cancel`）和回答都属于发起该任务的对话。agent 自己的任务回答投递给它的窗口；subagent 没有窗口，因此 subagent 的任务回答成为 subagent 自己对话里的一轮。任务停止时如果没有窗口正在显示该 agent，任务以 `failed` 结束——回答就是产物，不会被保留——日志会说明原因。
 
 ```yaml
 agent-task:
@@ -703,7 +703,7 @@ peer_agent:
 
 ### Subagent
 
-subagent 是属于另一个 agent 的 agent。它有创建者的工具集、自己的角色化 system prompt 和自己的对话，但没有进程、没有窗口、不占用 agent 名字，也没有外部身份。当有消息发给它时，它在本地 subagent 网络上运行。subagent 是一个常驻 agent，拥有自己的记忆；若只是在对话旁做一件工作，请使用 agent task。
+subagent 是依附在创建者上的 headless agent：它有创建者的工具集、自己的角色化 system prompt 和自己的对话与记忆，但没有进程、没有窗口、不占用 agent 名字，也没有自己的外部身份。它的轮次无人值守（它不是岗位，保持 classic 的 `_approve` 分支）。当有消息发给它时，它在本地 subagent 网络上运行。若只是在对话旁做一件工作，请使用 agent task。
 
 subagent 用 `subagent_create` 创建，用 `subagent_remove` 删除。创建后，它通过本地网络以 `subagent_*` 名字寻址：`subagent_send_message`、`subagent_task_response`、`subagent_continue_task`、`subagent_cancel_task`、`subagent_list`、`subagent_task_list`、`subagent_broadcast`，以及六个群组工具。
 
@@ -713,7 +713,7 @@ subagent 用 `subagent_create` 创建，用 `subagent_remove` 删除。创建后
 | `model` | `provider/model`；为空则使用创建者的模型。 |
 | `role` | 一个包含在 subagent prompt 中的词。 |
 
-subagent 位于 `agents/<maker>/subagents/<name>/`，拥有自己的 `turns.db`、`subagent.yaml`、文件柜和媒体目录。调度留在 agent 一侧。subagent 不能创建或删除 subagent。
+subagent 位于 `agents/<maker>/subagents/<name>/`，拥有自己的 `turns.db`、`subagent.yaml`、文件柜和媒体目录。它在这个对话之外没有自己的身份：`peer_agent_*` 和 `wechat_*` 调用作用在创建者的会话和登录上，它的计划任务工具写入创建者的账本（触发的是创建者的 agent task）。谁调用，结果就回到谁那儿：subagent 启动的 agent task（使用它自己的 prompt、模型、上下文和计划）和后台调用结果都回到 subagent 自己的对话，它的 `agent_task_list`、`status`、`cancel` 也只面向自己的任务。subagent 不能创建或删除 subagent，也不能承担或离开岗位。
 
 删除 subagent 时，先让本地网络释放它的位置，然后停止它的循环，最后删除它的目录。如果无法完成网络通知，subagent 保持不变。
 

@@ -39,14 +39,16 @@ along, so the line wears the right bubble and the turn is recorded with where it
 came from.
 
 **And the window can be run with no terminal** (`slife2 --headless`), which is
-the one thing this module deliberately does nothing about: there is no `headless`
-field here and no branch, because a run with nobody in front of it is not a
-different kind of window.  It is the same three connections, the same queue, the
-same turns, the same prompts; the driver writes nothing and reads nothing, and
-that is the whole of the difference.  What tells a *model* that nobody is there
+the same window: there is no `headless` field here and no branch, because a run
+with nobody in front of it is not a different kind of window.  It is the same
+three connections, the same queue, the same turns, the same prompts; the driver
+writes nothing and reads nothing.  What it is told is the one fact a prompt
+cannot answer for the server: nobody can press an approval row or fill a surface
+here, so its turns are constructed with `watched=False` (`slife2.tui.client`)
+and follow the no-person rule of SDD §7.7 — `_approve` runs unasked and a
+blocking surface is refused at once.  What tells a *model* that nobody is there
 is its system prompt (`AgentClaim.headless`, rendered into the template by
-`slife2.plugins.agent`), because that is the lever for how an agent behaves — a branch
-in here would be a second rule for a question the prompt already answers.
+`slife2.plugins.agent`).
 """
 
 from __future__ import annotations
@@ -413,6 +415,7 @@ class SlifeApp(App[None]):
         servers_client_factory: Callable[[], ServersClient] | None = None,
         display_mode: str = "classic",
         config_path: str | Path | None = None,
+        watched: bool = True,
     ) -> None:
         if display_mode not in ("classic", "live"):
             raise ValueError(
@@ -535,9 +538,12 @@ class SlifeApp(App[None]):
         #: line is drawn, which is the whole of what the absence means.
         self._mesh_url = mesh_url
         #: Injectable so the TUI can be driven by a scripted client, with no
-        #: server and no network.
+        #: server and no network.  `watched` is the window's own answer to "can
+        #: a person answer a question here": True on a terminal, False for
+        #: `--headless`, whose turns then run unattended (§7.7) instead of
+        #: parking on an approval row nobody can press.
         self._client_factory = client_factory or (
-            lambda: MCPAgentClient(url, agent=agent, model=model)
+            lambda: MCPAgentClient(url, agent=agent, model=model, watched=watched)
         )
         #: The other half, and injectable for the same reason: the connection
         #: this window *receives* on, held open for as long as it is up.

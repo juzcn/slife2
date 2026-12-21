@@ -497,8 +497,17 @@ class MCPAgentClient(_MCPClient):
         subagent: str = "",
         model: str = "",
         timeout: float | None = None,
+        watched: bool = True,
     ):
         self._url = url
+        #: Whether this caller can be asked a question mid-turn and will answer
+        #: it — the `watched` its turns carry.  True for a window with a person
+        #: at it; **False for `--headless`**, which draws nothing and reads no
+        #: key, so a `_approve` row would park on a question nobody answers.
+        #: An unwatched turn follows §7.7's no-person rule: the call runs
+        #: unasked (or, on an unattended org post, is refused with the
+        #: delegation sentence) and a blocking surface is refused at once.
+        self._watched = watched
         #: Who this client is.  It selects the conversation's system prompt and
         #: is the name its turns are recorded under.
         self._agent = agent
@@ -734,13 +743,14 @@ class MCPAgentClient(_MCPClient):
             # handed the window, it is that channel's key, and the window is only
             # the thing running it.
             "channel": channel,
-            # **This client can be asked a question and will answer it.**  A
-            # window draws the `_approve` prompt and answers it with
+            # **Only a window with a person at it can be asked and will answer.**
+            # A terminal draws the `_approve` prompt and answers it with
             # `answer_approval` below, so a turn whose model asks to be checked
             # waits for a person here rather than running unasked — which is the
-            # only reason the meta-parameter exists.  Every other caller in the
-            # system leaves this False, and their turns grant the request.
-            "watched": True,
+            # only reason the meta-parameter exists.  A `--headless` window has
+            # nobody to press the key and declares False, like every other
+            # caller in the system, and its turns grant the request.
+            "watched": self._watched,
         }
         # Omitted rather than sent empty: an empty string and an absent key mean
         # the same thing to the server — "you choose" — and a payload that says

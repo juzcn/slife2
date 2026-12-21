@@ -299,7 +299,9 @@ a server or the broker did not stop, or the command was refused because another
 client is live. `run` returns 2 when a server cannot start.
 
 `--headless` is the same window with no display, not a different kind of agent.
-The system prompt is told that nobody is watching.
+The system prompt is told that nobody is watching, and because nobody can answer
+there, its turns are unattended: `_approve` follows the no-person rule and a
+blocking surface is refused at once.
 
 `slife2 probe --agent NAME --prompt '…'` asks a running agent — headless or an
 open window — one task. `--channel a2a` (the default) is a mock peer: it sends a
@@ -498,8 +500,8 @@ the model as the tool result.
   document. The supported components are Text, Row, Column, Card, Divider,
   Button, TextField, CheckBox, ChoicePicker, and Slider.
 - **Who can see it**: only the terminal window showing the conversation
-  (`watched` turn). A WeChat, peer, scheduled, or subagent turn has no window to
-  draw on and the call is refused.
+  (`watched` turn). A WeChat, peer, scheduled, headless, or subagent turn has no
+  person to draw for and the call is refused.
 - **Lifetime**: the tool call waits for the user's submission and returns their
   `action`; `Esc` returns `The user cancelled the surface.` The surface is
   drawn above the prompt, like the model picker, and is ephemeral — a restart
@@ -939,7 +941,7 @@ another task, because a result arriving later has nowhere to go.
 |---|---|
 | `agent_task_start` | Start a task and return its id immediately. |
 | `agent_task_status` | Report what a task is doing. Never returns its result. |
-| `agent_task_list` | List this agent's tasks, running first. |
+| `agent_task_list` | List this conversation's tasks, running first. |
 | `agent_task_cancel` | Stop a task and report its state after the call. |
 
 A task runs as the conversation that started it: an agent's task uses the agent's
@@ -949,10 +951,13 @@ reads the conversation's context and chooses what its turn runs on, and the
 conversation's stored context is unchanged when the task ends. It does not have
 the turn that started it, so the description must restate the relevant context.
 Its answer arrives with an `[AgentTaskResult:{…}]` marker on the
-`agent-task:<name>` channel and is drawn as `AsyncTask(<name>)>`. A subagent has
-no window, so a subagent's task answer is delivered to its agent's conversation.
-If no window is showing the agent when it stops, the task ends `failed` — the
-answer is the product and is not kept — and the log says why.
+`agent-task:<name>` channel and is drawn as `AsyncTask(<name>)>`. Whoever calls
+gets the result back: the handle (`agent_task_list`, `status`, `cancel`) and the
+answer belong to the conversation that started the task. An agent task's answer
+goes to its window; a subagent has no window, so a subagent's task answer
+becomes a turn of the subagent's own conversation. If no window is showing the
+agent when its task stops, the task ends `failed` — the answer is the product
+and is not kept — and the log says why.
 
 ```yaml
 agent-task:
@@ -1115,12 +1120,12 @@ in its own `peer_agent_task_list` and can cancel or re-send it.
 
 ### Subagents
 
-A subagent is an agent that belongs to another agent. It has the maker's tool
-set, its own role-specific system prompt, and its own conversation, but no
-process, no window, no claim on an agent name, and no external identity. It runs
-on the local subagent network when something sends it a message. A subagent is a
-persistent agent with a memory of its own; for one piece of work beside the
-conversation, use an agent task.
+A subagent is a headless agent attached to its maker: it has the maker's tool
+set, its own role-specific system prompt, and its own conversation and memory,
+but no process, no window, no claim on an agent name, and no external identity
+of its own. Its turns are unattended (it is not a post and keeps the classic
+`_approve` branch). It runs on the local subagent network when something sends
+it a message. For one piece of work beside the conversation, use an agent task.
 
 A subagent is created with `subagent_create` and removed with `subagent_remove`.
 Once created, it is addressed over the local network under `subagent_*` names:
@@ -1135,8 +1140,14 @@ Once created, it is addressed over the local network under `subagent_*` names:
 | `role` | A word included in the subagent's prompt. |
 
 A subagent lives in `agents/<maker>/subagents/<name>/` with its own `turns.db`,
-`subagent.yaml`, cabinet, and media directory. Scheduling stays with the agent.
-A subagent cannot create or remove a subagent.
+`subagent.yaml`, cabinet, and media directory. It has no identity outside that
+conversation: `peer_agent_*` and `wechat_*` calls act on the maker's session and
+login, and its schedule tools write the maker's ledger (a fire is the maker's
+agent task). Whoever calls gets the result back: a task the subagent starts —
+its prompt, model, context and plan — and a background-call result both come
+back to the subagent's own conversation, and the subagent's `agent_task_list`,
+`status`, and `cancel` address its own tasks. A subagent cannot create or
+remove a subagent, or take or leave a post.
 
 Removing a subagent first tells the local network to release its place, then
 stops its loop, then deletes its directory. If the network notification cannot be

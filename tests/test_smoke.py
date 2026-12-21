@@ -1060,9 +1060,9 @@ def test_headless_reaches_the_driver_and_the_claim(
     """One flag, two readers, and the second is the one that is easy to lose.
 
     Textual's driver is the obvious one — that is what writes nothing and draws
-    nothing — and it is the *whole* of what `--headless` does to the window:
-    nothing is passed in, because an unattended agent is the same agent.  The
-    other reader is the servers: they render the system prompt
+    nothing — and the window is told one thing about itself: `watched=False`,
+    because nobody can press an approval row or fill a surface it would draw.
+    The other reader is the servers: they render the system prompt
     (`slife2.plugins.agent.opening_messages`), they are a different process from the one
     that was told `--headless`, and a prompt is exactly where a model finds out
     that there is nobody to ask.  That is why the flag is written into the claim:
@@ -1125,6 +1125,7 @@ def test_headless_reaches_the_driver_and_the_claim(
         "button's motion and the wheel rather than any-motion"
     )
     assert "headless" not in seen, "the window is the same window"
+    assert seen["watched"] is False, "its turns must declare nobody can answer"
     claim = seen["claim"]
     assert claim is not None, "no claim was written for the running instance"
     assert claim.headless is True, "the servers cannot read the flag"

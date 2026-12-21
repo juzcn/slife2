@@ -636,19 +636,35 @@ attributable rather than interleaved (§11.7).
 
 ### 4.5 Subagents
 
-A subagent is an agent that belongs to another agent. A subagent:
+A subagent is a headless agent attached to its maker: the same loop and tool
+catalogue, no window, and no identity of its own beyond the conversation id's
+second half. A subagent:
 
-- has the maker's tool set, except that `subagent_create` and `subagent_remove`
-  refuse a subagent caller (§4.5.3);
+- has the maker's tool set, except that `subagent_create`, `subagent_remove`,
+  `peer_agent_take_post` and `peer_agent_leave_post` refuse a subagent caller
+  (§4.5.3);
 - has its own role-specific system prompt (`subagent.j2`), its own
   `subagent.yaml`, and its own stored conversation, cabinet, and media
   directory;
-- has no process, no window, and no claim on an agent name; its conversation MAY
-  be watched by a terminal (§4.5.6), and watching is a read rather than a
-  window;
-- has no independent external identity: no WeChat login and no peer-agent
-  membership; it is reached only on the local subagent network;
-- shares the maker's schedule ledger, because scheduling stays with the agent;
+- has no process, no window, and no claim on an agent name; it is unattended in
+  §7.7's sense — its turns are never `watched`, `_approve` runs the classic
+  branch, and a blocking surface is refused at once; its conversation MAY be
+  watched by a terminal (§4.5.6), and watching is a read rather than a window;
+- has no independent external identity: it is reached only on the local subagent
+  network; tools that speak on another network or login act on the maker's —
+  `peer_agent_*` on the maker's remote session, `wechat_*` on the maker's login
+  — and what those channels deliver lands in the maker's conversation;
+- shares the maker's schedule ledger, because scheduling stays with the agent:
+  a schedule tool writes the maker's ledger and every fire is the maker's agent
+  task;
+- owns the agent tasks it starts and the results of its background calls:
+  **whoever calls gets the result back** — a task's answer becomes a turn of the
+  subagent's own conversation (not its maker's window), and
+  `agent_task_list`/`status`/`cancel` address the subagent's own tasks; only
+  `agent-task.max_running` is the agent's cap, counting the maker's and its
+  subagents' tasks together.  A background-call result returns to the
+  subagent's own conversation the same way, or stays for `check_async` there
+  when the turn cannot be run;
 - runs when something sends it a message;
 - is addressed by the second half of a conversation id: `(maker, name)`.
 
@@ -692,7 +708,9 @@ network meets.
 
 - **`role`** is a word included in the subagent's prompt — the shipped
   `subagent.j2`, not the operator's `agent.system_prompt`, because a subagent
-  must be told what it is, whose it is, and where its work comes from.
+  must be told what it is, whose it is, and where its work comes from. The
+  template states the unattended fact too — nobody is watching and there is no
+  one to ask — as a headless agent's prompt does (§10.5).
 
 #### 4.5.3 One level only
 
@@ -700,6 +718,12 @@ A subagent MUST NOT create or remove a subagent. `subagent_create` and
 `subagent_remove` are refused when the caller is itself a subagent: the local
 network holds a place for the maker's own subagents and nothing holds a place
 for a level below them.
+
+**A subagent is not a post, so it cannot bind one.** `peer_agent_take_post` and
+`peer_agent_leave_post` are refused when the caller is a subagent: a post is the
+maker's run role, and on the remote network `speaker` already collapses a
+subagent's call to its maker — the pair is read before that collapse, so a
+worker's turn cannot rewrite the maker's claim, prompt, card or approval rules.
 
 #### 4.5.4 Removal
 
@@ -788,9 +812,11 @@ Both servers keep their taps and watchers in `libs/turn/watchhub.py`, so the
 join-mid-turn race is one implementation.
 
 `Ctrl+O` offers the agent's subagents and its **running** agent tasks in one
-picker; a stopped task has no events left to replay. Watching a task starts no
-turn and does not make it `finished` — the answer still reaches the conversation
-by hand-over.
+picker; a stopped task has no events left to replay. A task is listed under the
+conversation that started it, so the window — the agent's own conversation —
+lists the agent's tasks; a subagent's task belongs to the subagent's
+conversation (§9.3). Watching a task starts no turn and does not make it
+`finished` — the answer still reaches the conversation that asked for it.
 
 ## 5. Turn execution
 
@@ -1812,7 +1838,7 @@ advertised schema and stripped before dispatch, so no tool server sees them.
 |---|---|
 | `_timeout` | Seconds for this call: a positive, finite number, overriding the tool's default. Any other value — `0`, negative, text, `inf` — fails the call with an error the model reads; the value is never read as "no limit" or as the default. A tool that declares its own `timeout` argument enforces it itself. With neither, the call runs until it finishes. There is no default budget. |
 | `_async` | Run the call in the background. The model receives a task id; the result is handed back into the conversation. The result is still bound by `tool_result.bytes`. An agent task is one turn: its loop refuses `_async`, and its prompt says not to start another task. |
-| `_approve` | Ask before running: `true` asks the local window; a post name delegates; `{"post": ..., "class": ...}` delegates and declares the action's class. A classic profile advertises `true` only, and a post target there is refused rather than read as a local approval. Any other shape is answered by the loop with its sentence and the call is not dispatched. The terminal draws an inline row and answers through `answer_approval`; a channel with no person behind it does not ask and the call runs. A caller that can answer declares `watched=true`. |
+| `_approve` | Ask before running: `true` asks the local window; a post name delegates; `{"post": ..., "class": ...}` delegates and declares the action's class. A classic profile advertises `true` only, and a post target there is refused rather than read as a local approval. Any other shape is answered by the loop with its sentence and the call is not dispatched. The terminal draws an inline row and answers through `answer_approval`; a channel with no person behind it does not ask and the call runs. A caller that can answer declares `watched=true`; a window started `--headless` has nobody at it and declares `watched=false`, so it follows the no-person rule, and a subagent's turns are never watched. |
 
 The loop reads these parameters off the call and strips them before dispatch. The
 strip is a copy: the tool is dispatched with one dict and the history keeps the
@@ -2426,9 +2452,13 @@ records nothing, and accepts no second message.
 
 Properties:
 
-1. **A cap and a name.** `agent_task_start` refuses a duplicate name and refuses
-   past `agent-task.max_running`. The name is the agent's handle — its own
-   conversation, its subagents and the window all address a task by it.
+1. **A cap and a name.** `agent_task_start` refuses a duplicate name in the
+   calling conversation and refuses past `agent-task.max_running`. The name is
+   the calling conversation's handle: the conversation that started a task is
+   the one whose `agent_task_list`/`status`/`cancel` and answer see it — the
+   agent's own conversation for the agent's task, the subagent's for a
+   subagent's. The cap counts the agent's tasks together, its own and its
+   subagents'.
 2. **A task's turn is not written to the agent's database.** The task reads a
    clone of the maker's context and adds nothing to it. What the conversation
    gains is the answer, which the agent server records as a message.
@@ -2440,7 +2470,7 @@ Properties:
    call with the correction rather than stranding its result. `agent_task_start`
    stays in the list and the opening template says not to use it.
 5. **`finished` means delivered.** A task's answer is its product and no copy is
-   kept, so a task whose answer reached no window is `failed`.
+   kept, so a task whose answer reached no conversation is `failed`.
 
 **The maker is a conversation, not an agent name.** `agent_task_start` reads the
 caller's whole `(agent, subagent)`, and that pair is the identity every hop the
@@ -2483,9 +2513,12 @@ so that is decidable.
 
 The answer is delivered as a message on the `agent-task:<name>` channel, with an
 `[AgentTaskResult:{…}]` marker. **A task is `finished` only when its answer
-reached a window**: if no window is showing the conversation, it ends `failed`
-and the log records why. A subagent has no window of its own (§4.5), so a
-subagent's task answer is delivered to its agent's window.
+reached the conversation that asked for it** — whoever calls gets the result
+back. The agent's own task reaches its window: if no window is showing the
+conversation, it ends `failed` and the log records why. A subagent has no
+window of its own (§4.5), so its task's answer becomes a turn of the subagent's
+own conversation through the agent server's `send_message` (§4.5.5), and the
+task ends `finished` when that turn returns.
 
 **A task can be watched while it runs.** The task server's management tool
 `watch(name)` is the same read a subagent's conversation has (§4.5.6): an empty
@@ -2495,13 +2528,15 @@ brief and the sentence its ending carried; a name the registry no longer holds i
 a refusal. The turn publishes through the shared watch hub, so a watcher that
 joins mid-turn is handed the events already produced.
 
-**The acknowledgement is the write, not the record.** `finished` means the window
-took the answer: `hand_over` returns when the words are on their way down the
-window's stream, and the window submits them into the conversation, which the
-agent server records as a turn when that turn ends. A window that dies between
-the two leaves a `finished` task whose answer is in no store. Closing that gap
-needs a second acknowledgement after the record, which the hand-over design
-refuses: it is how one message becomes two turns.
+**The acknowledgement is the write, not the record.** For the agent's own task,
+`finished` means the window took the answer: `hand_over` returns when the words
+are on their way down the window's stream, and the window submits them into the
+conversation, which the agent server records as a turn when that turn ends. A
+window that dies between the two leaves a `finished` task whose answer is in no
+store. Closing that gap needs a second acknowledgement after the record, which
+the hand-over design refuses: it is how one message becomes two turns. A
+subagent's task has no window: `finished` means the agent server's
+`send_message` returned, so the answer's turn ran and is recorded.
 
 **A probe may start one too.** `slife2 probe --channel agent-task` starts a task
 as the target agent, waits for its state, and reads the delivered message;
@@ -2558,11 +2593,13 @@ ownerless file is skipped with a warning.
 
 A fire is gated, then dispatched. A due window gets an ordinary agent task named
 `<schedule task>@<due time>`, because the agent-task plugin files a task by its
-name, so two overlapping runs are two tasks. The schedule plugin is the caller,
-so it receives the task id and can close the run when the task ends. No turn is
-opened and no model call is spent: a trigger turn would ask a model to press a
-button the plugin can press itself. An agent-task plugin that cannot come up is a
-scheduler that cannot run, and the launch order reflects that dependency.
+name, so two overlapping runs are two tasks. A subagent's schedule tools act on
+its maker's ledger (§4.5), so every fire starts the maker's agent task. The
+schedule plugin is the caller, so it receives the task id and can close the run
+when the task ends. No turn is opened and no model call is spent: a trigger turn
+would ask a model to press a button the plugin can press itself. An agent-task
+plugin that cannot come up is a scheduler that cannot run, and the launch order
+reflects that dependency.
 
 The clock is a poll: a fire is noticed up to `pacing.schedule_poll` (30 s) after
 its due moment, and a finished run closes on the next pass after its task ends;
@@ -2707,6 +2744,8 @@ schema, org adds the post and class forms.
 an unattended post is refused at once — the sentence names the delegation
 spelling — instead of parking the turn for `deliver.approval`; a post cannot
 approve its own call.  A subagent is not a post and keeps the classic branch.
+The staffing read comes first, whether or not the caller declared `watched`: an
+unattended post refuses the local request even on an unwatched channel.
 A delegated request is a task to the named post: the requester registers a
 waiter before it publishes, the approver's terminal is the verdict, and a
 timeout or an unreachable post is a deferral — never a local approval.
@@ -2760,10 +2799,14 @@ become a turn.
 
 `--headless` runs the same `SlifeApp` with Textual's headless driver: the same
 connections, the same queue, the same turns, the same prompts, nothing drawn; the
-start-up report is still printed. No branch of the window is conditional on the
-flag. The model is told that nobody is there: the flag is written into the
-agent-name claim, which the agent server reads to render the system prompt. The
-same sentence names the tools a reply leaves by, because prose reaches nobody.
+start-up report is still printed. The one thing the flag passes the window is
+`watched=false`: nobody can answer an approval row or fill a surface, so its
+turns follow the no-person rule of §7.7 — `_approve` runs unasked (on an
+unattended org post, the staffing refusal stands) and a blocking surface is
+refused at once. The model is told that nobody is there: the flag is written
+into the agent-name claim, which the agent server reads to render the system
+prompt. The same sentence names the tools a reply leaves by, because prose
+reaches nobody.
 
 **Staffing decides who can sign.**  A `human` approval class is answered by a
 person at the approver's window; a headless or absent post rejects it with the
@@ -3454,7 +3497,7 @@ existing capabilities that can be merged or removed.
 | Candidate | What it would add | Why it is worth doing |
 |---|---|---|
 | A question the person answers | An `ask_user` tool, and `_approve` routed to every channel that has a person: the window, WeChat, a peer. | **`_approve` to a post is implemented** (§10.3): a `machine` class is decided by the approver's model, a `human` class is signed at the approver's terminal, and a headless post refuses it. A general `ask_user` for a WeChat or peer turn is still absent; such a turn that asks runs unasked. |
-| An enforced approval gate | A harness-side permission policy: tool and action classes that require approval, refusal as the default on an unattended turn, an approval gate before config edits and job definitions, and a read-only/destructive classification taken from a tool's own declaration. | `_approve` is a meta-parameter the model chooses to send (§7.7), and a classic turn with no watcher runs the call unasked (§7.7, §10.3): WeChat, peer, subagent, agent-task and scheduled turns have no gate unless the model sends one. An org profile's unattended post refuses a local request rather than enforcing a policy. Config edits have none either (§11.8), `job_set` writes arbitrary code, and a configured server can do anything its tools allow. For an agent that reads untrusted web and chat content, approval must be a boundary the harness enforces, not a hint the model may follow. |
+| An enforced approval gate | A harness-side permission policy: tool and action classes that require approval, refusal as the default on an unattended turn, an approval gate before config edits and job definitions, and a read-only/destructive classification taken from a tool's own declaration. | `_approve` is a meta-parameter the model chooses to send (§7.7), and a classic turn with no watcher runs the call unasked (§7.7, §10.3): WeChat, peer, subagent, agent-task, scheduled and headless turns have no gate unless the model sends one. An org profile's unattended post refuses a local request rather than enforcing a policy. Config edits have none either (§11.8), `job_set` writes arbitrary code, and a configured server can do anything its tools allow. For an agent that reads untrusted web and chat content, approval must be a boundary the harness enforces, not a hint the model may follow. |
 | A spend budget | A `budget:` section (per turn, day or conversation), a usage ledger, and a hard stop. | Usage is measured per turn and logged (§6.5, §11.7), but nothing bounds it. Decision and compactor calls are logged under their own kinds and left out of the turn's usage (§5.3), so even the logged figure understates spend. On a paid model an unbounded loop is a bill. |
 | Retry of transient model failures | A bounded retry with backoff whose policy distinguishes a request that never left from one that may have been billed, and an optional ordered fallback model per conversation when the primary keeps failing. | Both SDK clients are built with `max_retries=0` so a repeat cannot double-bill a generation, and no caller retries: one transient network error or a rate-limit answer ends the whole turn (§6.5). The embeddings server already separates the free case — a connection that never opened — from the billable one (§8.4); the chat path does not carry the same distinction. |
 | Scheduled catch-up | A per-task policy for fires missed while no instance ran, instead of a manual `schedule_run_now`. | Cron users expect anacron-like backfill; a laptop asleep at the due moment currently loses the run. |

@@ -18,6 +18,14 @@ it had been heard.  A delivery that cannot be made is now a **hard failure**
 (`DeliveryFailed`), and each caller says what that means for the work it was
 trying to hand over.  None of them carries on as though it had landed.
 
+**A subagent is the one destination that is not a window.**  It is defined as
+never having one (SDD §4.5), so its messages become turns the only way they
+can: `to_subagent` calls the agent server's `send_message` on the subagent's own
+conversation — the same road the local network takes for every message to a
+member.  That is a second destination by design, not a fallback from the window
+road: the window road runs nothing without a window, and a subagent's turn is
+run by the agent server with `watched=false` because there is nobody to ask.
+
 **Retrying is for the gap, and the gap is seconds.**  An agent's window attaches
 a moment after its stack comes up, and a window that loses its attach offers to
 take it again within `pacing.reconnect` — so a first refusal is usually "the
@@ -63,12 +71,14 @@ from fastmcp import Client
 
 import slife2.helpers.timeouts as _T
 from slife2.libs.harness.signature import SignatureRequest, SignatureVerdict
-from slife2.libs.host.config import TUI_SERVER_NAME, Config
+from slife2.libs.host.config import AGENT_SERVER_NAME, TUI_SERVER_NAME, Config
 from slife2.libs.plugin.protocol import (
     UnreadableAnswer,
     close_server,
+    describe,
     open_server,
     tool_payload,
+    unreadable,
 )
 from slife2.libs.plugin.vocabulary import (
     ATTACHED,
@@ -476,3 +486,110 @@ async def hand_over(
         agent,
         f"no window is showing it after {_T.timeouts.stream.handover} attempts ({what})",
     )
+
+
+async def to_subagent(
+    config: Config,
+    agent: str,
+    subagent: str,
+    text: str,
+    channel: str,
+    *,
+    client: Client | None = None,
+) -> str:
+    """Put a message into a subagent's conversation, and answer with what it said.
+
+    **The road a subagent has instead of a window, and it is the second road on
+    purpose rather than a fallback.**  `hand_over` argues the point for an
+    *agent*: the window is what runs it, and a delivery that finds no window is
+    a hard failure — because work advancing where no person can see it,
+    answering a peer that believes it was heard, is the thing that argument
+    refuses.  A subagent is defined as not having a window and never getting
+    one, so there is nothing to find; and its answer does not go to a person at
+    all.  It goes to its maker, which is a model, and what the maker is handed is
+    a message in *its own* conversation — the member's turn is in the member's
+    store, where its maker can read it.  SDD §4.5 states that cost and accepts
+    it.
+
+    **The turn is run by the agent server, so it is an ordinary turn**: the same
+    loop, the same tools, the same store, addressed by the conversation id the
+    message named — `send_message(agent=<maker>, subagent=<receiver>)`, which is
+    the shape an agent task already has.  `watched` is left False for the reason
+    `Pending.watched` gives: nobody is watching, so a tool call the model puts up
+    for approval is granted rather than waiting for an answer nobody will send.
+
+    **No progress stream and no deadline.**  A caller with no handler gets none —
+    `report_progress` is a silent no-op without a progress token — and this is a
+    caller with nothing to draw.  `timeout=None` on the call because the turn's
+    length is the answer's own business, and `timeout=None` on the *connection*
+    because a deadline there is one on every request that crosses it, which for
+    this client is the whole turn (the turn runtime's own `hub()` says the same
+    thing about the same trap).
+
+    **What comes back is the turn's final text, and it is not a reply.**  A
+    subagent answers with a tool call of its own — a `task_response`, or a
+    `subagent_send_message` — and that call is what reaches the peer; this
+    value is the log line and a test's evidence.  A turn that ends in prose
+    has said nothing to anybody: the harness injects the message it received
+    and does not speak for the member, which is what keeps a turn free to stay
+    silent.
+
+    **An answer this build cannot read is a hard failure.**  The peer is checked
+    when the client is opened, so a same-build server's answer carries `text`;
+    anything else is damage or a server this build did not open, and it is
+    raised rather than read as an empty turn.
+
+    Raises:
+        DeliveryFailed: The agent server could not be reached, so the message did
+            not reach the conversation it was addressed to.  Its own type, so
+            each caller says that in its own words and does not carry the
+            message on anywhere — the same answer the window road gives for the
+            same situation.
+        UnreadableAnswer: The agent server answered a shape this build does not
+            read.  Raised rather than softened to `""`, because unreadable
+            evidence is not a member that answered with silence.
+    """
+    opened = client is None
+    try:
+        peer = client or await open_server(
+            config.server("agent").url,
+            name=AGENT_SERVER_NAME,
+            fallback_tool="send_message",
+            timeout=None,
+        )
+    except Exception as exc:  # noqa: BLE001 — a peer that is not there is a delivery that did not happen, and every way it can be missing means that
+        raise DeliveryFailed(
+            describe((agent, subagent)),
+            f"the agent server could not be reached: {exc}",
+        ) from exc
+    try:
+        answer = await peer.call_tool(
+            "send_message",
+            {
+                "agent": agent,
+                "subagent": subagent,
+                "prompt": text,
+                "channel": channel,
+            },
+            timeout=None,
+        )
+    finally:
+        if opened:
+            # `shield`, for `_peer`'s reason: a cancellation arriving while the
+            # close is awaiting would pass straight through it and leave the
+            # connection open — `CancelledError` is not an `Exception` — and
+            # the cancellation still propagates once the close has finished,
+            # so the caller's turn is cancelled as it expected.
+            await asyncio.shield(close_server(peer))
+    # **A shape this build cannot read is a hard failure.**  The client this
+    # call uses was checked when it was opened (`open_server` compares the
+    # build), so a same-build server's answer always carries `text`; anything
+    # else is damage or a server this build did not open.  Reading it as `""`
+    # would report a member that answered with silence (SDD Appendix C).
+    payload = tool_payload(answer)
+    said = payload.get("text")
+    if not isinstance(said, str):
+        raise unreadable(
+            "the agent server", "answer send_message with a `text`", payload
+        )
+    return said

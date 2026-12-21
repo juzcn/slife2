@@ -4368,6 +4368,10 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
 
     The org profile reads the staffing fact at the approval: a headless claim
     refuses the local request immediately and names the delegation spelling.
+    The staffing read comes before the unwatched grant, because a headless
+    window cannot answer — it declares its turns `watched=false` (§7.7) — and
+    an unattended post refuses a local request whether or not anybody could
+    have been asked.
     """
     from slife2.libs.host.runtime import AgentClaim, clear_claim, write_claim
 
@@ -4384,7 +4388,7 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
         )
     )
     try:
-        turn = await asyncio.wait_for(send(server, "one", watched=True), timeout=5)
+        turn = await asyncio.wait_for(send(server, "one"), timeout=5)
     finally:
         clear_claim(DEFAULT_AGENT)
 
@@ -4392,6 +4396,132 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
     seen = "\n".join(prompts_seen(backend, 1))
     assert "unattended" in seen
     assert 'delegate with `_approve: "<post>"`' in seen
+
+
+@pytest.mark.asyncio
+async def test_a_classic_unwatched_approval_runs_without_asking(context, hub) -> None:
+    """**A channel with no person behind it does not ask and the call runs.**
+
+    A headless window declares its turns unwatched (§7.7) and a subagent's
+    turns are never watched, so both take this branch: `_approve: true` runs
+    the call rather than parking on a prompt nobody can answer.
+    """
+    backend = _one_tool_call({"_approve": True})
+    server = build_server(
+        config(), context_client=context, hub_client=hub, backend=backend
+    )
+
+    turn = await asyncio.wait_for(send(server, "one"), timeout=5)
+
+    assert turn.data["text"] == "done"
+    seen = "\n".join(prompts_seen(backend, 1))
+    assert DENIED not in seen
+
+
+@pytest.mark.asyncio
+async def test_a_subagents_background_result_returns_to_its_own_conversation(
+    context, hub
+) -> None:
+    """**A subagent's background call answers the subagent, not its maker.**
+
+    A headless agent's finished `_async` call becomes a turn of its own
+    conversation; a subagent has no window to hand it to, so the agent server
+    runs the same turn on the subagent's own conversation — the maker did not
+    make the call, and a result about a tool it never ran would be a puzzle,
+    not news.
+    """
+    backend = FakeBackend(
+        ScriptedTurn(
+            result=StreamChatResult(
+                text="checking",
+                tool_calls=(
+                    ToolCall(
+                        id="c1",
+                        name="skill_list",
+                        arguments={"_async": True},
+                    ),
+                ),
+                stop_reason="tool_calls",
+            )
+        ),
+        text_turn("noted"),
+        text_turn("saw the result"),
+    )
+    server = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    await create_subagent(server, "researcher")
+
+    turn = await send(server, "one", subagent="researcher")
+    assert turn.data["text"] == "noted"
+
+    async def landed() -> bool:
+        async with Client(server) as client:
+            answer = await client.call_tool(
+                "transcript",
+                {"agent": DEFAULT_AGENT, "subagent": "researcher"},
+            )
+            maker = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
+        return (
+            "[AgentToolResult:" in json.dumps(answer.data["turns"])
+            and maker.data["turns"] == []
+        )
+
+    for _ in range(400):  # timeouts: a test's patience, in short polls
+        if await landed():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(
+        "the background result never reached the subagent's own conversation"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_subagent_keeps_the_classic_approval_branch_in_an_org_home(
+    context, hub
+) -> None:
+    """**A subagent is not a post** (SDD §4.5), so an org home does not change
+    its `_approve`: the local request runs (its turn is never watched) and a
+    post target is refused as a classic profile refuses it, never delegated."""
+    backend = FakeBackend(
+        ScriptedTurn(
+            result=StreamChatResult(
+                text="checking",
+                tool_calls=(
+                    ToolCall(id="c1", name="skill_list", arguments={"_approve": True}),
+                ),
+                stop_reason="tool_calls",
+            )
+        ),
+        text_turn("done"),
+        ScriptedTurn(
+            result=StreamChatResult(
+                text="checking",
+                tool_calls=(
+                    ToolCall(
+                        id="c2", name="skill_list", arguments={"_approve": "approver"}
+                    ),
+                ),
+                stop_reason="tool_calls",
+            )
+        ),
+        text_turn("done"),
+    )
+    server = build_server(
+        _org_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    await create_subagent(server, "researcher")
+
+    first = await asyncio.wait_for(
+        send(server, "one", subagent="researcher"), timeout=5
+    )
+    second = await asyncio.wait_for(
+        send(server, "two", subagent="researcher"), timeout=5
+    )
+
+    assert first.data["text"] == "done" and second.data["text"] == "done"
+    assert DENIED not in "\n".join(prompts_seen(backend, 1))
+    assert "has no posts" in "\n".join(prompts_seen(backend, 3))
 
 
 @pytest.mark.asyncio
@@ -5133,6 +5263,9 @@ async def test_a_subagent_is_told_its_own_name_whose_it_is_and_where_work_comes_
     assert subagent_prompt.startswith("You are researcher,")
     assert f"one of {DEFAULT_AGENT}'s subagents" in subagent_prompt, (
         "it is told whose it is, which is also the member it answers"
+    )
+    assert "Nobody is watching this conversation" in subagent_prompt, (
+        "it is told it is unattended, as a headless agent's prompt says"
     )
     assert f"from {DEFAULT_AGENT} or another subagent" in subagent_prompt
     assert maker_prompt.startswith(f"You are {DEFAULT_AGENT},")

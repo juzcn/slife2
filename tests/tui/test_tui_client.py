@@ -144,12 +144,34 @@ async def test_a_turn_names_the_client_it_speaks_for(monkeypatch) -> None:
         "channel": "tui",
         "model": "deepseek/deepseek-flash",
         "images": ["data:image/png;base64,AA"],
-        # And that this caller can be asked a question mid-turn: a window draws
-        # the `_approve` prompt and answers it, so its turns wait for a person
-        # rather than running unasked (`slife2.tui.app`, SDD §7.7).
+        # And that this caller can be asked a question mid-turn: a window with a
+        # person at it draws the `_approve` prompt and answers it, so its turns
+        # wait for a person rather than running unasked (`slife2.tui.app`,
+        # SDD §7.7).
         "watched": True,
     }
     assert client.conversation_id == ("jack", "")
+
+
+@pytest.mark.asyncio
+async def test_a_headless_window_declares_its_turns_unwatched(monkeypatch) -> None:
+    """**Nobody at a headless window can answer a prompt.**
+
+    `watched` is "this caller can be asked a question mid-turn and will answer
+    it": a terminal presses `y`, a `--headless` window draws nothing and reads
+    no key.  It declares False, so its turns follow §7.7's no-person rule —
+    `_approve` runs unasked (or is refused on an unattended org post) and a
+    blocking surface is refused at once — the same as a subagent's turn.
+    """
+    transport = FakeTransport()
+    install(monkeypatch, transport)
+    client = MCPAgentClient("http://test/mcp", agent="jack", watched=False)
+
+    await client.connect()
+    await client.run_turn("hi", lambda event: None)
+
+    (arguments,) = sent(transport, "send_message")
+    assert arguments["watched"] is False
 
 
 @pytest.mark.asyncio

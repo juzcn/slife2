@@ -53,10 +53,11 @@ class Pending:
     #: **It is the caller's to say, and nobody else can.**  "Is a handler
     #: installed" would answer a different question: every turn arrives at the
     #: same shared server, and whether anybody is watching is a fact about
-    #: *this* call rather than about the process — the TUI is watched, a WeChat
-    #: message is not, and the two can address one conversation an hour apart.
-    #: False is the safe default: a caller that cannot answer must never be
-    #: asked, or the model's request for a check becomes a turn that hangs.
+    #: *this* call rather than about the process — a TUI window with a person at
+    #: it is watched, a WeChat message or a headless window is not, and the two
+    #: can address one conversation an hour apart.  False is the safe default: a
+    #: caller that cannot answer must never be asked, or the model's request
+    #: for a check becomes a turn that hangs.
     watched: bool = False
     #: Set by the turn that folded this message into itself, and **only when that
     #: turn produced a result**.  `None` and `delivered` together are what say

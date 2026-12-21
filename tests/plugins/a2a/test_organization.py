@@ -351,3 +351,49 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
     assert not left_mesh.session_persistent
     assert left_mesh.durable is None
     assert "reviewer" not in after_remove.organization.profiles["dev"].posts
+
+
+@pytest.mark.asyncio
+async def test_a_subagent_cannot_take_or_leave_a_post(broker, monkeypatch) -> None:
+    """**A post is the maker's run role, and a subagent is not a post.**
+
+    On the remote network a subagent's call speaks as its maker (`speaker`), so
+    the post tools read the whole pair first: a worker's turn must not rewrite
+    the maker's claim — its prompt, card and approval rules.
+    """
+    from fastmcp.exceptions import ToolError
+
+    data = home()
+    config_file(
+        data,
+        A_HOME_CONFIG
+        + "peer_agent:\n"
+        + "  org: acme\n"
+        + "  unit: eng\n"
+        + f"  broker: {{host: 127.0.0.1, port: {broker.port}}}\n",
+    )
+    write_claim(AgentClaim.now(AGENT))
+
+    async def connect(self) -> None:
+        self._connected = True
+
+    monkeypatch.setattr(A2AMesh, "connect", connect)
+    server = build_server(connecting=False)
+
+    async with Client(server) as client:
+        await client.call_tool(ORGANIZATION_CREATE, {"profiles": PROFILES})
+        with pytest.raises(ToolError, match="a subagent cannot take a post"):
+            await client.call_tool(
+                REMOTE.tool(TAKE_POST),
+                {"post": "finance.dev"},
+                meta=conversation_meta(AGENT, "helper"),
+            )
+        with pytest.raises(ToolError, match="a subagent cannot leave a post"):
+            await client.call_tool(
+                "peer_agent_leave_post",
+                {},
+                meta=conversation_meta(AGENT, "helper"),
+            )
+
+    claim = read_claim(AGENT)
+    assert claim is not None and (claim.post, claim.post_profile) == ("", "")

@@ -1360,16 +1360,22 @@ def main(argv: list[str] | None = None) -> int:
                     # switches it and writes the choice back to this file.
                     display_mode=config.tui.display,
                     config_path=str(config_path),
+                    # A headless window has nobody to press an approval row or
+                    # fill a surface, so its turns are unattended (§7.7): the
+                    # only thing `--headless` passes into the app beyond the
+                    # display mode.
+                    watched=not args.headless,
                 )
                 # **The whole of `--headless`, and it is the window either
-                # way.**  Nothing is passed in and nothing above changes: the
-                # same three connections, the same queue, the same turns, the
-                # same prompts — a message a channel or a peer hands this agent
-                # becomes a turn here exactly as it does on a screen.  What the
-                # flag decides is the *driver*, which writes nothing and reads
-                # nothing, and what tells a model that nobody is there is the
-                # claim it was written into (`claim_agent` above), which the
-                # agent server renders into the system prompt.
+                # way.**  The same three connections, the same queue, the same
+                # turns, the same prompts — a message a channel or a peer hands
+                # this agent becomes a turn here exactly as it does on a screen.
+                # What the flag decides is the *driver*, which writes nothing
+                # and reads nothing, and the `watched` its turns declare, which
+                # nothing in this window can answer; what tells a model that
+                # nobody is there is the claim it was written into
+                # (`claim_agent` above), which the agent server renders into the
+                # system prompt.
                 # **Mouse reporting is on, but the Windows driver limits it
                 # to a held button's motion plus the wheel** (`1002`+`1006`,
                 # not the any-motion mode): a terminal left in it after a hard

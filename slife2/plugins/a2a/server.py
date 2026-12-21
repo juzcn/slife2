@@ -85,6 +85,7 @@ from slife2.libs.harness.handover import (
     hand_over,
     note_to_window,
     sign_at_window,
+    to_subagent,
 )
 from slife2.libs.harness.signature import SignatureRequest
 from slife2.libs.host import configfile, organization_doc
@@ -157,8 +158,6 @@ from slife2.libs.plugin.protocol import (
     house_server,
     open_server,
     serve_plugin,
-    tool_payload,
-    unreadable,
 )
 from slife2.libs.plugin.vocabulary import FORGET, JOIN
 from slife2.plugins.a2a import groups as group_store
@@ -626,100 +625,13 @@ async def run_turn(
 ) -> str:
     """Run one turn in a subagent's conversation, and answer with what it said.
 
-    **This is the road a subagent has instead of a window, and it is the second
-    road on purpose rather than a fallback.**  `slife2.libs.harness.handover` argues the
-    point for an *agent*: the window is what runs it, and a delivery that finds
-    no window is a hard failure — because work advancing where no person can see
-    it, answering a peer that believes it was heard, is the thing that argument
-    refuses.  A subagent is defined as not having a window and never getting one,
-    so there is nothing to find; and its answer does not go to a person at all.
-    It goes to its maker, which is a model, and what the maker is handed is a
-    message in *its own* conversation — the member's turn is in the member's
-    store, where its maker can read it.  SDD §4.5 states that cost and
-    accepts it.
-
-    **The turn is run by the agent server, so it is an ordinary turn**: the same
-    loop, the same tools, the same store, addressed by the conversation id the
-    message named — `send_message(agent=<maker>, subagent=<receiver>)`, which is the
-    shape an agent task already has.  `watched` is left False for the reason
-    `Pending.watched` gives: nobody is watching, so a tool call the model puts up
-    for approval is granted rather than waiting for an answer nobody will send.
-
-    **No progress stream and no deadline.**  A caller with no handler gets none —
-    `report_progress` is a silent no-op without a progress token — and this is a
-    caller with nothing to draw.  `timeout=None` on the call because the turn's
-    length is the answer's own business, and `timeout=None` on the *connection*
-    because a deadline there is one on every request that crosses it, which for
-    this client is the whole turn (the turn runtime's own `hub()` says the same
-    thing about the same trap).
-
-    **What comes back is the turn's final text, and it is not a reply.**  A
-    subagent answers with a tool call of its own — a `task_response`, or a
-    `subagent_send_message` — and that call is what reaches the peer; this
-    value is the log line and a test's evidence.  A turn that ends in prose
-    has said nothing to anybody: the harness injects the message it received
-    and does not speak for the member, which is what keeps a turn free to stay
-    silent.
-
-    **An answer this build cannot read is a hard failure.**  The peer is checked
-    when the client is opened, so a same-build server's answer carries `text`;
-    anything else is damage or a server this build did not open, and it is
-    raised rather than read as an empty turn.
-
-    Raises:
-        DeliveryFailed: The agent server could not be reached, so the message did
-            not reach the conversation it was addressed to.  Its own type, so
-            `_drain` says that in its own words and does not carry the message on
-            anywhere — the same answer the window road gives for the same
-            situation.
-        UnreadableAnswer: The agent server answered a shape this build does not
-            read.  Raised rather than softened to `""`, because unreadable
-            evidence is not a member that answered with silence.
+    The road and its policy are `slife2.libs.harness.handover.to_subagent`'s —
+    the agent server's `send_message` on the member's own conversation, with
+    `watched` left False.  This name is the a2a plugin's own spelling of it; the
+    local network's writer is the caller, and the agent-task plugin's delivery
+    of a subagent's task answer takes the same road.
     """
-    opened = client is None
-    try:
-        peer = client or await open_server(
-            config.server("agent").url,
-            name=AGENT_SERVER_NAME,
-            fallback_tool="send_message",
-            timeout=None,
-        )
-    except Exception as exc:  # noqa: BLE001 — a peer that is not there is a delivery that did not happen, and every way it can be missing means that
-        raise DeliveryFailed(
-            describe((agent, subagent)),
-            f"the agent server could not be reached: {exc}",
-        ) from exc
-    try:
-        answer = await peer.call_tool(
-            "send_message",
-            {
-                "agent": agent,
-                "subagent": subagent,
-                "prompt": text,
-                "channel": channel,
-            },
-            timeout=None,
-        )
-    finally:
-        if opened:
-            # `shield`, for `slife2.libs.harness.handover._peer`'s reason: a cancellation
-            # arriving while the close is awaiting would pass straight through
-            # it and leave the connection open — `CancelledError` is not an
-            # `Exception` — and the cancellation still propagates once the close
-            # has finished, so the caller's turn is cancelled as it expected.
-            await asyncio.shield(close_server(peer))
-    # **A shape this build cannot read is a hard failure.**  The client this
-    # call uses was checked when it was opened (`open_server` compares the
-    # build), so a same-build server's answer always carries `text`; anything
-    # else is damage or a server this build did not open.  Reading it as `""`
-    # would report a member that answered with silence (SDD Appendix C).
-    payload = tool_payload(answer)
-    said = payload.get("text")
-    if not isinstance(said, str):
-        raise unreadable(
-            "the agent server", "answer send_message with a `text`", payload
-        )
-    return said
+    return await to_subagent(config, agent, subagent, text, channel, client=client)
 
 
 def _wire(session: Session) -> None:
@@ -2394,6 +2306,22 @@ def build_server(
             logger.info("a2a_mesh_connected agent=%s", describe((agent, subagent)))
         return session
 
+    def conversation_of_call(ctx: Any) -> tuple[str, str]:
+        """The whole `(agent, subagent)` a call names, before the network rule.
+
+        **`speaker` collapses the remote network's caller to its maker** — a
+        subagent has no independent identity there — and a tool that decides
+        *whose act* it binds reads this instead.  `peer_agent_take_post` and
+        `peer_agent_leave_post` bind the maker's claim and must still see that
+        the caller is a subagent, which is not a post (SDD §4.5).
+        """
+        return conversation_reader(
+            "mesh it could be sent from",
+            "",
+            why="one process serves every agent, and the agent name is "
+            "the identity a peer sees",
+        )(ctx)
+
     def speaker(ctx: Any) -> tuple[str, str]:
         """The `(agent, subagent)` a call is for — its conversation id.
 
@@ -2409,12 +2337,7 @@ def build_server(
         remote peer sees an agent name, a subagent is not an instance and never
         claimed one (SDD §3.5), so its maker is the name anybody out there knows.
         """
-        agent, subagent = conversation_reader(
-            "mesh it could be sent from",
-            "",
-            why="one process serves every agent, and the agent name is "
-            "the identity a peer sees",
-        )(ctx)
+        agent, subagent = conversation_of_call(ctx)
         return agent, (subagent if net is LOCAL else "")
 
     async def outgoing_files(files: list[str] | None) -> list[dict[str, Any]]:
@@ -3294,6 +3217,24 @@ def build_server(
             answer["files"] = [str(one.get("filename") or "") for one in attachment]
         return answer
 
+    def post_binder(ctx: Any, verb: str) -> str:
+        """The agent whose claim a post tool binds, or the refusal.
+
+        **A subagent is not a post** (SDD §4.5): a post is the maker's own run
+        role, and a subagent keeps the classic branch.  The pair is read before
+        `speaker` collapses the remote network's caller to its maker, so a
+        subagent's call cannot rewrite the maker's claim — its prompt, card and
+        approval rules — from a worker's turn.
+        """
+        agent, subagent = conversation_of_call(ctx)
+        if subagent:
+            raise ToolError(
+                f"a subagent cannot {verb} a post: a post is its maker's run "
+                f"role, not the subagent's — the maker {verb}s one from its "
+                f"own conversation."
+            )
+        return agent
+
     if net is REMOTE:
 
         @mcp.tool(
@@ -3748,7 +3689,7 @@ def build_server(
             approval rules follow — the name, the conversation and its memory do
             not move.  `peer_agent_leave_post` is the way back to classic.
             """
-            agent, _ = speaker(ctx)
+            agent = post_binder(ctx, "take")
             try:
                 desired, profile = post_reference(post, live().organization.profiles)
             except ConfigError as exc:
@@ -3772,7 +3713,7 @@ def build_server(
         )
         async def peer_agent_leave_post(ctx: Context) -> dict[str, Any]:
             """Clock off: the other half of `peer_agent_take_post`."""
-            agent, _ = speaker(ctx)
+            agent = post_binder(ctx, "leave")
             return await bind_post(agent, "", "")
 
     @mcp.tool(

@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A subagent behaves as a headless agent attached to its maker. Its turns are
+  unattended like a `--headless` window's, its prompt states that nobody is
+  watching, and the result of a task it starts or a background call it makes
+  comes back to its own conversation — the agent-task handle
+  (`agent_task_list`/`status`/`cancel` and the name) is the calling
+  conversation's. `peer_agent_take_post` and `peer_agent_leave_post` refuse a
+  subagent caller; a `--headless` window declares its turns `watched=false`, so
+  `_approve` and blocking surfaces follow the no-person rule (an unattended org
+  post still refuses a local request).
 - License changed from MIT to the MIT + NO CLAUDE License (MITNC-1.0):
   MIT-style terms for everyone except Anthropic, PBC and its affiliates,
   who are granted no rights. pyproject.toml declares

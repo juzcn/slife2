@@ -39,7 +39,7 @@ from collections.abc import (
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -229,6 +229,24 @@ class ProgressObserver:
         # client that does not want a stream simply does not get one, and still
         # gets a correct result at the end.
         await self._ctx.report_progress(self._count, None, encode(event))
+
+
+class _SilentProgress:
+    """The progress sink of a turn nobody is streaming.
+
+    A subagent's background-call result is delivered by running a turn of the
+    subagent's own conversation (`deliver`): no window exists to hand it to, and
+    nobody holds a progress token for a turn they did not call, so every report
+    is a no-op — the same state `ProgressObserver` already puts a caller with no
+    token in.  The object is only ever handed to `send_message`, where the
+    tool's own `ctx` is a FastMCP `Context`; this one answers the one method
+    the observer asks for.
+    """
+
+    async def report_progress(
+        self, progress: float, total: float | None = None, message: str | None = None
+    ) -> None:
+        return None
 
 
 def log_turn(
@@ -1418,10 +1436,13 @@ class AgentCore:
             **An org profile adds two facts.**  A local request from an
             unattended post is refused at once — nobody is there, and the
             sentence names the delegation spelling — instead of parking the
-            turn for the approval deadline.  A post target is delegated; until
-            the peer approval path is wired, the sentence says so.  A subagent
-            is not a post and keeps the classic branch even in an org profile,
-            which is the user's rule.
+            turn for the approval deadline.  The staffing read comes first,
+            watched or not: the post is unattended rather than the channel, so
+            a headless window's turn (which declares `watched=false`) and a
+            channel's turn get the same refusal.  A post target is delegated;
+            until the peer approval path is wired, the sentence says so.  A
+            subagent is not a post and keeps the classic branch even in an org
+            profile, which is the user's rule.
             """
             org = not loop.subagent and loop.org_mode == "org"
             if not org:
@@ -1435,14 +1456,14 @@ class AgentCore:
                     return ApprovalVerdict(True)
                 return await ask_local(call)
             if request.local:
-                if not item.watched:
-                    return ApprovalVerdict(True)
                 if staffing_of(loop.agent) != STAFFING_ATTENDED:
                     return ApprovalVerdict(
                         False,
                         f"Error: {loop.agent!r} is unattended, so there is no "
                         f'one to ask; delegate with `_approve: "<post>"`.',
                     )
+                if not item.watched:
+                    return ApprovalVerdict(True)
                 return await ask_local(call)
             # **A post, not a name.**  The caller's own role is what its claim
             # records; an agent called `jill` may be holding a post called
@@ -1543,20 +1564,22 @@ class AgentCore:
             **A result nobody comes back for is a result lost**, which is the one
             thing backgrounding must not do: the call was made for this
             conversation, and a model remembering to poll is not a road back.
-            So it is handed to the window like every other piece of work
-            this system does in the background (`slife2.libs.harness.handover`).
+            For an agent it is handed to the window, like every other piece of
+            work this system does in the background
+            (`slife2.libs.harness.handover`).
+
+            **A subagent's result goes back to the subagent, not to its
+            maker.**  A headless agent's finished call becomes a turn of its own
+            conversation; a subagent has no window to hand it to, so the same
+            turn is run here through `send_message` on its own conversation
+            (§4.5).  The maker did not make the call and would not know what the
+            result answers.
 
             **A failure here is `False`, and `False` is not "lost"**: the call
-            keeps its result, `check_async` is what hands it over, and the model
-            that asks for it is the model that has a window.  What is *not* done
-            is running the delivery into a conversation nobody is watching:
-            that is the "carry on without the window" this system does not do.
-
-            It goes to the **agent's** conversation and not the subagent's,
-            because `send_message` addresses a conversation by `(agent,
-            subagent)` and hand-over names only the agent: a worker's background
-            call is reported where the person is, which is the only place a
-            result can be read by somebody.
+            keeps its result, and `check_async` — scoped to this conversation —
+            is what hands it over next.  What is *not* done is running the
+            window delivery into a conversation nobody is watching: that is the
+            "carry on without the window" this system does not do.
 
             **The channel is the caller's**, not this function's: which tool the
             call was is `Task.tool`'s fact and lives in the registry that ran it
@@ -1564,6 +1587,15 @@ class AgentCore:
             conversation the result is going into.
             """
             try:
+                if loop.subagent:
+                    await self.send_message(
+                        loop.agent,
+                        text,
+                        cast(Context, _SilentProgress()),
+                        subagent=loop.subagent,
+                        channel=channel,
+                    )
+                    return True
                 await hand_over(
                     self.current(),
                     loop.agent,
@@ -1576,6 +1608,13 @@ class AgentCore:
                     window_client=self.window_client,
                 )
             except DeliveryFailed as exc:
+                logger.warning(
+                    "a background call's result was not delivered to %s: %s",
+                    describe((loop.agent, loop.subagent)),
+                    exc,
+                )
+                return False
+            except Exception as exc:  # noqa: BLE001 — a failed turn in the subagent's conversation keeps the result for check_async
                 logger.warning(
                     "a background call's result was not delivered to %s: %s",
                     describe((loop.agent, loop.subagent)),
@@ -1996,10 +2035,13 @@ class AgentCore:
                 for the answer, which arrives as a call of its own
                 (`answer_approval`) — so a caller that will not make that call
                 must say so here, or the turn waits for an answer nobody will
-                send.  False means the request is granted and the call runs,
-                which is the right answer for a channel with nobody behind it
-                (WeChat, a scheduled task, another agent) and for every client
-                that has not been taught to draw a prompt.
+                send.  False follows the no-person rule: the classic branch
+                grants the request and the call runs — the right answer for a
+                channel with nobody behind it (WeChat, a scheduled task,
+                another agent, a subagent's turn, a headless window) — while an
+                unattended org post refuses a local request and names the
+                delegation spelling.  Every client that has not been taught to
+                draw a prompt leaves it False.
             receipt: The caller's own opaque id for this submission.  It is
                 echoed on the `MessageCutIn` event whenever a running turn takes
                 the message, so a caller that can draw one (the window) can tell

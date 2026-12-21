@@ -278,13 +278,15 @@ def opening_messages(
     the config a conversation *starts* from, so a prompt edited since boot
     reaches the next one.
 
-    **A subagent is told its own name, its agent's, and where its work comes
-    from.**  Each follows from what it is: the name in the prompt is the one
-    it answers to (its agent's alone would be a model told it is somebody
-    else), the agent's name is whose subagent it is — and with it the member
-    it answers — and a subagent has no window at all, not a terminal and not
-    a headless one, so what reaches it comes from another member rather than
-    from a person at its own keyboard.
+    **A subagent is told its own name, its agent's, where its work comes
+    from, and that it is unattended.**  Each follows from what it is: the
+    name in the prompt is the one it answers to (its agent's alone would be a
+    model told it is somebody else), the agent's name is whose subagent it is
+    — and with it the member it answers — and a subagent has no window at all,
+    not a terminal and not a headless one, so what reaches it comes from
+    another member rather than from a person at its own keyboard.  Its
+    template states the unattended fact in the same words a headless agent's
+    prompt does, because a subagent is a headless agent attached to its maker.
 
     **It is told which tools carry a reply, not their schema.**  What the
     call takes — `task_response`, `message_type`, the task's id — is what
@@ -310,7 +312,8 @@ def opening_messages(
     that asks something of an agent nobody is running is told so rather than
     served (`slife2.libs.harness.handover`), and a turn that runs here
     anyway is unattended for the same reason.  A subagent is not one of
-    those cases: it is always unattended, so its prompt has no claim to read.
+    those cases: it is always unattended, so its prompt has no claim to read —
+    `subagent.j2` states the fact itself.
     """
     if subagent:
         system = render_system_prompt(

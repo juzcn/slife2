@@ -250,6 +250,54 @@ class Window:
 
 
 @dataclass
+class AgentServer:
+    """A recorder standing in for `slife2-agent`, and the turns it was asked to run.
+
+    One tool, `send_message`, because that is the road a subagent's task answer
+    takes (`handover.to_subagent`): the answer becomes a turn of the subagent's
+    own conversation, and the tool's answer is that turn's final text, which the
+    plugin does not use — only whether the call returned.
+    """
+
+    client: Client | None = None
+    refuse: bool = False
+    turns: list[dict[str, Any]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.mcp: FastMCP = FastMCP("agent")
+
+        @self.mcp.tool
+        async def send_message(
+            agent: str,
+            prompt: str = "",
+            subagent: str = "",
+            channel: str = "",
+            watched: bool = False,
+        ) -> dict[str, Any]:
+            self.turns.append(
+                {
+                    "agent": agent,
+                    "subagent": subagent,
+                    "prompt": prompt,
+                    "channel": channel,
+                    "watched": watched,
+                }
+            )
+            if self.refuse:
+                raise ToolError("the subagent's turn failed")
+            return {"text": f"{agent}/{subagent} did it"}
+
+
+@pytest_asyncio.fixture(loop_scope="function")
+async def agent_server() -> AsyncIterator[AgentServer]:
+    """A recorder for the agent server, connected — the road a subagent's answer takes."""
+    node = AgentServer()
+    async with Client(node.mcp) as client:
+        node.client = client
+        yield node
+
+
+@dataclass
 class Built:
     """A task server, and the two things a test needs to look at it with."""
 
@@ -268,6 +316,7 @@ def build(
     context: Store,
     window: Window | None = None,
     real_window: Client | None = None,
+    agent_server: AgentServer | None = None,
     cabinet: Client | None = None,
     cfg: Config | None = None,
     **task_overrides: Any,
@@ -275,10 +324,12 @@ def build(
     """A task server wired entirely to in-memory peers.
 
     `real_window` is for the one test that needs `slife2-tui` itself rather than
-    a recorder; everything else is handed a `Window`.  `cabinet` is the harness's
-    own peer — a dump writer, and the `[Image:…]` key route — and `cfg` is for a
-    test that needs a section the keyword overrides do not reach (the tool-result
-    bound, the catalogue entries).
+    a recorder; everything else is handed a `Window`.  `agent_server` is the
+    other destination — a subagent's answer becomes a turn of its own
+    conversation through the agent server's `send_message` — and `cabinet` is
+    the harness's own peer — a dump writer, and the `[Image:…]` key route — and
+    `cfg` is for a test that needs a section the keyword overrides do not reach
+    (the tool-result bound, the catalogue entries).
     """
     setup = cfg if cfg is not None else config(**task_overrides)
     backend = FakeBackend(*turns) if turns else FakeBackend()
@@ -289,6 +340,7 @@ def build(
         hub_client=hub,
         cabinet_client=cabinet,
         window_client=real_window or (window.client if window else None),
+        agent_client=agent_server.client if agent_server else None,
         source=lambda: setup,
     )
     return Built(mcp=mcp, backend=backend, window=window)
@@ -382,6 +434,7 @@ async def ask(
     arguments: dict[str, Any] | None = None,
     *,
     home: Path | None = None,
+    subagent: str = "",
 ) -> dict[str, Any]:
     """One call, named the way every server in this system is named.
 
@@ -389,12 +442,14 @@ async def ask(
     (`slife2.libs.plugin.audience`), because a process that serves every agent cannot guess
     whose task a call is for — which is `UNADDRESSED`'s whole subject.  `home` is
     the other half of that identity, and it is what a test about two homes says:
-    the same agent name in two directories is two agents.
+    the same agent name in two directories is two agents.  `subagent` names which
+    of the agent's conversations is calling: a task is the caller's, and the
+    answer comes back to it.
     """
     result = await client.call_tool(
         tool,
         arguments or {},
-        meta=conversation_meta(AGENT, home=str(home) if home else ""),
+        meta=conversation_meta(AGENT, subagent, home=str(home) if home else ""),
     )
     return result.data
 
@@ -435,7 +490,9 @@ async def wait_for_log(caplog: pytest.LogCaptureFixture, needle: str) -> None:
     raise AssertionError(f"{needle!r} was never logged")
 
 
-async def settle(built: Built, name: str = "research") -> dict[str, Any]:
+async def settle(
+    built: Built, name: str = "research", *, subagent: str = ""
+) -> dict[str, Any]:
     """Wait for a task to stop, by asking the plugin — never by sleeping long.
 
     The poll is the test's, which is the one place polling is right: the model is
@@ -460,7 +517,9 @@ async def settle(built: Built, name: str = "research") -> dict[str, Any]:
     deadline = time.monotonic() + 120.0  # timeouts: a test's patience
     async with Client(built.mcp) as client:
         while time.monotonic() < deadline:
-            answer = await ask(client, AGENT_TASK_STATUS, {"name": name})
+            answer = await ask(
+                client, AGENT_TASK_STATUS, {"name": name}, subagent=subagent
+            )
             if answer["status"] != "running":
                 return answer
             await asyncio.sleep(0.01)
@@ -1928,15 +1987,16 @@ def hub_declaring_them(reached: list[str]) -> Client:
 
 
 async def test_a_subagents_task_runs_on_the_subagents_own_conversation(
-    hub: Client, store: Store, window: Window
+    hub: Client, store: Store, window: Window, agent_server: AgentServer
 ) -> None:
     """**The maker is a conversation, not an agent name.**
 
     A subagent that starts a task is asking for a turn of *its* conversation:
     `subagent.j2` with its role, the subagent's context, and the subagent's plan.
-    The answer still reaches the agent's window — a subagent has none of its own
-    — but the turn is the subagent's, which is what the prompt and the restored
-    history are here to prove.
+    The answer comes back to that same conversation as a turn of the subagent's
+    own — through the agent server's `send_message` — and never to the maker's
+    window: the maker did not start the task and would not know what its answer
+    answers.
     """
     a_subagent(role="researcher")
     async with Client(store.client.transport) as writer:  # the same store
@@ -1959,14 +2019,20 @@ async def test_a_subagents_task_runs_on_the_subagents_own_conversation(
             meta=conversation_meta(AGENT, SUBAGENT),
         )
 
-    built = build(text_turn("three"), hub=hub, context=store, window=window)
+    built = build(
+        text_turn("three"),
+        hub=hub,
+        context=store,
+        window=window,
+        agent_server=agent_server,
+    )
     async with Client(built.mcp) as client:
         await client.call_tool(
             AGENT_TASK_START,
             {"name": "research", "description": DESCRIPTION},
             meta=conversation_meta(AGENT, SUBAGENT),
         )
-    await settle(built)
+    await settle(built, subagent=SUBAGENT)
 
     messages = built.messages()
     system = str(messages[0].content)
@@ -1975,8 +2041,64 @@ async def test_a_subagents_task_runs_on_the_subagents_own_conversation(
     assert any(
         "scout settled on three retries" in str(message.content) for message in messages
     ), "the task ran on the subagent's context, not the agent's"
-    # The answer goes to the only window there is: the agent's.
-    assert window.handed[0]["agent"] == AGENT
+    # The answer went back to the subagent's own conversation, not the maker's
+    # window, and the turn it starts there is unattended like every subagent turn.
+    assert window.handed == [], "a subagent's task answer went to the maker's window"
+    assert len(agent_server.turns) == 1
+    delivered = agent_server.turns[0]
+    assert (delivered["agent"], delivered["subagent"]) == (AGENT, SUBAGENT)
+    assert delivered["channel"] == f"{CHANNEL}:research"
+    assert delivered["prompt"].endswith("three")
+    assert delivered["watched"] is False
+    # The task's handle is the caller's too: the subagent lists and sees its
+    # own task, and the maker's conversation does not.
+    async with Client(built.mcp) as client:
+        as_subagent = await ask(client, AGENT_TASK_LIST, subagent=SUBAGENT)
+        as_maker = await ask(client, AGENT_TASK_LIST)
+    assert [row["name"] for row in as_subagent["tasks"]] == ["research"]
+    assert as_maker["tasks"] == []
+
+
+async def test_a_subagent_may_use_a_task_name_its_maker_is_using(
+    hub: Client, store: Store, window: Window, agent_server: AgentServer
+) -> None:
+    """**Whoever calls gets the result — and the handle.**
+
+    A task is keyed by the conversation that started it, so the maker's
+    `research` and a subagent's `research` are two tasks: both can run at once,
+    each answer goes back to its own conversation, and each conversation's list
+    and status see only its own.
+    """
+    a_subagent(role="researcher")
+    built = build(
+        text_turn("done"),
+        text_turn("done"),
+        hub=hub,
+        context=store,
+        window=window,
+        agent_server=agent_server,
+    )
+    await start(built)
+    async with Client(built.mcp) as client:
+        started = await client.call_tool(
+            AGENT_TASK_START,
+            {"name": "research", "description": "subagent work"},
+            meta=conversation_meta(AGENT, SUBAGENT),
+        )
+    assert started.data["status"] == "running", (
+        "the subagent's task name collided with the maker's running task"
+    )
+    await settle(built)
+    await settle(built, subagent=SUBAGENT)
+
+    assert len(window.handed) == 1 and window.handed[0]["agent"] == AGENT
+    assert len(agent_server.turns) == 1
+    assert agent_server.turns[0]["subagent"] == SUBAGENT
+    async with Client(built.mcp) as client:
+        as_maker = await ask(client, AGENT_TASK_LIST)
+        as_subagent = await ask(client, AGENT_TASK_LIST, subagent=SUBAGENT)
+    assert [row["description"] for row in as_maker["tasks"]] == [DESCRIPTION]
+    assert [row["description"] for row in as_subagent["tasks"]] == ["subagent work"]
 
 
 async def test_a_task_has_no_cut_in_and_takes_nothing_from_the_maker(
@@ -2314,7 +2436,7 @@ async def test_an_oversized_result_is_dumped_into_the_makers_cabinet(
 
 
 async def test_a_task_of_a_subagent_that_is_gone_does_not_recreate_the_name(
-    hub: Client, store: Store, window: Window
+    hub: Client, store: Store, window: Window, agent_server: AgentServer
 ) -> None:
     """A name with no record is not a conversation, and a task does not make one.
 
@@ -2322,19 +2444,29 @@ async def test_a_task_of_a_subagent_that_is_gone_does_not_recreate_the_name(
     ran on a removed name would restore a conversation whose store recreates the
     directory without a record, and that blocks the name for `subagent_create`
     and `subagent_remove` for ever.  So the task fails with a message — which is
-    the one thing it can still deliver.
+    addressed to the subagent's own conversation, like every subagent answer,
+    and lands in its maker's window nowhere.
     """
-    built = build(text_turn("never reached"), hub=hub, context=store, window=window)
+    built = build(
+        text_turn("never reached"),
+        hub=hub,
+        context=store,
+        window=window,
+        agent_server=agent_server,
+    )
     async with Client(built.mcp) as client:
         await client.call_tool(
             AGENT_TASK_START,
             {"name": "research", "description": DESCRIPTION},
             meta=conversation_meta(AGENT, SUBAGENT),
         )
-    stopped = await settle(built)
+    stopped = await settle(built, subagent=SUBAGENT)
 
     assert stopped["status"] == "failed"
     assert not subagent_file(AGENT, SUBAGENT).parent.exists(), (
         "the task recreated a record-less subagent directory"
     )
-    assert "no subagent" in window.handed[0]["text"]
+    assert window.handed == [], "a subagent's answer went to the maker's window"
+    assert len(agent_server.turns) == 1
+    assert agent_server.turns[0]["subagent"] == SUBAGENT
+    assert "no subagent" in agent_server.turns[0]["prompt"]
