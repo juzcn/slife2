@@ -457,7 +457,7 @@ cli:
 
 ### 对话与记忆
 
-对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；超过 `context.ceiling` 的选择会从最旧的一端裁掉，`fitted` 说明裁掉了多少轮。
+对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；keep 保留的轮次是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在 `context.ceiling` 之下的余量——被保留的轮次已占满预算时不做 recall，报告里会说明。
 
 一轮超过该预算的 `agent.compact_at`（默认 0.9）时，会用 `_turn_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 

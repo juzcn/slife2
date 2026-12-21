@@ -668,9 +668,10 @@ A conversation does not accumulate an unbounded context. At the first boundary
 of each turn the harness asks the decision model which historical turns to keep
 and which to recall from the log (`keep`/`recall`), then runs the turn on those
 selections plus the turn itself. The model can call `_context_rebuild` itself.
-The budget is the prompt budget (the window minus `max_tokens`); a selection over
-`context.ceiling` is cut from its oldest end, and `fitted` says how many turns
-went.
+The budget is the prompt budget (the window minus `max_tokens`); the kept turns
+are the conversation's in-hand context and run as chosen, and the recall may
+spend what they leave below `context.ceiling` — when they already use it, no
+recall runs and the report says so.
 
 A turn over `agent.compact_at` (default 0.9) of that budget hides what it no
 longer needs from its own view with `_turn_compact`; the answer reports the

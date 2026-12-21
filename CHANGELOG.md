@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The context rebuild no longer cuts the decision's kept turns to fit the token
+  budget: `keep` is the conversation's in-hand context and runs as chosen. The
+  ceiling bounds only what recall may add — its budget is `ceiling × prompt
+  window` minus the kept turns' estimate — and when the kept turns already use
+  it, no recall runs and the report says so (`no recall: the kept turns already
+  use the budget`).
 - A subagent behaves as a headless agent attached to its maker. Its turns are
   unattended like a `--headless` window's, its prompt states that nobody is
   watching, and the result of a task it starts or a background call it makes

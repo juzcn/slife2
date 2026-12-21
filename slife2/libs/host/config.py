@@ -1545,12 +1545,10 @@ class ContextSettings:
     """
 
     #: The fraction of the model's **prompt budget** (`prompt_window` — the
-    #: window minus the completion request) the live context is topped up to,
-    #: and therefore the **one total budget the keep and the recall share**: the
-    #: kept turns are estimated first, and a recall may spend what they leave
-    #: below it.  Keeping less leaves the recall more; a context at the ceiling
-    #: leaves it nothing.  There is no separate per-recall floor — one would give
-    #: the two halves two budgets for one window.
+    #: window minus the completion request) a recall may top the kept turns up
+    #: to.  The kept turns are the conversation's in-hand context and are never
+    #: cut; the recall spends what they leave below the ceiling, and nothing at
+    #: all when they already reach it.
     ceiling: float = 0.8
     #: How many candidates **each leg of the rebuild's recall** retrieves.  The
     #: fused pool is their union — twice this for one question, more for

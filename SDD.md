@@ -1226,11 +1226,12 @@ Rules:
   answers `keep in hand K/M, recalled R/O, final keep F, estimated message
   tokens ~N (P%)`: what the first keep kept of the turns in hand, what the recall
   funnel brought in from the log outside the context before the screen, and the
-  turns the turn finally runs on after the screen. It adds `fitted` when the
-  prompt budget cut the oldest turns, and the `rerank`/`screen` status when
-  those stages could not judge; the compaction reports how many messages left
-  and the view's own `estimated message tokens ~N (P%)`. A selection that cannot
-  be applied is the tool's error.
+  turns the turn finally runs on after the screen. It adds the `rerank`/`screen`
+  status when those stages could not judge, and a note when the kept turns
+  already use the recall's budget (`headroom: none`) so the recall the decision
+  asked for was not run; the compaction reports how many messages left and the
+  view's own `estimated message tokens ~N (P%)`. A selection that cannot be
+  applied is the tool's error.
 - **Kept and recalled turns are joined by id, in time order, never reconciled.**
   `normalise_ids` collapses duplicates to their first position. **The explicit
   clear is `keep.turn_ids: []`** (no action word exists); a non-empty keep-list
@@ -1348,21 +1349,22 @@ The context parameters are in `context:`:
 
 | Key | Meaning |
 |---|---|
-| `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the live context is topped up to. It is a hard bound: a kept selection heavier than it is cut from its oldest end, and a recall spends what the rest leaves below it. |
+| `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
 
-**One budget, and it is the ceiling's.** The kept turns are estimated first; a
-recall spends what they leave below `ceiling`, so keeping less leaves it more
-and a kept context at the ceiling leaves it nothing. There is no separate
-per-recall fraction. **The bound is the prompt's, not the window's**: a provider
-counts the prompt and the requested completion against one window, so a budget
-sized against the full window fills the request past what any call can send — a
-772k selection beside a 384k completion request was a 400 from a 1.05M window.
-**It binds the kept turns too**: a selection heavier than the ceiling is cut from
-its oldest end, and `fitted` says so. `min_similarity` and `rerank_min_score`
+**One budget, and it is the ceiling's.** The kept turns are the conversation's
+in-hand context and stand as the decision chose them — the harness never cuts
+`keep`. They are estimated first; a recall spends what they leave below
+`ceiling`, so keeping less leaves it more and a kept context at the ceiling
+leaves it nothing (the report names `headroom: none` so the agent knows the
+recall was skipped, not empty). There is no separate per-recall fraction. **The
+bound is the prompt's, not the window's**: a provider counts the prompt and the
+requested completion against one window, so a budget sized against the full
+window fills the request past what any call can send — a 772k selection beside
+a 384k completion request was a 400 from a 1.05M window. `min_similarity` and `rerank_min_score`
 are floors whose scale belongs to the model in use (bge-m3 scores unrelated
 same-domain text near 0.5), calibrated per home; the shipped 0.52 and 0.3 are
 those calibrations. **Both are filters, not ranking rules**: they decide whether

@@ -164,10 +164,6 @@ class Rebuilt:
     #: words ride the pair's report, so a person reads the same reason the log
     #: carries.
     decision: str
-    #: How many turns the prompt budget cut from the selection's oldest end, or
-    #: 0.  The harness's edit, named by the report rather than folded into
-    #: `kept`: the window's bound is not a selection the model made.
-    fitted: int = 0
     #: Which no-op the answer was, when nothing changed: `"asked"` (the decision
     #: wants exactly what is in hand), `"recalled"` (a recall ran and found
     #: nothing), `"unknown"` (a keep-list naming no turn in hand) or
@@ -179,6 +175,9 @@ class Rebuilt:
     #: like `rerank`: a screen that fell back to the recalled candidates is a
     #: fact the report names, not one it silently absorbs.
     screen: str = ""
+    #: The recall's headroom status: `"none"` when the kept turns already use
+    #: the recall's budget and no recall was run, otherwise `""`.
+    headroom: str = ""
 
 
 @dataclass(frozen=True)
@@ -430,8 +429,8 @@ def _rebuild_answer(
         outside=rebuilt.outside,
         final_keep=rebuilt.kept + rebuilt.recalled,
         rerank=rebuilt.rerank,
-        fitted=rebuilt.fitted,
         screen=rebuilt.screen,
+        headroom=rebuilt.headroom,
         tokens=tokens,
     )
 
@@ -992,7 +991,6 @@ class TurnRuntime:
         recalled = _count(payload, "recalled")
         keep_in_hand = _count(payload, "keep_in_hand")
         recalled_pool = _count(payload, "recalled_pool")
-        fitted = _count(payload, "fitted")
         rerank = payload.get("rerank")
         if not isinstance(rerank, str):
             raise unreadable(
@@ -1015,6 +1013,11 @@ class TurnRuntime:
             raise unreadable(
                 "the context store", "report the recall screen's status", payload
             )
+        headroom = payload.get("headroom", "")
+        if not isinstance(headroom, str):
+            raise unreadable(
+                "the context store", "report the recall's headroom", payload
+            )
         return Rebuilt(
             messages=rebuilt,
             turn_ids=rebuilt_ids,
@@ -1028,9 +1031,9 @@ class TurnRuntime:
             recalled_pool=recalled_pool,
             rerank=rerank,
             decision=decision,
-            fitted=fitted,
             reason=reason,
             screen=screen,
+            headroom=headroom,
         )
 
     # ── the turn's own compaction ────────────────────────────────────────

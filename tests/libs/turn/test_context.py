@@ -21,7 +21,6 @@ from slife2.libs.turn.context import (
     consistent,
     conversation_text,
     decision_instruction,
-    fit_recent,
     parse_live,
     parse_screen,
     parse_with_reason,
@@ -441,23 +440,6 @@ def test_a_screen_reply_is_a_plain_keep_list() -> None:
     assert parse_screen('{"keep": {"turn_ids": [1]}, "extra": 1}')[0] is None
 
 
-def test_a_selection_over_the_budget_keeps_its_newest_turns() -> None:
-    """**The prompt budget is a hard bound, and recency decides what survives.**
-
-    A kept selection can exceed the budget before any recall runs.  The fit
-    walks from the newest end and stops at the first turn that does not fit, so
-    the result is the newest contiguous run — the same rule `fit_window` uses,
-    from the other end — and the count says what the window cut.
-    """
-    ids = [1, 2, 3, 4]
-    costs = {1: 100, 2: 150, 3: 200, 4: 25}
-
-    assert fit_recent(ids, costs, 300) == ([3, 4], 2)
-    assert fit_recent(ids, costs, 10_000) == (ids, 0), "the whole selection fits"
-    assert fit_recent(ids, costs, 10) == ([], 4), "a newest turn larger than all"
-    assert fit_recent(ids, costs, 0) == ([], 4)
-
-
 def test_a_rerank_status_rides_the_report() -> None:
     """A recall that ran and lost its cross-encoder still says so.
 
@@ -496,6 +478,29 @@ def test_a_screen_status_rides_the_report() -> None:
     assert report == (
         "keep in hand 2/2, recalled 0/10, final keep 2 (screen failed), "
         "estimated message tokens ~1,000 (10.0%)."
+    )
+
+
+def test_a_recall_skipped_for_no_headroom_rides_the_report() -> None:
+    """The kept turns already use the budget, so no recall was run.
+
+    The note keeps `recalled 0/10` from reading as a recall that found nothing:
+    the agent learns that keeping less is what frees budget for a recall.
+    """
+    report = rebuild_report(
+        keep_in_hand=4,
+        in_hand=4,
+        recalled_pool=0,
+        outside=10,
+        final_keep=4,
+        rerank="",
+        headroom="none",
+        tokens="1,000 (10.0%)",
+    )
+
+    assert report == (
+        "keep in hand 4/4, recalled 0/10 (no recall: the kept turns already "
+        "use the budget), final keep 4, estimated message tokens ~1,000 (10.0%)."
     )
 
 

@@ -1213,6 +1213,7 @@ def build_server(
         outside: int,
         rerank: str = "",
         screen: str = "",
+        headroom: str = "",
         reason: str = "",
         keep_in_hand: int | None = None,
         recalled_pool: int = 0,
@@ -1231,10 +1232,10 @@ def build_server(
         `keep_in_hand` is what the first decision kept of them and
         `recalled_pool` what the recall funnel brought in before the screen;
         the same context stands, so `final_keep` is the caller's list.
-        `reason` is `"asked"` or `"recalled"` for the log.  `rerank` and
-        `screen` are the stages' reports when a recall ran and added nothing;
-        the exits that never asked for one leave them empty, because they never
-        needed those stages.
+        `reason` is `"asked"` or `"recalled"` for the log.  `rerank`,
+        `screen` and `headroom` are the stages' reports when a recall was
+        asked for and added nothing; the exits that never asked for one leave
+        them empty, because they never needed those stages.
         """
         return {
             "messages": list(messages),
@@ -1248,10 +1249,8 @@ def build_server(
             "recalled_pool": recalled_pool,
             "rerank": rerank,
             "screen": screen,
+            "headroom": headroom,
             "decision": "",
-            # The no-op answers cut nothing: the fit is the changed path's, and
-            # its count there is the harness's edit.
-            "fitted": 0,
             "reason": reason,
         }
 
@@ -1631,15 +1630,14 @@ def build_server(
             `screen`, `""` when the second keep ran or there was nothing to
             screen, otherwise `"failed"` or `"unreadable"` — the turns kept in
             hand plus the recalled candidates stand, as retrieval returned
-            them —
+            them; `headroom`, `"none"` when the kept turns already use the
+            recall's budget and no recall was run, otherwise `""` — the kept
+            turns are never cut to make room;
             `decision`, always `""`: the key is present so every answer has one
             shape, and a decision that could not answer is a tool error rather
             than a field; `reason`, the no-op exit's word — `asked` (the
             context in hand was already the answer) or `recalled` (the same set
-            was reached through the recall), `""` when something moved; and
-            `fitted`, how many of the selection's oldest
-            turns the prompt budget cut to make it sendable — it is the
-            harness's edit and the report names it.
+            was reached through the recall), `""` when something moved.
         """
         store = await store_of(agent, subagent)
         # **The recall's domain is the whole log outside the context.**  Every
@@ -1661,23 +1659,6 @@ def build_server(
         # boundary, after the turn's message was appended (or mid-turn, after a
         # cut-in); there is no separate prompt to pass.
         usage, _used = decisions.context_usage(context_tokens, prompt_window)
-        # **The budget is the prompt's, and it binds the kept turns too.**  A
-        # selection heavier than the ceiling is cut from its oldest end before
-        # the recall spends anything; a recall alone cannot repair a base that
-        # is already too large.  `0` is "the caller did not say" (a direct RPC
-        # caller): nothing is fitted and nothing is recalled rather than a
-        # context emptied against an unknown budget.
-        budget = (
-            int(prompt_window * current().context.ceiling) if prompt_window > 0 else 0
-        )
-
-        async def fitted(ids: list[int]) -> tuple[list[int], int]:
-            """One selection cut to the prompt budget, oldest end first."""
-            if budget <= 0:
-                return list(ids), 0
-            costs = await off_loop(_cost_of, store, ids)
-            return await off_loop(decisions.fit_recent, ids, costs, budget)
-
         if selection is not None:
             # **The caller's selection** — the model's own call, or the harness
             # carrying the selection the decision model returned.  A refusal is
@@ -1738,31 +1719,25 @@ def build_server(
         # about — there is no turn to refuse — so the id is dropped and the log
         # says so, which is where whoever has to explain a missing turn looks.
         in_hand = {int(turn_id) for turn_id in turn_ids}
-        fitted_out = 0
         recalled: list[int] = []
         rerank = ""
+        headroom = ""
         screened: list[int] | None = None
         screen = ""
         keep_in_hand = len(turn_ids)
         recalled_pool = 0
         if decision.asks_for_nothing:
-            # The ordinary case, and the one this fallback is for: the turns in
-            # hand are the answer.  The one exception is a selection heavier
-            # than the prompt budget — a restore of a list chosen under a wider
-            # window, or one turn that grew past it — and then the window's
-            # bound wins: the oldest turns are cut and the answer says how many.
-            base, fitted_out = await fitted(list(turn_ids))
-            if not fitted_out:
-                logger.info("recall_not_needed reason=context_sufficient")
-                return _in_hand(messages, turn_ids, outside, reason="asked")
-            logger.info("recall_fitted kept=%d dropped=%d", len(base), fitted_out)
+            # The ordinary case: the turns in hand are the answer, and they
+            # stand as the conversation already holds them.
+            logger.info("recall_not_needed reason=context_sufficient")
+            return _in_hand(messages, turn_ids, outside, reason="asked")
         else:
-            first_base = (
+            base = (
                 list(turn_ids)
                 if decision.keep is None
                 else sorted(turn_id for turn_id in decision.keep if turn_id in in_hand)
             )
-            keep_in_hand = len(first_base)
+            keep_in_hand = len(base)
             unknown = (
                 []
                 if decision.keep is None
@@ -1770,7 +1745,7 @@ def build_server(
             )
             if unknown:
                 logger.info("recall_kept_ids_unknown ids=%s", unknown)
-            if decision.keep is not None and decision.keep and not first_base:
+            if decision.keep is not None and decision.keep and not base:
                 # **A keep-list that named nothing in hand did not say "clear".**
                 # Every id was a turn this conversation no longer holds — a
                 # miscopied or hallucinated number — so the intersection is empty
@@ -1780,11 +1755,8 @@ def build_server(
                 # be acted on is the tool's error, named for the agent to correct.
                 logger.info("recall_kept_nothing_known ids=%s", decision.keep)
                 raise ToolError("the keep-list named no turn in hand")
-            base, fitted_out = await fitted(first_base)
-            if fitted_out:
-                logger.info("recall_fitted kept=%d dropped=%d", len(base), fitted_out)
             if decision.recall is not None:
-                recalled, rerank = await _recall_into(
+                recalled, rerank, headroom = await _recall_into(
                     store, decision.recall, base, turn_ids, prompt_window
                 )
                 recalled_pool = len(recalled)
@@ -1801,7 +1773,7 @@ def build_server(
                     )
 
         target = screened if screened is not None else decisions.union(base, recalled)
-        if fitted_out == 0 and target == sorted(in_hand):
+        if target == sorted(in_hand):
             # The decision happens to equal what is in hand even though it was
             # asked for — same set, so the same context, and re-rendering it
             # would only cost a fetch and a write.
@@ -1812,6 +1784,7 @@ def build_server(
                 outside,
                 rerank=rerank,
                 screen=screen,
+                headroom=headroom,
                 reason="recalled" if decision.recall is not None else "asked",
                 keep_in_hand=keep_in_hand,
                 recalled_pool=recalled_pool,
@@ -1881,10 +1854,9 @@ def build_server(
             # the next start.
             await off_loop(store.set_context_turns, target)
         logger.info(
-            "recall_rebuilt turns=%d recalled=%d fitted=%d published=%s",
+            "recall_rebuilt turns=%d recalled=%d published=%s",
             len(target),
             len(set(target) - in_hand),
-            fitted_out,
             publish,
         )
         return {
@@ -1918,13 +1890,12 @@ def build_server(
             # to screen; otherwise why it fell back to the turns kept in hand
             # plus the recalled candidates as retrieval returned them.
             "screen": screen,
+            # The recall's headroom status: `"none"` when the kept turns
+            # already use the recall's budget and no recall was run.
+            "headroom": headroom,
             # There *was* a decision — this path is only reached past the
             # `None` branch — so no failure is owed to the caller.
             "decision": "",
-            # How many turns the prompt budget cut from the selection's oldest
-            # end, or 0.  The harness's edit, named: it is the window's doing,
-            # not a selection the model made.
-            "fitted": fitted_out,
             # A changed answer has no no-op to name; the key is present so the
             # shape is one shape (`_in_hand` carries the exit's name).
             "reason": "",
@@ -1936,15 +1907,18 @@ def build_server(
         base: list[int],
         in_hand: Sequence[int],
         prompt_window: int,
-    ) -> tuple[list[int], str]:
+    ) -> tuple[list[int], str, str]:
         """Run one recall condition, fit it, and report the rerank stage.
 
-        The second half of the answer is the stage's status — `""` when it ran
-        or no question was asked, `"unavailable"` when the provider serves no
-        cross-encoder, `"failed"` when the call raised or could not be mapped
-        back, and `"empty"` when it answered with no scores.  The caller shows
-        it: a recall that kept its fused order is a fact the person watching is
-        owed, not a fallback to swallow.
+        The second half of the answer is the rerank stage's status — `""` when
+        it ran or no question was asked, `"unavailable"` when the provider
+        serves no cross-encoder, `"failed"` when the call raised or could not
+        be mapped back, and `"empty"` when it answered with no scores.  The
+        caller shows it: a recall that kept its fused order is a fact the
+        person watching is owed, not a fallback to swallow.  The third is the
+        recall's headroom status — `"none"` when the kept turns already use the
+        budget, so no recall was run and the agent is told that rather than
+        reading an empty recall as one that found nothing.
 
         **The recall is a funnel, and the floors and the budget decide
         membership.**  The store fuses the legs' pages into a pool that is
@@ -1969,13 +1943,14 @@ def build_server(
         which the store knows.
 
         **One budget, and it is the ceiling's.**  The kept turns are estimated
-        first, and the recall may spend what they leave below
-        `ceiling × prompt_window` — no second fraction of its own.  Keeping less
-        leaves the recall more; a kept context at the ceiling leaves it
-        nothing, so the two halves cannot overfill the prompt budget by
-        construction.  The window minus the completion request is what a
-        provider will accept: sizing against the full window is how a rebuild
-        once produced a request the next call could not send.
+        first — and are never cut: they are the conversation's in-hand context
+        — and the recall may spend what they leave below
+        `ceiling × prompt_window`, with no second fraction of its own.  Keeping
+        less leaves the recall more; a kept context at the ceiling leaves it
+        nothing (`headroom` is `"none"`), so the recall adds nothing rather
+        than overturning the keep.  The window minus the completion request is
+        what a provider will accept: sizing against the full window is how a
+        rebuild once produced a request the next call could not send.
 
         **Every turn in hand is excluded from what is recalled.**  The
         decision model read the whole conversation, so a turn it left out of the
@@ -2031,7 +2006,7 @@ def build_server(
         budget = int(prompt_window * policy.ceiling) - base_cost
         if budget <= 0:
             logger.info("recall_no_headroom base=%d", base_cost)
-            return [], ""
+            return [], "", "none"
 
         # The pool is the ranker's, and it is a configured retrieval width: no
         # count cuts the selection afterwards.  The store applies its own page
@@ -2064,11 +2039,11 @@ def build_server(
             # is dropped and the keep-list runs alone — SDD §5.5's outcome when
             # a rebuild cannot do its job: keep the context it had.
             logger.info("recall_query_has_no_term")
-            return [], ""
+            return [], "", ""
         gated = decisions.gate(ranked, policy.min_similarity)
         order = [turn_id for turn_id, _ in gated]
         if not order:
-            return [], ""
+            return [], "", ""
         # The cross-encoder sees the question, not the whole decision: the
         # sentences are the subject the model wrote (and already carry the
         # person's input when it was read as one), and a keyword-only decision
@@ -2083,14 +2058,14 @@ def build_server(
         if ask:
             order, rerank = await _rerank_into(store, order, ask, policy)
             if not order:
-                return [], rerank
+                return [], rerank, ""
         # **No count cut.**  What passed the floors is what the budget may buy;
         # a count here would make membership depend on a rank order the rebuilt
         # list then discards.  A time-ordered pool is bounded the same way, by
         # the budget, from the end its anchor named.
         costs = await off_loop(_cost_of, store, order)
         fit = decisions.fit_budget if (query or sentences) else decisions.fit_window
-        return fit(order, costs, budget), rerank
+        return fit(order, costs, budget), rerank, ""
 
     async def _rerank_into(
         store: TurnStore, order: list[int], ask: str, policy: ContextSettings

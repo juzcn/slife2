@@ -1236,14 +1236,15 @@ async def test_the_recall_budget_is_the_headroom_below_the_ceiling() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_context_over_the_ceiling_is_fitted_and_the_recall_spends_it() -> None:
-    """**The ceiling is a hard bound, and it binds the kept turns too.**
+async def test_kept_turns_over_the_budget_stand_and_the_recall_is_skipped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """**The ceiling bounds the recall, not the kept turns.**
 
-    A kept turn larger than the whole budget cannot be sent, so it is cut from
-    the selection's oldest end (`fitted`) and the freed budget is what the
-    recall may spend.  The old per-recall fraction could not guarantee this:
-    it only refused to *add* to an over-full context, so the over-full base
-    stayed and the next call was a provider 400.
+    The kept turn is the conversation's in-hand context and is heavier than the
+    whole recall budget; it stands as chosen, and the recall the decision asked
+    for is not run — the answer carries `headroom: "none"` so the agent reads a
+    skipped recall, not one that found nothing.
     """
     config = _config_with_window(1000)
     kept = "trump " + "word " * 1200
@@ -1258,24 +1259,28 @@ async def test_a_context_over_the_ceiling_is_fitted_and_the_recall_spends_it() -
         )
     ) as client:
         await _seed(client, "jack", (kept, "1"), (candidate, "2"))
+        caplog.set_level(logging.INFO, logger=CONTEXT_LOGGER)
         answer = await _rebuild(client, "")
 
-    assert answer.data["changed"] is True
-    assert answer.data["fitted"] == 1, "the kept turn could not fit the budget"
-    assert answer.data["recalled"] == 1, "the recall spent what the fit freed"
-    assert answer.data["turn_ids"] == [2]
+    assert answer.data["turn_ids"] == [1], "the kept turn is not cut"
+    assert answer.data["changed"] is False, "the same context, never rebuilt"
+    assert answer.data["recalled"] == 0
+    assert answer.data["recalled_pool"] == 0
+    assert answer.data["keep_in_hand"] == 1
+    assert answer.data["headroom"] == "none"
+    assert "fitted" not in answer.data
+    assert any(
+        record.getMessage().startswith("recall_no_headroom")
+        for record in caplog.records
+    )
 
 
 @pytest.mark.asyncio
-async def test_a_kept_context_over_the_budget_is_fitted_and_published() -> None:
-    """**A no-op decision still fits a selection that cannot be sent.**
+async def test_a_keep_list_is_never_cut_by_the_budget_and_is_published() -> None:
+    """A kept turn heavier than the ceiling is still kept and still persisted.
 
-    The live failure this rule exists for: a rebuild published a ~772k-token
-    selection beside a 384k completion request, and the turn's first call was a
-    provider 400.  A decision that keeps everything is no longer a no-op when
-    the list is over the prompt budget — the oldest turns are cut, the answer
-    says how many, and the live-context list is the fitted one so the next
-    start replays something a request can carry.
+    The harness does not trim the decision's keep: the in-hand context runs as
+    chosen, and the live-context list keeps it for the next start.
     """
     config = _config_with_window(1000)
 
@@ -1283,7 +1288,7 @@ async def test_a_kept_context_over_the_budget_is_fitted_and_published() -> None:
         build_server(
             config,
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"turn_ids": [1, 2]}, "recall": {}}'),
+            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
         )
     ) as client:
         ids = await _seed(client, "jack", ("word " * 1200, "1"), ("trump " * 10, "2"))
@@ -1293,22 +1298,22 @@ async def test_a_kept_context_over_the_budget_is_fitted_and_published() -> None:
         )
 
     assert answer.data["changed"] is True
-    assert answer.data["fitted"] == 1, "the older turn cannot fit the budget"
-    assert answer.data["turn_ids"] == [ids[1]]
+    assert answer.data["turn_ids"] == [ids[0]], "the heavy kept turn stays"
     assert (answer.data["kept"], answer.data["in_hand"]) == (1, 2)
+    assert answer.data["keep_in_hand"] == 1
     assert answer.data["recalled"] == 0
-    assert restored.data["turn_ids"] == [ids[1]], "the fitted list is what persists"
+    assert "fitted" not in answer.data
+    assert restored.data["turn_ids"] == [ids[0]], "the kept list is what persists"
 
 
 @pytest.mark.asyncio
-async def test_a_keep_list_is_fitted_in_time_order_not_the_models_array_order() -> None:
-    """**The fit's axis is time, whatever order the JSON array came in.**  A
-    keep-list preserved the model's order and `fit_recent` walks from the end
-    assuming time order, so a list written newest-first cut the newest turn and
-    kept the oldest — the opposite of what the ceiling is for."""
+async def test_keeping_every_turn_over_the_budget_is_a_no_op() -> None:
+    """A keep-all over the budget changes nothing; the turns are already held.
+
+    The decision's order in the JSON array does not matter, and no turn falls
+    out to make the selection lighter.
+    """
     config = _config_with_window(1000)
-    # The store is fresh for this test, so the two seeds are turns 1 and 2; the
-    # decision names them newest-first.
     reply = '{"keep": {"turn_ids": [2, 1]}, "recall": {}}'
 
     async with Client(
@@ -1317,9 +1322,13 @@ async def test_a_keep_list_is_fitted_in_time_order_not_the_models_array_order() 
         ids = await _seed(client, "jack", ("word " * 1200, "1"), ("trump " * 10, "2"))
         answer = await _rebuild(client, "", turn_ids=ids, messages=[SYSTEM])
 
-    assert ids == [1, 2]
-    assert answer.data["fitted"] == 1
-    assert answer.data["turn_ids"] == [ids[1]], "the newest turn survives the cut"
+    assert answer.data["changed"] is False
+    assert answer.data["turn_ids"] == ids, "every kept turn stands"
+    assert (answer.data["kept"], answer.data["in_hand"]) == (2, 2)
+    assert answer.data["keep_in_hand"] == 2
+    assert answer.data["recalled"] == 0
+    assert answer.data["headroom"] == ""
+    assert "fitted" not in answer.data
 
 
 @pytest.mark.asyncio

@@ -883,36 +883,6 @@ def fit_window(
     return sorted(kept)
 
 
-def fit_recent(
-    ids: Sequence[int], costs: Mapping[int, int], budget: int
-) -> tuple[list[int], int]:
-    """The newest run of a time-ordered selection that fits, and what fell out.
-
-    **The window is a hard bound, so recency decides what survives it.**  A
-    selection can exceed the prompt budget before any recall runs: a restore
-    of a list chosen under another model's window, or one turn that grew past
-    it.  The list is time-ordered and the newest turns are the ones the work
-    still depends on, so the fit walks from the end and stops at the first
-    turn that does not fit — the contiguous rule `fit_window` applies from the
-    other end, for the same reason.  A single newest turn larger than the whole
-    budget keeps nothing; the turn running is carried separately, and the turn
-    still runs.
-
-    The count is returned so the report can say the harness dropped those
-    turns: the fit is the window's doing, not a selection the model made.
-    """
-    kept: list[int] = []
-    spent = 0
-    for turn_id in reversed(ids):
-        cost = costs.get(turn_id, 0)
-        if spent + cost > budget:
-            break
-        kept.append(turn_id)
-        spent += cost
-    kept.reverse()
-    return kept, len(ids) - len(kept)
-
-
 def _format_moment(value: str) -> str:
     """An ISO timestamp as `YYYY-MM-DD HH:MM`; anything else, unchanged.
 
@@ -1055,8 +1025,8 @@ def rebuild_report(
     final_keep: int,
     rerank: str,
     tokens: str,
-    fitted: int = 0,
     screen: str = "",
+    headroom: str = "",
 ) -> str:
     """What `_context_rebuild` answers on success, in one line.
 
@@ -1083,20 +1053,22 @@ def rebuild_report(
     other tool's error and can call again.  The report is only what a rebuild
     that ran produced.
 
-    **`fitted` is the harness's, and named.**  A selection heavier than the
-    prompt budget is cut from its oldest end to fit, and the count says so:
-    otherwise a `keep in hand K/M` smaller than the decision's keep-list would
-    read as the model's own choice.  `rerank` non-empty means the recall ran
-    but lost its cross-encoder; the fused order stands, and the note says so.
-    `screen` non-empty means the second keep could not judge; the recalled
-    candidates stand as retrieval returned them, and the note says so.
+    `rerank` non-empty means the recall ran but lost its cross-encoder; the
+    fused order stands, and the note says so.  `screen` non-empty means the
+    second keep could not judge; the recalled candidates stand as retrieval
+    returned them, and the note says so.  **`headroom` non-empty means the kept
+    turns already use the recall's budget**: no recall was run, and the note
+    says so, so a recall the decision asked for is not read as one that found
+    nothing.
     """
-    fit = f" ({fitted} dropped to fit the window)" if fitted else ""
     rerank_note = f" (rerank {rerank})" if rerank else ""
     screen_note = f" (screen {screen})" if screen else ""
+    headroom_note = (
+        " (no recall: the kept turns already use the budget)" if headroom else ""
+    )
     return (
-        f"keep in hand {keep_in_hand}/{in_hand}{fit}, "
-        f"recalled {recalled_pool}/{outside}{rerank_note}, "
+        f"keep in hand {keep_in_hand}/{in_hand}, "
+        f"recalled {recalled_pool}/{outside}{headroom_note}{rerank_note}, "
         f"final keep {final_keep}{screen_note}, "
         f"estimated message tokens ~{tokens}."
     )
