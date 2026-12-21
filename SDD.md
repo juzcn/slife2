@@ -1374,7 +1374,10 @@ a candidate stays, and the reranker's order is used only where the token budget
 cuts. On the live log an unrelated query still passed `min_similarity` with
 three neighbours at 0.52–0.54, and the reranker scored them 0.002–0.036 — below
 the shipped 0.3 — which is the floor doing the work the cosine gate could not. A
-provider with no `rerank_model` omits the rerank stage.
+provider with no `rerank_model` omits the rerank stage. **A turn the budget
+cannot hold is out of the rebuild's reach**: keep runs as chosen and an
+over-window kept turn is a provider 400, while recall never adds a candidate
+larger than the budget and names it `over_budget` for `turn_read` (§14.1).
 
 A missing store fails the turn, like any missing plugin. A decision-model
 provider error or unreadable answer does not. There is no switch to turn the
@@ -3467,8 +3470,20 @@ both lanes pass before a change is done (Appendix A, invariant 13).
 ### 14.1 Open issues
 
 The 2026-11-17 audit and the 2026-12-06 review are closed: every finding from
-both was fixed, with a test that fails without the fix. No open issues are
-recorded.
+both was fixed, with a test that fails without the fix.
+
+- **A turn larger than the prompt budget cannot be kept or recalled.** The
+  turn is the atomic unit of keep and recall and is rebuilt whole from its
+  stored row, while `_turn_compact` is a transient view: a long turn that
+  stayed under the window in flight by compacting comes back at its full row
+  size at the next boundary (with thinking replayed, the 2026-12-21 turn 389
+  estimates 640,698 tokens against a 606,784 prompt window). Kept, it is sent
+  as chosen and the provider answers 400; the recall's budget cannot hold it,
+  so `fit_budget` skips it and the report names it `over_budget`. There is no
+  turn-level fix: the agent reaches such a turn only through
+  `turn_read`/`turn_search`. Solving it needs a message-level compaction that
+  survives a turn, or a partial-turn recall — a design change, not a budget
+  tweak.
 
 ### 14.2 Deferred capabilities
 
