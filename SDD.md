@@ -1227,11 +1227,13 @@ Rules:
   tokens ~N (P%)`: what the first keep kept of the turns in hand, what the recall
   funnel brought in from the log outside the context before the screen, and the
   turns the turn finally runs on after the screen. It adds the `rerank`/`screen`
-  status when those stages could not judge, and a note when the kept turns
-  already use the recall's budget (`headroom: none`) so the recall the decision
-  asked for was not run; the compaction reports how many messages left and the
-  view's own `estimated message tokens ~N (P%)`. A selection that cannot be
-  applied is the tool's error.
+  status when those stages could not judge, a note when the kept turns already
+  use the recall's budget (`headroom: none`) so the recall the decision asked
+  for was not run, and the ids of candidates the recall found but the budget
+  could not add (`over_budget`) so the agent can `turn_read` them; the
+  compaction reports how many messages left and the view's own `estimated
+  message tokens ~N (P%)`. A selection that cannot be applied is the tool's
+  error.
 - **Kept and recalled turns are joined by id, in time order, never reconciled.**
   `normalise_ids` collapses duplicates to their first position. **The explicit
   clear is `keep.turn_ids: []`** (no action word exists); a non-empty keep-list

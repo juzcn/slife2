@@ -1027,6 +1027,7 @@ def rebuild_report(
     tokens: str,
     screen: str = "",
     headroom: str = "",
+    over_budget: Sequence[int] = (),
 ) -> str:
     """What `_context_rebuild` answers on success, in one line.
 
@@ -1059,16 +1060,26 @@ def rebuild_report(
     returned them, and the note says so.  **`headroom` non-empty means the kept
     turns already use the recall's budget**: no recall was run, and the note
     says so, so a recall the decision asked for is not read as one that found
-    nothing.
+    nothing.  **`over_budget` names the candidates the recall found but the
+    budget could not add**: they are listed by id so the agent can `turn_read`
+    them instead of never learning they exist.
     """
     rerank_note = f" (rerank {rerank})" if rerank else ""
     screen_note = f" (screen {screen})" if screen else ""
     headroom_note = (
         " (no recall: the kept turns already use the budget)" if headroom else ""
     )
+    over_note = (
+        f" ({len(over_budget)} over the budget, not recalled: "
+        f"{', '.join(str(turn_id) for turn_id in over_budget)}; "
+        "read with turn_read)"
+        if over_budget
+        else ""
+    )
     return (
         f"keep in hand {keep_in_hand}/{in_hand}, "
-        f"recalled {recalled_pool}/{outside}{headroom_note}{rerank_note}, "
+        f"recalled {recalled_pool}/{outside}"
+        f"{headroom_note}{rerank_note}{over_note}, "
         f"final keep {final_keep}{screen_note}, "
         f"estimated message tokens ~{tokens}."
     )

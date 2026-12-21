@@ -1236,6 +1236,37 @@ async def test_the_recall_budget_is_the_headroom_below_the_ceiling() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_candidate_the_budget_cannot_fit_is_named_for_turn_read() -> None:
+    """**The budget's cut is reported, not silent.**
+
+    The recall finds a candidate that passes the floors, but the kept turn
+    leaves less headroom than it costs.  It is not added — the keep is never
+    cut for it — and the answer names it in `over_budget` so the report can
+    point the agent at `turn_read`.
+    """
+    config = _config_with_window(1000)
+    kept = "trump " + "word " * 480
+    candidate = "trump " + "word " * 250
+
+    async with Client(
+        build_server(
+            config,
+            embedder=EMBEDDER,
+            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump"}}'),
+            screen=Screen(),
+        )
+    ) as client:
+        await _seed(client, "jack", (kept, "1"), (candidate, "2"))
+        answer = await _rebuild(client, "")
+
+    assert answer.data["turn_ids"] == [1], "the keep is not cut to fit the recall"
+    assert answer.data["recalled"] == 0
+    assert answer.data["recalled_pool"] == 0
+    assert answer.data["headroom"] == ""
+    assert answer.data["over_budget"] == [2]
+
+
+@pytest.mark.asyncio
 async def test_kept_turns_over_the_budget_stand_and_the_recall_is_skipped(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

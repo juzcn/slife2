@@ -1214,6 +1214,7 @@ def build_server(
         rerank: str = "",
         screen: str = "",
         headroom: str = "",
+        over_budget: Sequence[int] = (),
         reason: str = "",
         keep_in_hand: int | None = None,
         recalled_pool: int = 0,
@@ -1233,9 +1234,9 @@ def build_server(
         `recalled_pool` what the recall funnel brought in before the screen;
         the same context stands, so `final_keep` is the caller's list.
         `reason` is `"asked"` or `"recalled"` for the log.  `rerank`,
-        `screen` and `headroom` are the stages' reports when a recall was
-        asked for and added nothing; the exits that never asked for one leave
-        them empty, because they never needed those stages.
+        `screen`, `headroom` and `over_budget` are the stages' reports when a
+        recall was asked for and added nothing; the exits that never asked for
+        one leave them empty, because they never needed those stages.
         """
         return {
             "messages": list(messages),
@@ -1250,6 +1251,7 @@ def build_server(
             "rerank": rerank,
             "screen": screen,
             "headroom": headroom,
+            "over_budget": list(over_budget),
             "decision": "",
             "reason": reason,
         }
@@ -1632,7 +1634,9 @@ def build_server(
             hand plus the recalled candidates stand, as retrieval returned
             them; `headroom`, `"none"` when the kept turns already use the
             recall's budget and no recall was run, otherwise `""` — the kept
-            turns are never cut to make room;
+            turns are never cut to make room; `over_budget`, the ids the recall
+            found but the budget could not add (so the agent can `turn_read`
+            them);
             `decision`, always `""`: the key is present so every answer has one
             shape, and a decision that could not answer is a tool error rather
             than a field; `reason`, the no-op exit's word — `asked` (the
@@ -1722,6 +1726,7 @@ def build_server(
         recalled: list[int] = []
         rerank = ""
         headroom = ""
+        over_budget: list[int] = []
         screened: list[int] | None = None
         screen = ""
         keep_in_hand = len(turn_ids)
@@ -1756,7 +1761,7 @@ def build_server(
                 logger.info("recall_kept_nothing_known ids=%s", decision.keep)
                 raise ToolError("the keep-list named no turn in hand")
             if decision.recall is not None:
-                recalled, rerank, headroom = await _recall_into(
+                recalled, rerank, headroom, over_budget = await _recall_into(
                     store, decision.recall, base, turn_ids, prompt_window
                 )
                 recalled_pool = len(recalled)
@@ -1785,6 +1790,7 @@ def build_server(
                 rerank=rerank,
                 screen=screen,
                 headroom=headroom,
+                over_budget=over_budget,
                 reason="recalled" if decision.recall is not None else "asked",
                 keep_in_hand=keep_in_hand,
                 recalled_pool=recalled_pool,
@@ -1893,6 +1899,9 @@ def build_server(
             # The recall's headroom status: `"none"` when the kept turns
             # already use the recall's budget and no recall was run.
             "headroom": headroom,
+            # The candidates the recall found but the budget could not add:
+            # named so the agent can `turn_read` them.
+            "over_budget": over_budget,
             # There *was* a decision — this path is only reached past the
             # `None` branch — so no failure is owed to the caller.
             "decision": "",
@@ -1907,7 +1916,7 @@ def build_server(
         base: list[int],
         in_hand: Sequence[int],
         prompt_window: int,
-    ) -> tuple[list[int], str, str]:
+    ) -> tuple[list[int], str, str, list[int]]:
         """Run one recall condition, fit it, and report the rerank stage.
 
         The second half of the answer is the rerank stage's status — `""` when
@@ -1918,7 +1927,9 @@ def build_server(
         person watching is owed, not a fallback to swallow.  The third is the
         recall's headroom status — `"none"` when the kept turns already use the
         budget, so no recall was run and the agent is told that rather than
-        reading an empty recall as one that found nothing.
+        reading an empty recall as one that found nothing.  The fourth names
+        the candidates the funnel found but the budget could not add, so the
+        report can point the agent at `turn_read` for them.
 
         **The recall is a funnel, and the floors and the budget decide
         membership.**  The store fuses the legs' pages into a pool that is
@@ -2006,7 +2017,7 @@ def build_server(
         budget = int(prompt_window * policy.ceiling) - base_cost
         if budget <= 0:
             logger.info("recall_no_headroom base=%d", base_cost)
-            return [], "", "none"
+            return [], "", "none", []
 
         # The pool is the ranker's, and it is a configured retrieval width: no
         # count cuts the selection afterwards.  The store applies its own page
@@ -2039,11 +2050,11 @@ def build_server(
             # is dropped and the keep-list runs alone — SDD §5.5's outcome when
             # a rebuild cannot do its job: keep the context it had.
             logger.info("recall_query_has_no_term")
-            return [], "", ""
+            return [], "", "", []
         gated = decisions.gate(ranked, policy.min_similarity)
         order = [turn_id for turn_id, _ in gated]
         if not order:
-            return [], "", ""
+            return [], "", "", []
         # The cross-encoder sees the question, not the whole decision: the
         # sentences are the subject the model wrote (and already carry the
         # person's input when it was read as one), and a keyword-only decision
@@ -2058,14 +2069,19 @@ def build_server(
         if ask:
             order, rerank = await _rerank_into(store, order, ask, policy)
             if not order:
-                return [], rerank, ""
+                return [], rerank, "", []
         # **No count cut.**  What passed the floors is what the budget may buy;
         # a count here would make membership depend on a rank order the rebuilt
         # list then discards.  A time-ordered pool is bounded the same way, by
         # the budget, from the end its anchor named.
         costs = await off_loop(_cost_of, store, order)
         fit = decisions.fit_budget if (query or sentences) else decisions.fit_window
-        return fit(order, costs, budget), rerank, ""
+        kept = fit(order, costs, budget)
+        kept_set = set(kept)
+        over_budget = [turn_id for turn_id in order if turn_id not in kept_set]
+        if over_budget:
+            logger.info("recall_over_budget ids=%s", over_budget)
+        return kept, rerank, "", over_budget
 
     async def _rerank_into(
         store: TurnStore, order: list[int], ask: str, policy: ContextSettings

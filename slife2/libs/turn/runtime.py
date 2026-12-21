@@ -178,6 +178,9 @@ class Rebuilt:
     #: The recall's headroom status: `"none"` when the kept turns already use
     #: the recall's budget and no recall was run, otherwise `""`.
     headroom: str = ""
+    #: The turns the recall found but the budget could not add, in the order
+    #: the recall ranked them; the report names them for `turn_read`.
+    over_budget: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -431,6 +434,7 @@ def _rebuild_answer(
         rerank=rebuilt.rerank,
         screen=rebuilt.screen,
         headroom=rebuilt.headroom,
+        over_budget=rebuilt.over_budget,
         tokens=tokens,
     )
 
@@ -1018,6 +1022,14 @@ class TurnRuntime:
             raise unreadable(
                 "the context store", "report the recall's headroom", payload
             )
+        over_budget = payload.get("over_budget", [])
+        if not isinstance(over_budget, list) or any(
+            isinstance(value, bool) or not isinstance(value, int)
+            for value in over_budget
+        ):
+            raise unreadable(
+                "the context store", "report the turns over the budget", payload
+            )
         return Rebuilt(
             messages=rebuilt,
             turn_ids=rebuilt_ids,
@@ -1034,6 +1046,7 @@ class TurnRuntime:
             reason=reason,
             screen=screen,
             headroom=headroom,
+            over_budget=tuple(over_budget),
         )
 
     # ── the turn's own compaction ────────────────────────────────────────

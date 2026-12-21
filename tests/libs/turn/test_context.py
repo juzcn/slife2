@@ -504,6 +504,30 @@ def test_a_recall_skipped_for_no_headroom_rides_the_report() -> None:
     )
 
 
+def test_turns_the_recall_budget_dropped_are_named_for_turn_read() -> None:
+    """The report names the candidates the budget could not add.
+
+    Otherwise the agent reads an empty recall and never learns the turn exists;
+    the ids let it `turn_read` them instead.
+    """
+    report = rebuild_report(
+        keep_in_hand=2,
+        in_hand=2,
+        recalled_pool=2,
+        outside=10,
+        final_keep=4,
+        rerank="",
+        over_budget=(389, 401),
+        tokens="1,000 (10.0%)",
+    )
+
+    assert report == (
+        "keep in hand 2/2, recalled 2/10 (2 over the budget, not recalled: "
+        "389, 401; read with turn_read), final keep 4, "
+        "estimated message tokens ~1,000 (10.0%)."
+    )
+
+
 def test_the_report_is_the_three_counts() -> None:
     """Keep in hand, recalled pool, final keep, and the estimate.
 

@@ -15,7 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   ceiling bounds only what recall may add — its budget is `ceiling × prompt
   window` minus the kept turns' estimate — and when the kept turns already use
   it, no recall runs and the report says so (`no recall: the kept turns already
-  use the budget`).
+  use the budget`). Recall candidates the remaining budget could not fit are
+  named in the report by turn id (`over budget, not recalled`), so the agent
+  knows they exist and can `turn_read` them.
 - A subagent behaves as a headless agent attached to its maker. Its turns are
   unattended like a `--headless` window's, its prompt states that nobody is
   watching, and the result of a task it starts or a background call it makes
