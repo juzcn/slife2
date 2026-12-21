@@ -52,6 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `keep.turn_ids: []` is not an example to copy), and the live selector's view
   drops past decision pairs. The agent's own conversation and record keep their
   tool pairs unchanged.
+- The anthropic-messages adapter replays the model's own thinking back to it
+  when the gateway signs no thinking block (bailian's Anthropic-compatible
+  endpoint): a message with readable `thinking` and no opaque reasoning payload
+  goes back as an unsigned `thinking` block while thinking is asked for, so a
+  tool loop's next call sees the reasoning it already produced instead of
+  re-thinking from content and tool pairs. Signed blocks stay bound to the
+  model that produced them.
 
 ## [0.7.0] - 2026-12-19
 
