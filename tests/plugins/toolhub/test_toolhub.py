@@ -129,6 +129,7 @@ def hub_for(
     threshold: int | None = None,
     load_fake_tools: bool = True,
     autoload: tuple[str, ...] = (),
+    required_autoload: bool = True,
     **kwargs: Any,
 ) -> FastMCP:
     """A hub over in-db servers, keyed by entry name.
@@ -193,7 +194,13 @@ def hub_for(
         config,
         tool_load=ToolLoadSettings(
             threshold=threshold if threshold is not None else base.tool_load.threshold,
-            autoload=(*base.tool_load.autoload, *fake, *autoload),
+            autoload=(
+                (
+                    *(base.tool_load.autoload if required_autoload else ()),
+                    *fake,
+                    *autoload,
+                )
+            ),
         ),
     )
     wired = plugin_transports(config, connected, kwargs.get("client_factory"))
@@ -631,7 +638,11 @@ async def test_tool_load_is_the_same_verdict_as_func_tool_load() -> None:
         loaded = await hub.call_tool("tool_load", {"name": "turn_search"})
         listed = await hub.call_tool("list_tools", {})
 
-    assert loaded.data == {"loaded": ["turn_search"], "refused": []}
+    assert loaded.data == {
+        "loaded": ["turn_search"],
+        "refused": [],
+        "unloaded": [],
+    }
     assert "turn_search" in {tool["name"] for tool in listed.data["tools"]}
 
 
@@ -655,7 +666,7 @@ async def test_tool_load_refuses_a_document_family_like_the_model_s_load(
 async def test_a_local_tool_is_served_by_the_hub_itself() -> None:
     """The set-level tools, and why they are the ones that stayed.
 
-    `tool_search`, `tool_list`, `func_tool_load` and `_func_tool_unload` are
+    `tool_search`, `tool_list`, `func_tool_load` and `func_tool_unload` are
     questions about the *whole* catalogue — what exists, what the model is
     holding, what the budget takes back — so the process that owns the set
     answers them and no plugin can.  Their names carry no server because there
@@ -672,7 +683,7 @@ async def test_a_local_tool_is_served_by_the_hub_itself() -> None:
         "tool_search",
         "tool_list",
         "func_tool_load",
-        "_func_tool_unload",
+        "func_tool_unload",
     }
     search = next(one for one in listed.data["tools"] if one["name"] == "tool_search")
     assert search["tool"] == "tool_search"
@@ -1413,25 +1424,16 @@ async def test_a_servers_tools_are_on_demand_until_they_are_loaded() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_budget_spares_the_tool_the_model_called(
+async def test_a_load_past_the_cap_evicts_the_least_recently_used_tool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Recency is a *call*, and the hub is where it is learned.
+    """Recency is a *call*, and loading past the cap evicts the oldest.
 
-    **No notification from the loop is involved, and none is needed.**  A model's
-    tool call has one path — the hub's `call_tool`, which is the process that
-    reaches the far end — so the stamp is written beside the call it just
-    routed, and it is written *before* the answer goes back: the harness trims
-    the list at the turn boundary, and a stamp that could land after it would
-    cost the model the tool it had spent the turn using.
-
-    All three tools are loaded in one call, so they share a `last_loaded` — the
-    clock is second-precision on purpose.  What separates them afterwards is
-    what the model *did* with them: `fake__echo` was called and worked,
-    `fake__boom` was called and refused, `fake__read_file` was never touched.  A
-    refusal counts, because a model reaching for a tool is the evidence the
-    budget decides on; and ordering by the load alone would take them in name
-    order instead, which is the bug this whole arrangement exists to fix.
+    The cap is two.  `fake__echo` is loaded, then called; `fake__boom` is loaded
+    after it and never called; loading `fake__read_file` takes the list to
+    three, so the budget evicts one — `fake__boom`, whose newest stamp is its
+    load, while `fake__echo`'s call is newer.  The answer of the load that
+    crossed the cap names what went.
     """
     when = "2026-01-01T00:00:00+00:00"
     monkeypatch.setattr("slife2.libs.store.catalogue.now", lambda: when)
@@ -1440,34 +1442,32 @@ async def test_the_budget_spares_the_tool_the_model_called(
         hub_for(
             connected={"fake": lambda settings: upstream_server()},
             entries={"fake": entry},
-            threshold=1,
+            threshold=2,
             load_fake_tools=False,
+            required_autoload=False,
         )
     ) as hub:
         # The upstream has to have answered before a name of its can be loaded:
         # `list_tools` is the ask that starts the connect and gives it a moment.
         await hub.call_tool("list_tools", {})
 
-        loaded = await call(
-            hub,
-            "func_tool_load",
-            {"names": ["fake__boom", "fake__echo", "fake__read_file"]},
-        )
-        assert loaded["ok"] is True, loaded["text"]
-
+        when = "2026-01-01T00:00:00+00:00"
+        assert (await call(hub, "func_tool_load", {"names": ["fake__echo"]}))["ok"]
         when = "2026-01-02T00:00:00+00:00"
-        assert (await call(hub, "fake__echo", {"text": "hi"}))["ok"] is True
+        assert (await call(hub, "func_tool_load", {"names": ["fake__boom"]}))["ok"]
         when = "2026-01-03T00:00:00+00:00"
-        assert (await call(hub, "fake__boom"))["ok"] is False, "refused, and counted"
-
+        assert (await call(hub, "fake__echo", {"text": "hi"}))["ok"] is True
         when = "2026-01-04T00:00:00+00:00"
-        trimmed = await hub.call_tool("_func_tool_unload", {})
+        loaded = await call(hub, "func_tool_load", {"names": ["fake__read_file"]})
+        listed = await hub.call_tool("list_tools", {})
 
-    assert trimmed.data["unloaded"] == [
-        "fake__read_file",
-        "fake__echo",
-        "fake__boom",
-    ], "least recently called first, and the never-called one before both"
+    assert loaded["ok"] is True, loaded["text"]
+    answer = json.loads(loaded["text"])
+    assert answer["unloaded"] == ["fake__boom"], (
+        "the tool neither called nor loaded most recently went"
+    )
+    assert "fake__boom" not in names(listed.data)
+    assert {"fake__echo", "fake__read_file"} <= names(listed.data)
 
 
 @pytest.mark.asyncio
@@ -1528,14 +1528,12 @@ async def test_a_name_that_does_not_exist_is_not_a_tool_the_system_needs() -> No
     about a tool it invented was told the process protects it.
     """
     async with Client(hub_for()) as hub:
-        answer = await hub.call_tool(
-            "_func_tool_unload", {"names": ["nothing__at_all"]}
-        )
+        answer = await call(hub, "func_tool_unload", {"names": ["nothing__at_all"]})
 
-    assert answer.data["unknown"] == ["nothing__at_all"]
-    assert answer.data["refused"] == []
-    assert "no tool has that name" not in answer.data["text"], "no prose at all"
-    assert json.loads(answer.data["text"])["unknown"] == ["nothing__at_all"]
+    found = json.loads(answer["text"])
+    assert found["unknown"] == ["nothing__at_all"]
+    assert found["refused"] == []
+    assert "no tool has that name" not in answer["text"], "no prose at all"
 
 
 @pytest.mark.asyncio
@@ -1811,7 +1809,7 @@ async def test_tool_list_pages_the_catalogue_and_names_each_row() -> None:
         "tool_search",
         "tool_list",
         "func_tool_load",
-        "_func_tool_unload",
+        "func_tool_unload",
     }, "the hub's own tools are rows too"
 
     one_source = json.loads(source["text"])
@@ -2410,17 +2408,12 @@ async def test_servers_does_not_count_a_dead_servers_tools_as_held() -> None:
 
 @pytest.mark.asyncio
 async def test_the_harness_trims_the_list_and_says_what_it_took() -> None:
-    """`_func_tool_unload`, the trim's two ways to be called.
+    """`func_tool_unload`, the model's two ways to take tools out.
 
-    **The answer names what went**, and that is the reason the trim is a call at
-    a turn boundary rather than a rule inside the gate: the agent server is the
-    party that has to know what the model just lost, and — because the trim is
-    written into the conversation as a tool pair — so is the model.  It is in
-    the model's list for that second reason, the one `_`-prefixed name that is,
-    and the names in `tool_load.autoload` are refused rather than obeyed.
-
-    The budget itself is the store's (`tests/libs/store/test_toolsdb.py` has the
-    counting); what this checks is the hop and the two ways to call it.
+    **The answer names what went**, and the names in `tool_load.autoload` are
+    refused rather than obeyed.  The budget itself is the store's
+    (`tests/libs/store/test_toolsdb.py` has the counting); what this checks is
+    the hop and the two ways to call it.
     """
     config = replace(
         default_config(),
@@ -2435,40 +2428,41 @@ async def test_the_harness_trims_the_list_and_says_what_it_took() -> None:
     )
     async with Client(hub) as client:
         listed = await client.call_tool("list_tools", {})
-        # The one `_` name a model sees, and the only way to trim its own list.
-        assert "_func_tool_unload" in names(listed.data)
+        assert "func_tool_unload" in names(listed.data)
 
         await call(client, "func_tool_load", {"names": ["fake__echo", "fake__boom"]})
-        named = await client.call_tool("_func_tool_unload", {"names": ["fake__echo"]})
+        named = await call(client, "func_tool_unload", {"names": ["fake__echo"]})
         after = await client.call_tool("list_tools", {})
 
-        # No names means "enforce the budget", and at a hundred there is nothing
-        # to do — which is an answer, not a silence.
-        idle = await client.call_tool("_func_tool_unload", {})
-        refused = await client.call_tool(
-            "_func_tool_unload", {"names": ["tool_search"]}
-        )
+        # No names is refused: loading past the cap is what enforces the budget.
+        idle = await call(client, "func_tool_unload", {})
+        refused = await call(client, "func_tool_unload", {"names": ["tool_search"]})
 
-    assert named.data["unloaded"] == ["fake__echo"]
-    assert "fake__echo" in named.data["text"], "the caller reads the name off this"
-    assert json.loads(named.data["text"])["unloaded"] == ["fake__echo"], "as JSON"
+    found = json.loads(named["text"])
+    assert found["unloaded"] == ["fake__echo"]
+    assert "fake__echo" in named["text"], "the caller reads the name off this"
     assert "fake__echo" not in names(after.data)
     assert "fake__boom" in names(after.data), "only what was named"
 
-    assert idle.data["unloaded"] == []
-    assert set(idle.data["text"]) and "unloaded" in idle.data["text"], (
-        "said, not silent"
-    )
+    assert idle["ok"] is False
+    assert "needs at least one tool name" in idle["text"]
 
-    assert refused.data["refused"] == ["tool_search"]
-    assert refused.data["unloaded"] == []
+    assert json.loads(refused["text"])["refused"] == ["tool_search"]
+    assert json.loads(refused["text"])["unloaded"] == []
+
+    parameters = next(
+        tool["parameters"]
+        for tool in listed.data["tools"]
+        if tool["name"] == "func_tool_unload"
+    )
+    assert parameters["required"] == ["names"]
 
 
 @pytest.mark.asyncio
 async def test_unloading_a_document_row_is_not_a_refusal() -> None:
     """**A playbook or a command is not a tool the system protects.**
 
-    `_func_tool_unload` matched `unloaded`/`already`/`unknown` and sent
+    `func_tool_unload` matched `unloaded`/`already`/`unknown` and sent
     everything else to the `refused` arm — and `set_load` answers
     `no_load_state` for the two document categories, which are rows that never
     had a load state to take away.  The model was told "refused (the system
@@ -2479,13 +2473,14 @@ async def test_unloading_a_document_row_is_not_a_refusal() -> None:
     hub = hub_with_documents({"yt-dlp": {"command": "yt-dlp", "description": "d"}})
     async with Client(hub) as client:
         # A search is what asks every family to declare, so it is also what puts
-        # the row in the catalogue this then trims.
+        # the row in the catalogue this then unloads.
         await call(client, "tool_search", {"keywords": ["yt-dlp"], "sentences": []})
-        answer = await client.call_tool("_func_tool_unload", {"names": ["cli:yt-dlp"]})
+        answer = await call(client, "func_tool_unload", {"names": ["cli:yt-dlp"]})
 
-    assert answer.data["refused"] == [], "nothing was told a lie"
-    assert answer.data["no_load_state"] == ["cli:yt-dlp"]
-    assert "not a tool to unload" not in answer.data["text"], "no prose to parse"
+    found = json.loads(answer["text"])
+    assert found["refused"] == [], "nothing was told a lie"
+    assert found["no_load_state"] == ["cli:yt-dlp"]
+    assert "not a tool to unload" not in answer["text"], "no prose to parse"
 
 
 @pytest.mark.asyncio
@@ -2521,8 +2516,9 @@ async def test_the_four_trim_outcomes_are_four_different_words() -> None:
         # list, and `fake__boom` is loaded by hand so that one name still moves.
         await client.call_tool("list_tools", {})
         await call(client, "func_tool_load", {"names": ["fake__boom"]})
-        answer = await client.call_tool(
-            "_func_tool_unload",
+        answer = await call(
+            client,
+            "func_tool_unload",
             {
                 "names": [
                     "fake__echo",
@@ -2534,12 +2530,11 @@ async def test_the_four_trim_outcomes_are_four_different_words() -> None:
             },
         )
 
-    assert answer.data["unloaded"] == ["fake__boom"], "the one that moved"
-    assert answer.data["not_loaded"] == ["fake__read_file"], (
-        "a row with the state asked for"
-    )
-    assert answer.data["unknown"] == ["nowhere"], "a name nothing holds"
-    assert answer.data["refused"] == ["fake__echo", "tool_search"], (
+    found = json.loads(answer["text"])
+    assert found["unloaded"] == ["fake__boom"], "the one that moved"
+    assert found["not_loaded"] == ["fake__read_file"], "a row with the state asked for"
+    assert found["unknown"] == ["nowhere"], "a name nothing holds"
+    assert found["refused"] == ["fake__echo", "tool_search"], (
         "the operator's list and the system's, and nothing else"
     )
 
@@ -2565,7 +2560,7 @@ async def test_a_trim_answer_without_unloaded_is_not_a_trim_that_took_nothing(
     monkeypatch.setattr("slife2.plugins.toolhub.server.unload_tools", no_answer)
 
     async with Client(hub_for()) as hub:
-        answer = await call(hub, "_func_tool_unload", {})
+        answer = await call(hub, "func_tool_unload", {"names": ["turn_search"]})
 
     assert answer["ok"] is False, "an unreadable answer is a failure"
     assert "within its budget" not in answer["text"], "not a verdict"
@@ -2675,7 +2670,7 @@ async def test_a_broken_upstream_leaves_the_hub_working() -> None:
 
     # Our plugins are still there, and the model simply has fewer tools.  So
     # is everything the hub serves itself, which never depended on anybody
-    # connecting — including `_func_tool_unload`, the one `_`-prefixed name a
+    # connecting — including `func_tool_unload`, the one `_`-prefixed name a
     # model sees, because the harness's trim is recorded as a call to it.
     # Found by whose they are rather than by the shape of the name, which no
     # longer says it: a broken entry's `broken__anything` would have passed for
@@ -2687,7 +2682,7 @@ async def test_a_broken_upstream_leaves_the_hub_working() -> None:
         "tool_search",
         "tool_list",
         "func_tool_load",
-        "_func_tool_unload",
+        "func_tool_unload",
     }
     # And `skill_use`, which used to be one of those and is now a plugin's.
     assert "skill_use" in {
@@ -3582,7 +3577,7 @@ async def test_a_configured_entry_becomes_a_process_that_answers(tmp_path) -> No
             # four, and the playbook reader.  `_check_new_input` is required
             # too, but this test's `agent` plugin is a blank one, so nothing
             # serves it — a name in the list with no row is a no-op.
-            "_func_tool_unload",
+            "func_tool_unload",
             "skill_use",
             "tool_list",
             "tool_search",

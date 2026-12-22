@@ -895,14 +895,14 @@ def test_a_harness_tool_is_injected_only_by_name(tmp_path) -> None:
     keeps the convention from eroding into "names the hub happens to like".
     """
     store = store_at(
-        tmp_path, autoload=("_func_tool_unload", "_check_new_input", "tool_search")
+        tmp_path, autoload=("func_tool_unload", "_check_new_input", "tool_search")
     )
     merge(
         store,
         "toolhub",
         "plugin",
         [
-            tool("_func_tool_unload"),
+            tool("func_tool_unload"),
             tool("_check_new_input"),
             tool("_func_something_new"),
             tool("tool_search"),
@@ -910,7 +910,7 @@ def test_a_harness_tool_is_injected_only_by_name(tmp_path) -> None:
     )
 
     injected = [row["name"] for row in store.injectable(["toolhub"])["tools"]]
-    assert injected == ["_check_new_input", "_func_tool_unload", "tool_search"]
+    assert injected == ["_check_new_input", "func_tool_unload", "tool_search"]
 
 
 def test_a_document_row_is_findable_and_never_injected(tmp_path) -> None:
@@ -1019,7 +1019,7 @@ def test_a_name_the_new_list_drops_keeps_the_state_it_had(tmp_path) -> None:
     removes a name must not take a tool out of the model's list behind its back.
     What the edit changes is the budget and the model's own unload: the name
     stops being kept from eviction and stops being refused to
-    `_func_tool_unload`.  It stays loaded until one of those two moves it.
+    `func_tool_unload`.  It stays loaded until one of those two moves it.
 
     A merge never touches a load state, so only this boot pass could have
     unloaded the rows — and it deliberately does not, whoever owns them.

@@ -51,7 +51,6 @@ from slife2.libs.turn.events import (
 from slife2.libs.turn.tools import (
     CHECK_NEW_INPUT,
     FUNC_TOOL_UNLOAD,
-    is_harness,
     is_harness_call,
 )
 from slife2.tui.widgets import ChatView
@@ -67,7 +66,7 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
     """
     match event:
         case ToolCallStarted(call_id=call_id, name=name, arguments=arguments) if (
-            is_harness(name) and is_harness_call(call_id)
+            is_harness_call(call_id)
         ):
             # **The machinery's own pair is the note on its answer.**  The call
             # id is what tells the two apart: a model's own call to any harness tool —
@@ -76,7 +75,7 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
             return
         case ToolCallFinished(
             call_id=call_id, name=name, result_preview=text, mid=mid
-        ) if is_harness(name) and is_harness_call(call_id):
+        ) if is_harness_call(call_id):
             # The machinery's own sentence is a note — the compaction's count,
             # the trim's five lists as the names that left.  `_check_new_input`
             # is the one finish that adds nothing: its answer is the delivered

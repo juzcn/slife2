@@ -409,7 +409,7 @@ tool_load:
     - tool_search
     - tool_list
     - func_tool_load
-    - _func_tool_unload
+    - func_tool_unload
     - _check_new_input
     - _turn_compact
     - _context_rebuild

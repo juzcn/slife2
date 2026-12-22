@@ -27,7 +27,7 @@ from fastmcp.exceptions import ToolError
 from textual.widgets import Static
 
 import slife2.helpers.timeouts as _T
-from slife2.clients.toolclient import FUNC_TOOL_UNLOAD, ServerCounts, ToolCounts
+from slife2.clients.toolclient import ServerCounts, ToolCounts
 from slife2.libs.host import configfile
 from slife2.libs.host.config import load
 from slife2.libs.plugin.vocabulary import NOTE, Handover
@@ -49,6 +49,7 @@ from slife2.libs.turn.events import (
 from slife2.libs.turn.messages import Message, ToolCall, Usage
 from slife2.libs.turn.tools import (
     CHECK_NEW_INPUT,
+    FUNC_TOOL_UNLOAD,
     HARNESS_CALL_PREFIX,
     TURN_COMPACT,
 )
@@ -2722,7 +2723,7 @@ async def test_a_tool_result_without_a_panel_is_reported(
 async def test_a_restored_model_called_harness_tool_is_a_panel() -> None:
     """A model's own call to a harness tool keeps its id and is an ordinary panel.
 
-    `_func_tool_unload` is in the model's list, so the model may call it; that
+    `func_tool_unload` is in the model's list, so the model may call it; that
     call is the model's tool use, and only a pair the harness wrote (`_harness_…`)
     is a note.
     """
@@ -2789,7 +2790,7 @@ async def test_a_live_harness_tool_call_is_a_note_not_a_panel() -> None:
     """The live half of the same rule: a harness pair is not a tool panel.
 
     `_check_new_input` reaches the screen as the `MessageCutIn` line, and
-    `_func_tool_unload` as its answer's note.  Drawing a tool panel for either
+    `func_tool_unload` as its answer's note.  Drawing a tool panel for either
     is how a cut-in came to appear twice — once as the message it was, and once
     as the machinery's call that carried it.
     """

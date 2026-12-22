@@ -1751,10 +1751,12 @@ DEFAULT_TOOL_LOAD = 100
 #:   pages, with no words needed.  A model that has lost it can reach only what
 #:   it can describe, so a tool whose name it does not know is a tool it cannot
 #:   ask for.
-#: * `_func_tool_unload` and `_check_new_input` are written into conversations as
-#:   tool pairs — the turn-boundary trim and a message delivered inside a running
-#:   turn.  A pair names a tool the request declares, so a request that omitted
-#:   one is a 400 the model could not have avoided.
+#: * `func_tool_unload` is the model's own way to take tools out of its list:
+#:   loading one past the cap evicts the least recently used, and this names the
+#:   ones it is done with.
+#: * `_check_new_input` is written into conversations as a tool pair — a message
+#:   delivered inside a running turn.  A pair names a tool the request declares,
+#:   so a request that omitted it is a 400 the model could not have avoided.
 #: * `skill_use` reads the playbooks every session is meant to reach for.
 #: * `check_async` and `cancel_async` are the only tools that can use the task id
 #:   an `_async` call returns.  A list without them leaves a background call
@@ -1774,7 +1776,7 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
     "tool_search",
     "tool_list",
     "func_tool_load",
-    "_func_tool_unload",
+    "func_tool_unload",
     "_check_new_input",
     "_turn_compact",
     "_context_rebuild",

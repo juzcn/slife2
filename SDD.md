@@ -990,12 +990,11 @@ claim. The window's strip is §10.2's; a watcher receives the plan in its
 ### 5.3 Harness tool pairs
 
 Some things the harness must say as the model, because a provider accepts them
-only as tool calls: `_func_tool_unload` after a trim, `_check_new_input` when a
-message is waiting, `_turn_compact` when a turn gives up part of its own
-context, and `_context_rebuild` when the historical selection is rebuilt. All
-four are ordinary declared tools whose calls the harness writes into the
-conversation. `_turn_compact` and `_context_rebuild` are also **the two decision
-tools**: the harness calls them at their own moments, the model may call either
+only as tool calls: `_check_new_input` when a message is waiting,
+`_turn_compact` when a turn gives up part of its own context, and
+`_context_rebuild` when the historical selection is rebuilt. All three are
+ordinary declared tools whose calls the harness writes into the conversation.
+`_turn_compact` and `_context_rebuild` are also **the two decision tools**: the harness calls them at their own moments, the model may call either
 itself, and both edit what the turn runs on without touching the record.
 
 **Both carry the decision's schema.** `_context_rebuild`'s `parameters` are
@@ -1613,7 +1612,7 @@ The hub serves four set-level tools:
 | `tool_search` | Search the whole catalogue by keywords and by meaning. |
 | `tool_list` | Page the catalogue — every category, every source — with `category`/`source` filters. |
 | `func_tool_load` | Put one or more tools into the model's list. |
-| `_func_tool_unload` | Remove tools from the list; the harness also calls it at a turn boundary to enforce the budget. |
+| `func_tool_unload` | Remove named tools from the list; `names` is required. |
 
 The catalogue is a library (`libs/store/catalogue.py`), opened in-process by the
 hub, which is its only writer. One SQLite file per home
@@ -1715,23 +1714,20 @@ context and the loaded tool set both come back as they were; only a change to
 the configuration alters what a restart restores. The loaded set lives in the
 catalogue, not in a process, so the boot pass's only move is to load a name on
 `tool_load.autoload` that is still unloaded. Stopping or starting a process never
-takes a tool out of the model's list; only eviction at a turn boundary, or the
-model's own unload of an unprotected name, does.
+takes a tool out of the model's list; only eviction when a load passes the cap,
+or the model's own unload of an unprotected name, does.
 
 The loaded set is bounded by `tool_load.threshold` (default 100 function tools).
-Over the limit, the least recently **called** tools are unloaded; the names in
+Loading past the limit evicts the least recently **called** tools; the names in
 `tool_load.autoload` are never evicted, and a tool never called since it was
-loaded is ordered by its load time. The trim happens at a turn boundary: the
-harness calls `_func_tool_unload` before saving the turn and writes the pair into
-the conversation, so the model learns that the list shrank from the transcript.
-The pair's answer is the names that left, rendered as a note on the turn's
-stream (§5.3). Nothing is written when nothing was removed. The same list bounds
-the model's own unloads: `_func_tool_unload` refuses a name in
-`tool_load.autoload`, so the tools that start loaded, the tools the budget may
-not evict and the tools the model may not unload are one list. Editing the list
-changes only that protection. Recency is learned by the hub: it stamps
-`last_used` beside the call it just routed, including a refused call, before
-returning the answer, so the stamp cannot land after the trim.
+loaded is ordered by its load time. The eviction happens as part of the load:
+the load's answer names what was `unloaded`, so the model learns which tools
+left. The same list bounds the model's own unloads: `func_tool_unload` refuses a
+name in `tool_load.autoload`, so the tools that start loaded, the tools the
+budget may not evict and the tools the model may not unload are one list.
+Editing the list changes only that protection. Recency is learned by the hub: it
+stamps `last_used` beside the call it just routed, including a refused call,
+before returning the answer.
 
 ### 7.5 Catalogue search
 
@@ -3649,7 +3645,7 @@ The four shapes an undeclared fallback takes:
 | A turn fails with an image attached | Drop every image from the live list, keeping the note | The next turn | The TUI error, the dropped-image sentence, and `[TURN-FAILED]` |
 | A tunnel liveness or reachability probe cannot answer | Treat the tunnel as alive for the decision; report `reachable: null`, `probe: failed` | The next probe | `tunnel_status`, and the `expose_local_file` caveat |
 | A plugin's declaration refresh fails | Keep the rows from the last refresh | The next refresh | `sources_stale` in `tool_search` / `tool_list` |
-| The post-turn trim cannot reach the hub | Skip the trim | The next turn, whose tool list fails loudly on a dead hub | A window `degrade` line |
+| A trim through `func_tool_unload` cannot load the catalogue | The tool call fails as text | A later load or unload | The tool result the model reads |
 | A stored anchor is not a time | Reset it to `now()` | The next pass reads a whole anchor | A window `degrade` line |
 | A WeChat cursor write fails | Retry on the next move | The next cursor write; three failures are a hard failure, not a fallback | `wechat_check_status`'s `cursor_error` and a warning |
 | The window's `attached` answer cannot be read | Answer `None`, not "no window" | The next run | The run recorded `FAILED` with the reason |
