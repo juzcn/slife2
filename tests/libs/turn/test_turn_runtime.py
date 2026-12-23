@@ -1014,51 +1014,6 @@ async def test_the_context_figure_falls_back_to_the_saved_measurement() -> None:
     assert measured_tokens(None, 999) == 999
 
 
-# ── trim ─────────────────────────────────────────────────────────────────────
-
-
-async def test_the_trim_writes_one_pair_and_names_what_left() -> None:
-    hub = Hub({"unloaded": ["a__one", "a__two"], "text": "Unloaded 2 tools."})
-    runtime = TurnRuntime(default_config(), hub_client=hub)
-    messages: list[Message] = []
-
-    unloaded = await runtime.trim(messages)
-
-    assert unloaded == ["a__one", "a__two"]
-    assert [message.role for message in messages] == ["assistant", "tool"]
-    call = messages[0].tool_calls[0]
-    assert call.name == "_func_tool_unload"
-    assert call.id.startswith("_harness_")
-    assert messages[1].tool_call_id == call.id
-    assert messages[1].content == "Unloaded 2 tools."
-
-
-async def test_nothing_is_written_when_nothing_left() -> None:
-    """An empty pair every turn would be a record of something that did not
-    happen."""
-    runtime = TurnRuntime(
-        default_config(), hub_client=Hub({"unloaded": [], "text": ""})
-    )
-    messages: list[Message] = []
-
-    assert await runtime.trim(messages) == []
-    assert messages == []
-
-
-async def test_a_trim_that_cannot_be_read_raises_and_writes_nothing() -> None:
-    """The caller decides how to report it; the pair is never half-written."""
-    runtime = TurnRuntime(
-        default_config(),
-        hub_client=Hub({"refused": [], "not_loaded": [], "text": "the list is fine"}),
-    )
-    messages: list[Message] = []
-
-    with pytest.raises(UnreadableAnswer, match="names it unloaded"):
-        await runtime.trim(messages)
-
-    assert messages == []
-
-
 # ── the model ────────────────────────────────────────────────────────────────
 
 

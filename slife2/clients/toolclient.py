@@ -70,9 +70,6 @@ from slife2.libs.turn.tools import (
     ToolAnswer,
     ToolFailed,
 )
-from slife2.libs.turn.tools import (
-    FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -88,16 +85,6 @@ CALL_TOOL = "call_tool"
 #: A management call, not a model tool call — the model reaches it as `servers`
 #: through the tool list, and a display reads it directly.
 SERVERS = "servers"
-
-#: The harness's own trim, and the one hub tool the *agent* calls on the hub's
-#: API rather than through `call_tool`.  Its leading underscore is the system's
-#: mark for a tool the machinery calls rather than one a model chooses, and the
-#: hub's docstring on it says why the trim is a call at all: the answer names
-#: what the model lost, and the harness is the party that has to know.
-#: Taken from `slife2.libs.turn.tools` rather than spelled again: the hub serves this
-#: name and the agent server calls it, and two copies of a string across a
-#: wire is a rename that half-works.
-FUNC_TOOL_UNLOAD = _FUNC_TOOL_UNLOAD
 
 #: What separates a server from a tool in a proxied name — which is only ever
 #: somebody else's tool: ours are the model's under their own names, because the
@@ -371,40 +358,6 @@ async def remote_tools(
     return (await remote_catalogue(client, conversation_id, wait=False)).tools
 
 
-async def unload_tools(client: Client) -> dict[str, Any]:
-    """Trim the model's tool list to its budget, and say what was trimmed.
-
-    **Called by the harness at a turn boundary, never by a model.**  The tools
-    the model has loaded are what its next request carries, so a list that grew
-    over a turn is trimmed before the turn is saved — and the names come back,
-    because the caller is the party that has to know what the model just lost.
-    The hub's `_func_tool_unload` docstring is where that is argued.
-
-    A trim that cannot happen is **not** a turn that failed: the turn is over,
-    the answer has been given, and this is bookkeeping that runs after it.  But
-    *how* to say that is the caller's, not this helper's: the agent server logs
-    a warning (its next request re-lists the tools and fails loudly on a hub
-    that is really gone), while the agent-task server logs an error (a task runs
-    one turn and has no next request).  So a call that could not be made — a hub
-    that is gone, or one that does not know the tool — raises here and each
-    caller reports it at its own level.
-
-    Returns:
-        The hub's payload: `unloaded` (the names that moved), `refused`,
-        `no_load_state`, `unknown` and `not_loaded` — the four that did not
-        move — and `text`, the answer as the hub rendered it (the object, as
-        text).  The sentence a person reads is
-        `slife2.libs.harness.notes.unloaded`, which turns the five lists into
-        the names that left.  **An answer this build cannot read raises**, from
-        `tool_payload`: the trim did not happen, and the caller reports that at
-        its own level.  `trim_answer` then reads the five keys of a mapping that
-        did arrive.
-    """
-    return tool_payload(
-        await client.call_tool(FUNC_TOOL_UNLOAD, {}, timeout=_T.timeouts.work.hub)
-    )
-
-
 TOOL_EXISTS = "tool_exists"
 TOOL_LOAD = "tool_load"
 
@@ -559,38 +512,6 @@ async def acquire_tool(
     return Tool(spec=found.tool.spec(), run=_proxy(client, name, conversation_id))
 
 
-def trim_answer(found: dict[str, Any]) -> tuple[list[str], str]:
-    """Read a trim's answer — the names it unloaded and the rendered answer — or refuse it.
-
-    **An answer the harness cannot read is not a trim that unloaded nothing.**
-    `found.get("unloaded") or []` reads a missing or null key as the same
-    "nothing to unload" an honest no-op produces, so no pair is written and the
-    caller goes on believing it still holds the tools that have gone;
-    `found.get("text") or ""` does the same one key over, writing an empty
-    answer where the hub's own belongs.  `tool_payload` has already refused a
-    body that is not a mapping; this is the key-level half of the same rule:
-    both halves are one answer and are read as strictly as `remote_tools` reads
-    a listing — only a *readable* empty answer is a verdict, and a missing key
-    is damage (SDD Appendix C — a failure is not a verdict).  Reading both
-    before either half is used also means a refused answer can never leave the
-    half-written pair every provider rejects.
-
-    **Here rather than in the servers that trim**, which is where it was: the
-    agent server and the agent-task server each carried a byte-identical copy
-    of this function, and both now read it through the turn runtime.  The two
-    messages are `slife2.libs.plugin.protocol.unreadable`'s — one function the
-    five modules that read a peer's answer share — and the rule belongs with
-    the call whose answer it reads.
-    """
-    names = found.get("unloaded")
-    if not isinstance(names, list):
-        raise unreadable("the toolhub", "return the names it unloaded", found)
-    text = found.get("text")
-    if not isinstance(text, str):
-        raise unreadable("the toolhub", "return the trim's rendered answer", found)
-    return [str(name) for name in names], text
-
-
 def _proxy(client: Client, name: str, conversation_id: tuple[str, str] | None = None):
     """A tool body that calls `name` on the far side and reports what it said.
 
@@ -652,7 +573,6 @@ def _proxy(client: Client, name: str, conversation_id: tuple[str, str] | None = 
 
 __all__ = [
     "CALL_TOOL",
-    "FUNC_TOOL_UNLOAD",
     "LIST_TOOLS",
     "SEPARATOR",
     "SERVERS",
@@ -668,6 +588,4 @@ __all__ = [
     "remote_catalogue",
     "remote_tools",
     "tool_lookup",
-    "trim_answer",
-    "unload_tools",
 ]

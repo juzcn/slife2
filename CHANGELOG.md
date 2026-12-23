@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Tool list trimming moved into loading: `func_tool_load` enforces
+  `tool_load.threshold` when a load passes the cap, evicting the least recently
+  used tool(s) and naming them in the answer's `unloaded` list. The harness no
+  longer calls an unload tool after a turn, so a completed turn is not left
+  ending with a tool pair. `_func_tool_unload` is renamed `func_tool_unload` and
+  is an ordinary model tool that requires one or more names to remove; the
+  budget is enforced only by loading.
 - The context rebuild no longer cuts the decision's kept turns to fit the token
   budget: `keep` is the conversation's in-hand context and runs as chosen. The
   ceiling bounds only what recall may add — its budget is `ceiling × prompt

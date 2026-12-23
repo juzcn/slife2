@@ -152,8 +152,7 @@ NOT_APPLICABLE = "n/a"
 #: The `_`-prefixed names that are still injected: the harness tools, which are
 #: in the model's list *because* their pairs are written into its history.  A
 #: name in this set is injected, callable, and evictable only in the sense that
-#: nothing of ours ever is — see `_injectable_sql` for the argument,
-#: `slife2.plugins.toolhub.server.FUNC_TOOL_UNLOAD` for the trim, and
+#: nothing of ours ever is — see `_injectable_sql` for the argument, and
 #: `slife2.plugins.agent.core.CHECK_NEW_INPUT` for the mid-turn delivery.
 #:
 #: **This set is the intersection of two different questions**, which is why it
@@ -161,13 +160,13 @@ NOT_APPLICABLE = "n/a"
 #: point is that the `_` mark answers *who calls it* — the model's list and the
 #: unload rule are asked separately.  Here the two answers happen to line up,
 #: because what makes a tool a harness tool is a pair, and a pair has to name a
-#: tool the request declares.  All four are here for that one reason.
+#: tool the request declares.  All three are here for that one reason.
 #:
 #: Spelled rather than imported for the reason `PLUGIN` is spelled in two
 #: modules: the hub must not be importable from the catalogue's half, and the db
 #: must not import a server.
 MODEL_VISIBLE_HARNESS_TOOLS = frozenset(
-    {"_func_tool_unload", "_check_new_input", "_turn_compact", "_context_rebuild"}
+    {"_check_new_input", "_turn_compact", "_context_rebuild"}
 )
 
 #: The columns the code reads or writes on `tool`, checked at open in both
@@ -1519,10 +1518,9 @@ class ToolStore:
         its rows still carry the last `error` verdict — must not be able to
         empty the model's tool list.
 
-        The budget is **not** enforced here.  It is a turn-boundary decision —
-        the harness trims the list before it saves the turn (`evict`) — and a
-        gate that also evicted would be trimming the list underneath a model
-        that is still using it.
+        The budget is **not** enforced here.  It is enforced by `evict` when a
+        load passes the cap, and a gate that also evicted would be trimming the
+        list underneath a model that is still using it.
         """
         live = [str(name) for name in dict.fromkeys(sources)]
         if not live:
@@ -1547,12 +1545,10 @@ class ToolStore:
         the model is actually working with, loaded long ago and called all turn,
         look like the oldest in the list.
 
-        **Called at a turn boundary, by the harness** — `_func_tool_unload` is
-        the tool that carries it, and the agent server invokes it before a turn
-        is saved.  That is where a trim belongs: the *model's* list is rebuilt
-        before every request, so trimming it mid-turn would take away a tool the
-        model had just loaded and was about to use, while a boundary is a moment
-        nothing is in flight.
+        **Called by a load when it passes the cap.**  `load_tools` runs it after
+        loading names so the list never grows past the budget between turns; the
+        loaded set is rebuilt before every request, so trimming it at the gate
+        would take away a tool the model had just loaded and was about to use.
 
         The victim is chosen among the tools the model is *holding* — the same
         rows `injectable` answers with — so a server that is down, or a row the
@@ -2460,15 +2456,15 @@ def _injectable_sql(sources: Sequence[str]) -> str:
     calls it, and this filter is a *policy about the list* that mostly coincides
     with it.)
 
-    **The exceptions are the harness pairs** — `_func_tool_unload` for a turn's
-    trim, `_check_new_input` for a message delivered inside a running turn.  Each
-    is written into the conversation as a tool pair, a pair names a tool, and a
-    request whose history calls a tool its `tools` array does not declare is a
-    400 from the Responses and Messages backends.  A tool the model
-    reads in its own history but cannot call would be inconsistent with itself,
-    so each is injected, callable, and named the same way it is named here — and
-    what qualifies one for this exception is being a pair, which is why the set
-    is written out beside the tool names rather than derived from anything.
+    **The exceptions are the harness pairs** — `_check_new_input`,
+    `_turn_compact` and `_context_rebuild`, each written into the conversation
+    as a tool pair.  A pair names a tool, and a request whose history calls a
+    tool its `tools` array does not declare is a 400 from the Responses and
+    Messages backends.  A tool the model reads in its own history but cannot
+    call would be inconsistent with itself, so each is injected, callable, and
+    named the same way it is named here — and what qualifies one for this
+    exception is being a pair, which is why the set is written out beside the
+    tool names rather than derived from anything.
     """
     visible = _in_list(MODEL_VISIBLE_HARNESS_TOOLS)
     return (

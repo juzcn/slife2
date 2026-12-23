@@ -55,7 +55,6 @@ from slife2.clients.toolclient import (
 )
 from slife2.helpers.clock import now
 from slife2.helpers.threads import off_loop
-from slife2.libs.harness import degrade
 from slife2.libs.harness.approvals import request_approval
 from slife2.libs.harness.async_tasks import (
     CANCEL_ASYNC,
@@ -993,82 +992,13 @@ class AgentCore:
                 describe((loop.agent, loop.subagent)),
             )
 
-    async def trim_tools(self, loop: Loop, observer: TurnObserver) -> None:
-        """Bring the model's tool list back within its budget — and say so in the
-        turn, rather than doing it behind the model's back.
-
-        **A turn boundary, and the harness's own call.**  The tools a model has
-        loaded go out with every request, so a turn that loaded several has left
-        the list longer than the config allows — and it is trimmed here rather
-        than by the gate because this is the moment nothing is in flight: the
-        list is rebuilt before every *model call*, so dropping the excess
-        mid-turn would take away a tool the model had just loaded and was about
-        to use.  The count and the threshold are the catalogue's (`evict`); what
-        this side decides is *when* to ask, which is the half a provider cannot
-        do for us.
-
-        **What went is written into the conversation by the turn runtime**
-        (`slife2.libs.turn.runtime.trim`): the pair — `_func_tool_unload` called
-        with no names — is one mechanism for both servers, and its two appends
-        have no await between them.  The pair's own sentence is reported on this
-        turn's stream by the same call, so the person sees it as a note rather
-        than as a panel.  What is this server's is when to ask and
-        how to report a skip: a turn boundary, because the list goes out with
-        every model call, and a warning rather than a failed turn, because the
-        turn is over and its next tool-list read is what surfaces a dead hub.
-
-        Nothing is written when nothing moved: no tools unloaded, no pair.  An
-        empty pair every turn would be a record of something that did not
-        happen, and a model reading it would learn to distrust the mechanism.
-
-        Best-effort by construction, and registered as a fallback in SDD Appendix C.  It
-        *skips the trim* when the hub cannot be reached or answers with a shape
-        this build cannot read — the turn is over and has been answered, and
-        bookkeeping that runs after it must not turn a good turn into a failed
-        one.  It *gives up* the trim for that turn, so the loaded set stays over
-        budget.  It *does not cover* the next turn, whose tool list is asked for
-        before the conversation is touched and fails loudly on a hub that is
-        really gone; and because both halves are read before either is appended,
-        it never leaves a half-written pair.  The *failure goes* to the log as a
-        warning naming the conversation.
-        """
-        try:
-            unloaded = await self.runtime.trim(loop.messages, observer)
-        except Exception as exc:  # noqa: BLE001 — bookkeeping does not fail a turn
-            logger.warning(
-                "%s: the tool list was not trimmed: %s",
-                describe((loop.agent, loop.subagent)),
-                exc,
-                exc_info=exc,
-            )
-            # **A skipped trim is a window line, not only a log line.**  The
-            # loaded set stays over budget for the next request; the person
-            # watching is told once, not once per turn.
-            await degrade.report(
-                self.current(),
-                loop.agent,
-                f"trim:{loop.subagent}",
-                "the tool list was not trimmed",
-                str(exc),
-            )
-            return
-        if not unloaded:
-            return
-        logger.info(
-            "%s: %d tool(s) unloaded to stay within the budget: %s",
-            describe((loop.agent, loop.subagent)),
-            len(unloaded),
-            ", ".join(unloaded),
-        )
-
     def take_waiting(self, conversation_id: ConversationId, turn: str = "") -> str:
         """The first message waiting for one conversation, taken for delivery.
 
         **The delivery itself, and the reason `_check_new_input` is a real tool
         rather than a stub beside a fabricated pair.**  What the harness writes
-        into the conversation is this call's answer, exactly as `trim_tools`
-        writes `_func_tool_unload`'s — so the tool does the work, and the pair
-        cannot say something the tool would not say.
+        into the conversation is this call's answer — so the tool does the work,
+        and the pair cannot say something the tool would not say.
 
         **The model can reach this too, and that is not the design's intent —
         only its constraint.**  The tool has to be declared (a pair names it),
@@ -1661,7 +1591,6 @@ class AgentCore:
                     else:
                         loop.messages.insert(0, refreshed[0])
                         loop.covered += 1
-        cancelled = False
         try:
             # **The loop is opened inside the turn's own `try`.**  It is the
             # turn's first step and it asks the hub for the tool list
@@ -1709,21 +1638,6 @@ class AgentCore:
                 folded_commit=folded_commit,
                 injected=injected_count,
             )
-        except asyncio.CancelledError:
-            # **The interruption is repaired in the loop.**  A batch the
-            # cancellation landed in is completed before the exception leaves
-            # (`AgentLoop.run_turn`): the calls that returned keep their answers
-            # and the rest say they were interrupted.  So the list here is
-            # already the well-formed thing to keep — and keeping it is what
-            # makes a follow-up "continue" possible — where truncating back to
-            # the user's message would throw away work nothing else can
-            # reconstruct.
-            #
-            # `cancelled` still skips the trim below: a cancelled handler cannot
-            # await the hub, and a trim is bookkeeping for a turn that ran to
-            # its end.
-            cancelled = True
-            raise
         finally:
             # **The caller's message is this turn, and it stays in the list.**
             # `run_turn` appends it as its first act, so an unchanged list means
@@ -1736,124 +1650,93 @@ class AgentCore:
             # turn's own opening message.
             if len(loop.messages) == loop.turn_opening:
                 loop.messages.append(Message(role="user", content=user))
-            # **The trim is wrapped.**  It is a *post-turn* step, so it only runs
-            # when the turn answered — but it suspends on a real call to the hub
-            # (`unload_tools`), and a cancellation that lands in that suspension
-            # is a cancellation of something the caller is no longer waiting for;
-            # the turn is already done.  Left to unwind freely it would skip the
-            # commit below, and `send_message` would then record the caller's
-            # opening message and none of the work the turn did — a completed
-            # turn whose answer has no row, which is the "conversation the
-            # database has never heard of" SDD §5.6's rule exists to prevent.  So
-            # the commit is put in a `finally` of its own: it holds no `await`,
-            # so it completes even as a cancellation unwinds past it (the
-            # property `slife2.plugins.agent_task.server`'s cancelled path
-            # names), and the turn is settled however the trim ended.
+            # **What a folded message is owed, settled where the turn
+            # ends.**  A turn that produced a result has answered for
+            # everything it was handed, so each entry it took is given that
+            # answer and the caller waiting on it stops waiting.  A turn
+            # that produced *none* — a cancellation before its answer, or
+            # any failure — has answered nothing: the entries keep `result`
+            # as `None`, and their callers, who are already parked on the
+            # lock holding these same objects, run their own turns.
             #
-            # Skipped entirely on the cancelled path above, and not merely to
-            # save a call: that `finally` is running *during* a cancellation,
-            # where the next await is cancelled at its first checkpoint — so a
-            # pair could be started and never finished, which is the one history
-            # state that is a 400 from every provider.  `auto_invoke` refuses to
-            # start for the same reason.  The turn is over; the budget
-            # can wait a turn.  A loop that never opened is skipped for a
-            # different reason: this turn loaded nothing, and the hub that could
-            # not answer above is the one the trim would ask.
-            try:
-                if not cancelled and agent_loop is not None:
-                    await self.trim_tools(loop, observer)
-            finally:
-                # **What a folded message is owed, settled where the turn
-                # ends.**  A turn that produced a result has answered for
-                # everything it was handed, so each entry it took is given that
-                # answer and the caller waiting on it stops waiting.  A turn
-                # that produced *none* — a cancellation before its answer, or
-                # any failure — has answered nothing: the entries keep `result`
-                # as `None`, and their callers, who are already parked on the
-                # lock holding these same objects, run their own turns.
-                #
-                # The list is one turn's and is emptied either way.  A later
-                # turn answering for a message it never saw is the failure that
-                # would come of leaving it.
-                #
-                # **A copy is kept on the outcome** so a record that is refused
-                # can un-answer them: the turn's messages are rolled back, and
-                # a caller still parked on the lock must run its own turn rather
-                # than be handed an answer that is no longer in the conversation.
-                outcome.folded = list(loop.injected)
-                # **A cancelled turn with its final answer in hand has still
-                # answered for what it took.**  The cancellation may have landed
-                # in the turn's closing reports, after the answer was appended
-                # to the conversation; the loop holds that result
-                # (`AgentLoop.result`), and the folded callers are owed it even
-                # though the caller who cancelled gets no reply.  Without this
-                # they were told `injected` with empty text while the row held
-                # the answer.
-                answered = (
-                    outcome.result
-                    if outcome.result is not None
-                    else (agent_loop.result if agent_loop is not None else None)
+            # The list is one turn's and is emptied either way.  A later
+            # turn answering for a message it never saw is the failure that
+            # would come of leaving it.
+            #
+            # **A copy is kept on the outcome** so a record that is refused
+            # can un-answer them: the turn's messages are rolled back, and
+            # a caller still parked on the lock must run its own turn rather
+            # than be handed an answer that is no longer in the conversation.
+            outcome.folded = list(loop.injected)
+            # **A cancelled turn with its final answer in hand has still
+            # answered for what it took.**  The cancellation may have landed
+            # in the turn's closing reports, after the answer was appended
+            # to the conversation; the loop holds that result
+            # (`AgentLoop.result`), and the folded callers are owed it even
+            # though the caller who cancelled gets no reply.  Without this
+            # they were told `injected` with empty text while the row held
+            # the answer.
+            answered = (
+                outcome.result
+                if outcome.result is not None
+                else (agent_loop.result if agent_loop is not None else None)
+            )
+            if answered is not None:
+                for folded in loop.injected:
+                    # **Only a fold the record holds gets the answer.**  A
+                    # take whose pair was never written is not in this
+                    # turn's messages, so handing it this result would tell
+                    # its caller it was delivered and answered by a turn
+                    # that never read it.  `folded_commit` marks the ones
+                    # that were; the others run their own turn.
+                    if not folded.delivered:
+                        continue
+                    folded.result = answered
+                    # The absorbing turn's own record of what answered, and
+                    # the model its folded callers are told — taken here
+                    # because it is what `_reply` needs and because the loop
+                    # may be moved onto another model before they read it.
+                    folded.model = outcome.model
+            loop.injected.clear()
+            # The turn's snapshot, taken after the loop settled everything
+            # the turn wrote.
+            outcome.messages = list(loop.messages[loop.turn_opening :])
+            outcome.completed_at = now()
+            outcome.elapsed = time.monotonic() - started_mono
+            # **The bill is taken from the loop, not from the result.**
+            # `run_turn` returns its usage, but a cancellation has no
+            # return — and the tokens a cancelled turn spent are as real as
+            # any other's.  The loop updates these after each completed
+            # model call and resets them when a turn begins
+            # (`AgentLoop.usage`), so this reads *this* turn even on the
+            # path where no result exists.
+            # A loop that never opened spent nothing: the `Outcome` already
+            # holds the zero bill, and the conversation's context figure is
+            # the last call the conversation *did* make — resetting it to
+            # zero would make a failed turn look like an empty one.
+            if agent_loop is not None:
+                outcome.usage = agent_loop.usage
+                outcome.last_usage = agent_loop.last_usage
+            # **The marker leaves as the turn ends**, before the record and
+            # the footnote: it was prompt text for this turn only, and the
+            # message it rode is the one `annotate_turn` appends `[TURN:]`
+            # to after the save.  Leaving it would put the marker in the
+            # row (and so in search and recall), and would make the live
+            # message differ from the one a rebuild produces.
+            if outcome.messages and outcome.messages[0].role == "user":
+                outcome.messages[0].content = without_lead(
+                    outcome.messages[0].content, lead
                 )
-                if answered is not None:
-                    for folded in loop.injected:
-                        # **Only a fold the record holds gets the answer.**  A
-                        # take whose pair was never written is not in this
-                        # turn's messages, so handing it this result would tell
-                        # its caller it was delivered and answered by a turn
-                        # that never read it.  `folded_commit` marks the ones
-                        # that were; the others run their own turn.
-                        if not folded.delivered:
-                            continue
-                        folded.result = answered
-                        # The absorbing turn's own record of what answered, and
-                        # the model its folded callers are told — taken here
-                        # because it is what `_reply` needs and because the loop
-                        # may be moved onto another model before they read it.
-                        folded.model = outcome.model
-                loop.injected.clear()
-                # **After the trim**, so its pair — written into the turn it
-                # followed — rides this turn's record.  It is a cancelled trim
-                # that reaches here too, when it appended nothing (its two
-                # appends have no await between them, so neither can be split
-                # from the other); then this snapshot is the whole completed
-                # turn, which is exactly what the record needs.
-                outcome.messages = list(loop.messages[loop.turn_opening :])
-                outcome.completed_at = now()
-                outcome.elapsed = time.monotonic() - started_mono
-                # **The bill is taken from the loop, not from the result.**
-                # `run_turn` returns its usage, but a cancellation has no
-                # return — and the tokens a cancelled turn spent are as real as
-                # any other's.  The loop updates these after each completed
-                # model call and resets them when a turn begins
-                # (`AgentLoop.usage`), so this reads *this* turn even on the
-                # path where no result exists.
-                # A loop that never opened spent nothing: the `Outcome` already
-                # holds the zero bill, and the conversation's context figure is
-                # the last call the conversation *did* make — resetting it to
-                # zero would make a failed turn look like an empty one.
-                if agent_loop is not None:
-                    outcome.usage = agent_loop.usage
-                    outcome.last_usage = agent_loop.last_usage
-                # **The marker leaves as the turn ends**, before the record and
-                # the footnote: it was prompt text for this turn only, and the
-                # message it rode is the one `annotate_turn` appends `[TURN:]`
-                # to after the save.  Leaving it would put the marker in the
-                # row (and so in search and recall), and would make the live
-                # message differ from the one a rebuild produces.
-                if outcome.messages and outcome.messages[0].role == "user":
-                    outcome.messages[0].content = without_lead(
-                        outcome.messages[0].content, lead
-                    )
-                # The number the status bar will show, and the one the next
-                # turn's marker reports — the last call this turn made, not a
-                # sum over the turn (`TurnRecord.context_tokens`).  Only a loop
-                # whose call actually completed made one: a loop that opened and
-                # then failed or was cancelled before any call returned holds
-                # `Usage()` (all zero), and writing that would make a failed
-                # turn look like an empty conversation.  The last measured
-                # figure stands instead.
-                if agent_loop is not None and agent_loop.last_usage.total_tokens:
-                    loop.context_tokens = agent_loop.last_usage.total_tokens
+            # The number the status bar will show, and the one the next
+            # turn's marker reports — the last call this turn made, not a
+            # sum over the turn (`TurnRecord.context_tokens`).  Only a loop
+            # whose call actually completed made one: a loop that opened and
+            # then failed or was cancelled before any call returned holds
+            # `Usage()` (all zero), and writing that would make a failed
+            # turn look like an empty conversation.  The last measured
+            # figure stands instead.
+            if agent_loop is not None and agent_loop.last_usage.total_tokens:
+                loop.context_tokens = agent_loop.last_usage.total_tokens
 
     def keep_opening(
         self, loop: Loop, item: Pending, outcome: Outcome, elapsed: float

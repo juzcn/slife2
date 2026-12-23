@@ -101,8 +101,7 @@ def harness_call(name: str, arguments: dict[str, Any] | None = None) -> ToolCall
     """A call the harness makes on the model's behalf, marked as one.
 
     **One builder, because there are two writers of these pairs and an id is a
-    detail they would otherwise each invent.**  `trim_tools` writes the trim's
-    pair at a turn boundary and the loop writes the cut-in's at an iteration
+    detail they would otherwise each invent.**  the harness writes the cut-in's pair at an iteration
     boundary; two id formats would be two conventions for one thing, and two
     `time_ns`-suffixed ids built in two places are two chances to collide.
 
@@ -420,9 +419,8 @@ class AgentLoop:
         went out with the last request.  So the name
         routes the same way, the caller's identity rides the same way, and the
         text written into the pair is **the tool's own answer** rather than
-        something written beside it.  `trim_tools` is the other half of this and
-        does the same thing at a turn boundary; the two are the same mechanism
-        and differ only in when the boundary is.
+        something written beside it.  the cut-in's `_check_new_input` is the same
+        mechanism at an iteration boundary.
 
         **The arguments are built before the call, and the pair is that call.**
         A parameterized tool — `_context_rebuild`, `_turn_compact` — has its

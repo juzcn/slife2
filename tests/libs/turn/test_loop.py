@@ -242,7 +242,7 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
     the loop runs it out of `self._tools` — the registry whose `specs` went out
     with the last request — so the text is the tool's own answer rather than
     something written beside it, exactly as `trim_tools` gets the trim's text
-    from `_func_tool_unload`.  A pair that could say something the tool would not
+    from `func_tool_unload`.  A pair that could say something the tool would not
     say is the second source of truth this arrangement exists to avoid.
     """
     calls: list[dict[str, Any]] = []

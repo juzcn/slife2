@@ -15,12 +15,10 @@ from typing import Any
 
 import pytest
 from fastmcp import Client, FastMCP
-from fastmcp.exceptions import ToolError
 
 import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import (
     CALL_TOOL,
-    FUNC_TOOL_UNLOAD,
     LIST_TOOLS,
     TOOL_EXISTS,
     TOOL_LOAD,
@@ -31,8 +29,6 @@ from slife2.clients.toolclient import (
     remote_catalogue,
     remote_tools,
     tool_lookup,
-    trim_answer,
-    unload_tools,
 )
 from slife2.libs.host.config import Config, ToolServerSettings, default_config
 from slife2.libs.host.paths import DATA_ENV_VAR, catalogue_db
@@ -396,9 +392,9 @@ async def test_the_two_halves_agree_over_a_real_hop() -> None:
         # list.  The plugin admin tools are on demand now, which is the whole
         # of what changed about a plugin's set.
         assert [spec.name for spec in registry.specs] == [
-            "_func_tool_unload",
             "fake__echo",
             "func_tool_load",
+            "func_tool_unload",
             "skill_list",
             "skill_use",
             "tool_list",
@@ -489,87 +485,6 @@ async def test_the_identity_reaches_the_db_through_the_hub(
         payload = json.loads(await by_name["turn_list"].run({}))
 
     assert [entry["user_message"] for entry in payload["entries"]] == ["jack asked"]
-
-
-@pytest.mark.asyncio
-async def test_the_trim_is_one_tool_with_two_callers() -> None:
-    """`_func_tool_unload` is on the hub's API *and* in the model's list.
-
-    Both halves are deliberate.  The agent server calls it before it saves a
-    turn — on the API, not through `call_tool`, so a trim never depends on the
-    catalogue or the routing being in some particular state — and what it gets
-    back is the point: the names of the tools the model has just lost.
-
-    The model has it too, and that is what makes the trim *recordable*: the pair
-    the harness writes into the conversation names this tool, and a name the
-    request does not declare is a 400 from the Responses and Messages backends.
-    So this is the one `_`-prefixed name in the list this hop returns, and the
-    model can call it with the names it is done with.
-    """
-    async with Client(hub_with_upstream()) as hub:
-        registry = ToolRegistry(await remote_tools(hub))
-        assert "_func_tool_unload" in [spec.name for spec in registry.specs]
-
-        trimmed = await unload_tools(hub)
-
-        # The model's own call, through the registry, like any other tool.
-        text, ok = await registry.execute(
-            ToolCall(id="c1", name="_func_tool_unload", arguments={})
-        )
-
-    assert ok is True, "the budget is within its limit, so nothing was refused"
-    assert json.loads(text)["unloaded"] == [], "said, not silent"
-
-    assert trimmed["unloaded"] == [], "a hundred is room for everything here"
-    assert json.loads(trimmed["text"])["unloaded"] == []
-
-
-@pytest.mark.asyncio
-async def test_a_trim_that_cannot_happen_is_the_callers_to_report() -> None:
-    """**The helper does not decide the log level.**  Bookkeeping runs after the
-    answer, so it cannot be what fails the turn — but the agent server's next
-    request re-lists and a task has no next request, so one caller warns and the
-    other errors.  Swallowing here made both paths a warning and defeated the
-    task's error."""
-
-    class Refuses:
-        async def call_tool(self, *_: object, **__: object) -> object:
-            raise ToolError("Unknown tool: '_func_tool_unload'")
-
-    with pytest.raises(ToolError, match="Unknown tool"):
-        await unload_tools(Refuses())
-
-
-@pytest.mark.asyncio
-async def test_an_unreadable_trim_answer_is_not_a_trim_that_took_nothing() -> None:
-    """**A hub that answered, and unreadably, is not a hub that unloaded none.**
-
-    `return payload or empty` turned the one answer this pair of functions is
-    built to refuse — a body `tool_payload` cannot read, which used to arrive
-    as `{}` — into the well-formed "nothing was unloaded, no sentence" the
-    `except` above is for.  `trim_answer` then saw an honest no-op, wrote no
-    pair, and the caller logged nothing: the model went on believing it held
-    the tools that had gone, which is the confusion `trim_answer` was written
-    to remove and the sibling paths pin with a test.  A call that could not be
-    *made* is still the empty answer; an answer that arrived and cannot be
-    *read* is damage, and damage is the caller's to refuse.  The shared reader
-    now refuses the body, and `trim_answer` refuses the key-level holes.
-    """
-
-    class Unreadable(FakeHub):
-        async def call_tool(self, name: str, arguments: Any = None, **_: Any) -> Any:
-            if name == FUNC_TOOL_UNLOAD:
-                # A hub from another build answering in prose: no payload this
-                # build can read out of it.
-                return answer("the tool list is within its budget")
-            return await super().call_tool(name, arguments)
-
-    with pytest.raises(UnreadableAnswer, match="answer with a mapping"):
-        await unload_tools(Unreadable())
-
-    # The key-level half still refuses a mapping that arrived with holes.
-    with pytest.raises(ConnectionError, match="names it unloaded"):
-        trim_answer({})
 
 
 def test_the_hub_reaches_the_store_and_nothing_below_it() -> None:

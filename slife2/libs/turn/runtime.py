@@ -38,11 +38,6 @@ from fastmcp import Client
 
 import slife2.helpers.timeouts as _T
 from slife2.clients.model import MCPBackend, open_backend
-from slife2.clients.toolclient import (
-    FUNC_TOOL_UNLOAD,
-    trim_answer,
-    unload_tools,
-)
 from slife2.libs.harness import dumps
 from slife2.libs.harness.async_tasks import Deliver
 from slife2.libs.harness.dumps import Compress
@@ -70,15 +65,7 @@ from slife2.libs.plugin.protocol import (
 )
 from slife2.libs.turn import compact
 from slife2.libs.turn import context as decisions
-from slife2.libs.turn.events import (
-    NULL_OBSERVER,
-    ToolCallFinished,
-    ToolCallStarted,
-    TurnObserver,
-    emit,
-    preview,
-)
-from slife2.libs.turn.loop import AgentLoop, AutoCall, harness_call
+from slife2.libs.turn.loop import AgentLoop, AutoCall
 from slife2.libs.turn.messages import Message, ToolCall
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
@@ -1413,66 +1400,6 @@ class TurnRuntime:
         )
 
     # ── the turn boundary ────────────────────────────────────────────────
-
-    async def trim(
-        self,
-        messages: list[Message],
-        observer: TurnObserver = NULL_OBSERVER,
-    ) -> list[str]:
-        """Bring the model's tool list back within its budget — and say so in
-        the turn, rather than doing it behind the model's back.
-
-        **A turn boundary, and the harness's own call.**  The tools a model has
-        loaded go out with every request, so a turn that loaded several has
-        left the list longer than the config allows — and it is trimmed here
-        rather than by the gate because this is the moment nothing is in
-        flight: the list is rebuilt before every *model call*, so dropping the
-        excess mid-turn would take away a tool the model had just loaded and
-        was about to use.
-
-        **What went is written into the conversation** as the harness pair
-        `_func_tool_unload` called with no names, so a reader of the record
-        reads that the list shrank and which tools left, rather than reaching
-        for one it still believes it has.  Nothing is written when nothing
-        moved: an empty pair would be a record of something that did not
-        happen.  The two appends have no await between them, so an
-        interruption cannot leave an assistant message whose call is never
-        answered.
-
-        **The pair's answer is also a note on the caller's stream.**  It is the
-        tool's answer — the five lists the model reads — drawn as a harness line
-        rather than a panel (`slife2.tui.draw`, which turns them into the names
-        that left), so a person sees which tools the model lost without reading
-        the call.  The events are emitted here because this is the one place
-        that knows the pair; a caller with nobody watching passes the default
-        observer, which drops them.
-
-        **A failure is raised, not swallowed.**  The turn is over and has been
-        answered, and how to report bookkeeping is each caller's: the agent
-        server warns and trusts its next tool-list read to surface a dead hub;
-        a task says it at error because it has no next turn to surface it on.
-        """
-        found = await unload_tools(await self.hub())
-        unloaded, text = trim_answer(found)
-        if not unloaded:
-            return []
-        call = harness_call(FUNC_TOOL_UNLOAD)
-        messages.append(Message(role="assistant", content=None, tool_calls=[call]))
-        messages.append(Message(role="tool", content=text, tool_call_id=call.id))
-        await emit(observer, ToolCallStarted(call.id, call.name, call.arguments))
-        await emit(
-            observer,
-            ToolCallFinished(
-                call_id=call.id,
-                name=call.name,
-                ok=True,
-                result_preview=preview(text),
-                result_chars=len(text),
-                # Nobody measured it: zero is the display's "nobody said".
-                elapsed_ms=0,
-            ),
-        )
-        return unloaded
 
     async def make_loop(
         self,

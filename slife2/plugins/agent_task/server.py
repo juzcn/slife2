@@ -107,7 +107,6 @@ import slife2.helpers.logcontext as logcontext
 import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import acquire_tool, remote_tools, tool_lookup
 from slife2.helpers.clock import now
-from slife2.libs.harness import degrade
 from slife2.libs.harness.approvals import request_approval
 from slife2.libs.harness.handover import DeliveryFailed, hand_over, to_subagent
 from slife2.libs.host.config import (
@@ -1125,63 +1124,7 @@ def build_server(
             observer,
             auto=auto_invoke,
         )
-        # After the turn and not during it: the tool list goes out with every
-        # model call, so dropping the excess mid-turn would take away a tool the
-        # model had just loaded and was about to use.
-        await trim_tools(task, turn.messages, observer)
         return result
-
-    async def trim_tools(
-        task: AgentTask, messages: list[Message], observer: TurnObserver
-    ) -> None:
-        """Bring the model's tool list back within its budget — and say so in the
-        turn, rather than doing it behind the model's back.
-
-        **The write is the turn runtime's** (`slife2.libs.turn.runtime.trim`):
-        the pair naming what left, with no await between its halves, is one
-        mechanism for both servers, and so is the note it reports on this
-        task's stream.  What is a task's own is how a skip is reported.
-
-        **A skip is a failure, and it is said at `error`.**  A task runs one
-        turn and has no next request for a dead hub to make itself heard on, so
-        the agent server's argument — "a hub that is really gone fails the next
-        turn's tool list" — is not true here.  What is kept is the *outcome*
-        (best-effort, so a task that has answered is not turned into a failed
-        one by bookkeeping) and what is added is visibility: the skip is logged
-        at `error`, naming the task, because the loaded set is one list for the
-        whole system and an untrimmed one leaves every other conversation's
-        request longer (SDD §9.3).  Registered as a fallback in SDD Appendix C:
-        it *skips the trim* when the hub cannot be reached or answers with a
-        shape this build cannot read; it *gives up* the trim for that turn; it
-        *does not cover* a hub that is gone for good — there is no next turn
-        here to surface it on, which is why the skip is said at `error`; the
-        *failure goes* to the log as an error naming the task.
-        """
-        try:
-            unloaded = await runtime.trim(messages, observer)
-        except Exception as exc:  # noqa: BLE001 - bookkeeping does not fail a turn
-            logger.error(
-                "agent task %s: the tool list was not trimmed (%s); the loaded "
-                "set stays over budget for every conversation's next request",
-                task.name,
-                exc,
-            )
-            await degrade.report(
-                current(),
-                task.agent,
-                f"trim:{task.name}",
-                "the tool list was not trimmed",
-                str(exc),
-            )
-            return
-        if not unloaded:
-            return
-        logger.info(
-            "agent task %s: %d tool(s) unloaded to stay within the budget: %s",
-            task.name,
-            len(unloaded),
-            ", ".join(unloaded),
-        )
 
     #: The steps here that are deliberately *not* taken, and why.
     #:

@@ -473,8 +473,8 @@ hub 提供四个集合级工具：
 
 - `tool_search` 按关键词和语义搜索整个目录；`unloaded_only` 排除已经在清单中的工具。
 - `tool_list` 用 `category`/`source` 过滤条件分页列出目录。
-- `func_tool_load` 把工具放入展示给模型的清单。
-- `_func_tool_unload` 移除它们；`tool_load.autoload` 中的名字会被拒绝。
+- `func_tool_load` 把工具放入展示给模型的清单；加载超过上限时会自动逐出最久未使用的工具，并在 `unloaded` 中列出。
+- `func_tool_unload` 移除指定的工具；`names` 为必填，`tool_load.autoload` 中的名字会被拒绝。
 
 模型可以不加载就直接调用目录中的任何名字：harness 会加载它，并在同一轮中运行这次调用，所以被预算逐出、只留在历史里的名字也照样可用。目录只负责确认工具存在，参数由工具自己的服务判断，它的拒绝就是模型读到的回答。加载后，该工具及其当前声明会保留在每次请求随附的清单中。`tool_load.autoload` 点名启动时即加载的工具；其余工具按需发现。
 

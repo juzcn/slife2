@@ -46,7 +46,6 @@ from slife2.libs.turn.messages import ToolCall
 from slife2.libs.turn.tools import (
     CHECK_NEW_INPUT,
     FUNC_TOOL_UNLOAD,
-    is_harness,
     is_harness_call,
 )
 from slife2.tui.widgets import ChatView
@@ -295,7 +294,7 @@ def _draw_answer(
             # event carries it: it is what strips a marker the sender's channel
             # put in front of the words.
             chat.add_note(text, channel=channel, mids=mids)
-        elif is_harness(call.name) and is_harness_call(call.id):
+        elif is_harness_call(call.id):
             # **A pair the machinery wrote is a line the person can see.**  The
             # pair is skipped as a panel; the machinery's answer is a note — and
             # the trim's five lists become the names that left.  A model's own

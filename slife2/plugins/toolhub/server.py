@@ -11,7 +11,7 @@ server, to a REST API, to a program that wants an API key in its environment.
                              list_tools                    │
                              call_tool                     ├─ their own tools, by `tools/list`
                              servers                       └─ what they declare: a `mcp:` or
-                             _func_tool_unload                `rest-api:` entry, held and called
+                             func_tool_unload                `rest-api:` entry, held and called
                                     │                         by mcp-tools / restapi-tools
                                     └──in-process──▶  `slife2.libs.store.catalogue.ToolStore`
                                                        (the catalogue's own file)
@@ -83,15 +83,13 @@ the home's own `agents/tools.db`, so a tool loaded in one conversation is
 loaded for the next, and a tool loaded yesterday is still loaded after a
 restart — the two things a snapshot in this process could never do.
 
-The budget that bounds it is enforced by the *harness*, not by the gate:
-`_func_tool_unload` is called by the agent server before it saves a turn, and the
-names it unloaded come back — to the harness's log, and to the model, as the
-tool pair the trim is recorded as.  The leading underscore is the system's mark
-for a tool the machinery calls rather than one a model chooses, and the names
-that carry it *and* are in the model's list are the ones whose pairs the harness
-writes into a conversation — the trim, the message a running turn is handed
-(`_check_new_input`), the turn's compaction and the context rebuild.  A pair has
-to name a declared tool, so the model has them too; `tool_load.autoload` is
+The budget that bounds it is enforced **when a load would pass the cap**: the
+load evicts the least recently used tool(s) over `tool_load.threshold` and
+names what it took, so the list never grows past the budget between turns.
+`func_tool_unload` is a normal model tool for taking named tools out of the
+list; a name in `tool_load.autoload` is refused.  The machines' own pairs —
+`_check_new_input`, `_turn_compact` and `_context_rebuild` — are still written
+into conversations and declared in the model's list; `tool_load.autoload` is
 where they are kept from leaving.
 
 Why the tools are *here* and not in the agent
@@ -116,7 +114,7 @@ search reads.
 document and `slife2-skills` serves it (`slife2.plugins.skills.server`), because a family
 that owns a config section *and* its own tool is a family whose next change has
 somewhere to land.  So the hub's own tools are exactly the set-level four —
-`tool_search`, `tool_list`, `func_tool_load`, `_func_tool_unload` — and they
+`tool_search`, `tool_list`, `func_tool_load`, `func_tool_unload` — and they
 are named as themselves rather than `{server}__{tool}`, because there is no
 server to name.
 Neither are ours for the neighbouring reason that the server is slife2:
@@ -266,7 +264,7 @@ SERVER_NAME = TOOLHUB_SERVER_NAME
 #:
 #: It is also the name the hub's **own** tools are catalogued under.  They are
 #: this plugin's tools, served by this process: `tool_search`, `tool_list`,
-#: `func_tool_load` and `_func_tool_unload` — the set-level four, and nothing
+#: `func_tool_load` and `func_tool_unload` — the set-level four, and nothing
 #: else.  Being rows like everything else is what makes one query enough to
 #: answer "what may the model call", and it is why nothing here has to remember
 #: a list of its own.
@@ -335,23 +333,9 @@ SKILLS_SOURCE = _SKILLS_SOURCE
 CLI_SOURCE = _CLI_SOURCE
 JOB_SOURCE = _JOB_SOURCE
 
-#: The trim, and the only name here with **two callers**.  The leading
-#: underscore is the convention — **a name beginning with `_` is a harness
-#: tool**, one the machinery drives rather than one the model chooses — and this
-#: is one of the exceptions to it: the model has it too, because the harness's
-#: trim is recorded in the conversation as a tool pair, and a pair names a tool
-#: the request declares (the rule, and the reason `_func_tool_unload` is a `_`
-#: tool a model sees).  The other is `_check_new_input`, which reaches the
-#: model the same way from the other direction — a message delivered inside a
-#: running turn (`tool_load.autoload`, and `slife2.plugins.agent.server`).  So the model may
-#: call it with the names it
-#: is done with, while the *harness* calls it with none — on this server's API
-#: rather than through `call_tool`, so the trim does not depend on the
-#: catalogue, the routing or the model's list being in any state.  See
-#: `build_server`'s `_func_tool_unload`.
-#: Re-exported for the same reason, and one better: the *agent server* is the
-#: other end of this hop, and it holds `slife2.libs.turn.tools.FUNC_TOOL_UNLOAD`.  Two
-#: copies of a tool name across a wire is a rename that half-works.
+#: The unload tool, by name — a normal model tool beside `func_tool_load` that
+#: removes named tools from the list.  Re-exported so the hub and the
+#: catalogue's row spell one name.
 FUNC_TOOL_UNLOAD = _FUNC_TOOL_UNLOAD
 
 
@@ -383,9 +367,9 @@ INSTRUCTIONS = (
 
 #: How many names one `func_tool_load` may carry.  Each name is its own
 #: catalogue write and its own embedding call — the loop is a `for` over a hop
-#: rather than a batch — and the model's list is trimmed to the budget at every
-#: turn boundary, so a list longer than the budget holds is one the next trim
-#: takes back at the price of embedding everything in it.
+#: rather than a batch — and a load evicts what is over the budget, so a list
+#: longer than the budget holds is one the load itself trims at the price of
+#: embedding everything in it.
 MAX_LOAD_NAMES = 50
 
 
@@ -1916,13 +1900,14 @@ FUNC_TOOL_LOAD_PARAMETERS: dict[str, Any] = {
 
 #: What loading is *for*: it is what puts a tool in the list the model is
 #: *shown*.  A name can be called without being loaded — routing looks it up in
-#: the catalogue and never asks `load_status` (`Catalogue.route`).
+#: the catalogue and never asks `load_status` (`Catalogue.route`).  Loading past
+#: the cap evicts the least recently used tool(s) and names them in `unloaded`.
 FUNC_TOOL_LOAD_DESCRIPTION = (
     "Put tools into the list you are shown before each request. A name from "
     "`tool_search` can be called without loading; loading is what keeps it in "
-    "that list. The answer names what was `loaded` and what was `refused`, "
-    "with a reason for each refusal. The least recently used go when the list "
-    "passes its cap."
+    "that list. The answer names what was `loaded`, what was `refused` (with a "
+    "reason for each refusal), and what was `unloaded`. Loading past the cap "
+    "automatically evicts the least recently used tool(s)."
 )
 
 FUNC_TOOL_UNLOAD_PARAMETERS: dict[str, Any] = {
@@ -1933,22 +1918,16 @@ FUNC_TOOL_UNLOAD_PARAMETERS: dict[str, Any] = {
             "items": {"type": "string"},
             "description": (
                 "The tools to take out of your list, as `tool_search` reports "
-                "them. Empty hands the trim to the harness, which calls it that "
-                "way at a turn boundary."
+                "them. One or several."
             ),
         }
     },
+    "required": ["names"],
 }
 
-#: The description is written for **both** readers of this tool, because it has
-#: two callers and the model is the one that has to be able to tell them apart:
-#: a call it makes itself, and one the harness makes at a turn boundary — the
-#: pair that appears in its history with no names in it.  `_func_tool_unload`'s
-#: own docstring is where the double life is argued.
 FUNC_TOOL_UNLOAD_DESCRIPTION = (
-    "Take tools out of your list. Name the ones you are done with, or leave it "
-    "empty and the harness's trim runs at a turn boundary. A tool the list "
-    "always starts with is refused. Either way the answer names what went."
+    "Take tools out of your list. Name the ones you are done with; a tool the "
+    "list always starts with is refused. The answer names what went."
 )
 
 
@@ -1981,15 +1960,9 @@ def local_tools(
     rows like any other, so one pager answers for all of them instead of each
     family keeping a second one (`slife2.libs.store.catalogue.ToolStore.page`).
 
-    **Trim the list** — `_func_tool_unload`, the one of the three with a second
-    caller.  With no names it is the *budget*: the agent server calls it that way
-    at a turn boundary, the least recently used tools over `tool_load.threshold`
-    go, and the answer names them.  With names it is the model saying what it is
-    done with: a meta tool the model may call.  Being a tool the *model* has is
-    what makes the harness's trim recordable: it is written into the
-    conversation as a pair under this name, so the name has to be one the
-    model's tool list declares — `_func_tool_unload` argues that, and it is the
-    one caller that made this the third rather than the second.
+    **Unload the list** — `func_tool_unload`, a normal model tool.  It takes the
+    named tools the model is done with out of the list; the budget is enforced
+    when a load passes the cap.
 
     `refresh_declared` is handed in rather than reached for because a search or
     a listing is where a family that declares rows has to be current: dropping a
@@ -2088,29 +2061,27 @@ def local_tools(
             # one told to ask for fewer knows exactly what to do.
             raise ToolError(
                 f"func_tool_load takes at most {MAX_LOAD_NAMES} names at a time "
-                f"({len(names)} given): the list is trimmed to the budget at "
-                f"every turn boundary, so load the ones you want now."
+                f"({len(names)} given): loading past the cap evicts the least "
+                f"recently used tools, so load the ones you want now."
             )
-        return await load_tools(catalogue, names)
+        return await load_tools(catalogue, names, live_sources())
 
     async def unload(arguments: dict[str, Any]) -> dict[str, Any]:
-        """Take tools out of the model's list, by name or by budget.
+        """Take named tools out of the model's list.
 
-        Both callers of `_func_tool_unload` arrive here — the model with the
-        names it is done with, and the harness with none — because a tool has
-        one body however many ways it is called.  What the *harness* uses
-        instead is the hub's own API tool of the same name: the trim must not
-        depend on this list, this catalogue or this routing being in any
-        particular state, and `_func_tool_unload` is where that is argued.
+        A normal model tool: the model names the tools it is done with.  The
+        budget is not its business — loading past the cap evicts automatically
+        — so an empty call is refused rather than read as a budget trim.
         """
-        found = await unload_tools(catalogue, live_sources(), _names_of(arguments))
+        names = _names_of(arguments)
+        if not names:
+            raise ToolError("func_tool_unload needs at least one tool name")
+        found = await unload_tools(catalogue, live_sources(), names)
         # **Every one of the five lists is a verdict about a name, and all five
         # are the answer.**  Nothing here is a failure: the model asked about its
         # own list and this is what is true of it — `tool_search` cannot go
         # because the system works by it, `nowhere` because no row has that name,
         # and a name already out of the list is the state the model asked for.
-        # The one caller that must not read it as a judgement is the harness,
-        # which asks with no names and reads `unloaded` (`trim_answer`).
         return _unload_answer(found)
 
     return [
@@ -2157,15 +2128,25 @@ def local_tools(
     ]
 
 
-async def load_tools(catalogue: Catalogue, names: Sequence[str]) -> dict[str, Any]:
+async def load_tools(
+    catalogue: Catalogue,
+    names: Sequence[str],
+    sources: Sequence[str] = (),
+) -> dict[str, Any]:
     """Load tools into the model's list — the one body of a load.
 
     **Two callers, one meaning.**  The model's `func_tool_load` and the
     harness's `tool_load` ask the same question about the same rows; the second
     exists so a call that fits a catalogued tool can run without the model
     spending a turn on the load itself.  The answer is the hub's, not either
-    caller's: `loaded` and `refused` are verdicts, and a refusal carries the
-    sentence the model acts on.
+    caller's: `loaded`, `refused` and `unloaded` are verdicts, and a refusal
+    carries the sentence the model acts on.
+
+    **Loading past the cap evicts.**  After the names are loaded, the catalogue
+    trims the loaded set to `tool_load.threshold` (least recently used first),
+    and the names it took are returned as `unloaded` — normally one when a
+    single load crosses the cap.  `sources` is the caller's because liveness is:
+    a tool a server no longer offers is not part of the budget.
 
     A name that cannot be loaded is a verdict, not a failure.  The call did what
     a load does: it asked the catalogue about every name and got an answer for
@@ -2190,7 +2171,8 @@ async def load_tools(catalogue: Catalogue, names: Sequence[str]) -> dict[str, An
             refused.append({"name": name, "reason": reason})
         else:
             loaded.append(name)
-    return {"loaded": loaded, "refused": refused}
+    unloaded = await catalogue.evict(sources) if loaded and sources else []
+    return {"loaded": loaded, "refused": refused, "unloaded": unloaded}
 
 
 async def unload_tools(
@@ -2198,18 +2180,15 @@ async def unload_tools(
     sources: Sequence[str],
     names: Sequence[str],
 ) -> dict[str, Any]:
-    """Take tools out of the model's list — the harness's trim.
+    """Take tools out of the model's list — the model's own unload.
 
-    **Two ways to say it, and one meaning.**  With names, exactly those go,
-    except for the names in `tool_load.autoload`: the list that starts tools
-    loaded is also the list the model may not empty.  With no names, the
-    *budget* is enforced: the catalogue unloads whatever is over
-    `tool_load.threshold`, least recently used first.
+    The caller names the tools: those go, except for names in
+    `tool_load.autoload`, which the list starts with and the model may not
+    empty.  The budget is not enforced here — loading past the cap evicts on
+    its own.
 
-    **The names that moved are the answer**, and that is the whole reason the
-    trim is a call rather than something the gate does quietly: the caller is
-    the harness — the agent server, at a turn boundary — and *what the model
-    just lost* is a fact only this side can tell it.
+    **The names that moved are the answer**: the model asked about its own list
+    and *what it just lost* is a fact only this side can tell it.
 
     Returns:
         `unloaded`, `refused` (named and in `tool_load.autoload`),
@@ -2224,14 +2203,6 @@ async def unload_tools(
         and the same sentence about `cli:yt-dlp` claims the system protects a
         tool it never had.
     """
-    if not names:
-        return {
-            "unloaded": await catalogue.evict(sources),
-            "refused": [],
-            "no_load_state": [],
-            "unknown": [],
-            "not_loaded": [],
-        }
     autoload = await catalogue.autoload()
     unloaded: list[str] = []
     refused: list[str] = []
@@ -2847,7 +2818,7 @@ def build_server(
     reason a second home costs no second stack.
 
     **The hub's own tools are rows too.**  `tool_search`, `tool_list`,
-    `func_tool_load` and `_func_tool_unload` are this plugin's, and the hub
+    `func_tool_load` and `func_tool_unload` are this plugin's, and the hub
     merges them into the catalogue when it starts — so one query answers "what
     may the model call", with no list of exceptions kept beside it.  What has a
     *body* is still only known here: the row says what the tool is, and
@@ -3556,7 +3527,7 @@ def build_server(
         second index to get wrong.
 
         A tool the hub serves itself — `tool_search`, `func_tool_load`,
-        `_func_tool_unload` — is answered here without leaving the process.  A
+        `func_tool_unload` — is answered here without leaving the process.  A
         plugin's tool reaches it over the connection this process keeps, and one
         a plugin *declares* is routed through the plugin that holds it
         (`call_source`); either way a call is gated on there being something
@@ -3830,69 +3801,9 @@ def build_server(
         enters the list the next request carries, and the call itself runs in
         this turn, whatever its arguments — the tool's own server validates
         them.  The answer is the same verdict `func_tool_load` gives —
-        `loaded`, and `refused` with the sentence the model would have read.
+        `loaded`, `refused`, and `unloaded` if passing the cap evicted a tool.
         """
-        return await load_tools(catalogue, [name])
-
-    @mcp.tool
-    async def _func_tool_unload(names: list[str] | None = None) -> dict[str, Any]:
-        """Trim the model's tool list — the harness's call, and the model's too.
-
-        **Two callers, and the same name, deliberately.**  The agent server runs
-        this at a turn boundary (no names: enforce the budget), and the model
-        may run it too (names: the tools it is done with).  The second caller is
-        what makes the *first* one visible: the harness writes its trim into the
-        conversation as a tool pair, a pair names the tool it calls, and a pair
-        whose name is not in the request's declared tool list is a call the
-        Responses and Messages backends reject.
-        So this is the single `_`-prefixed name a model sees (the exception,
-        and the reason `slife2.plugins.toolhub.server.model_name` does not filter it), and the
-        harness's own trim is a call this tool could genuinely have made.
-
-        **Why the trim is a call at all, rather than the gate dropping the
-        excess.**  Because somebody has to *know*: the tools the model has
-        loaded are what its next request carries, and a list that quietly lost
-        three of them between two turns is a model that looks for a tool it
-        still believes it has.  The harness reads the names back for its log,
-        and the model reads them in the pair — the two halves of that sentence
-        are why the answer is names and text rather than a boolean.
-
-        A turn boundary is also the right moment, and the reason it is not the
-        gate: the list is rebuilt before every model call, so trimming it
-        mid-turn would take away a tool the model had just loaded and was about
-        to use.
-
-        **This is the hub's API, not the model's route.**  The model reaches the
-        same body through `call_tool` — it is a `LocalTool` like `tool_search` —
-        but the harness calls *this*, so a trim cannot be blocked by the
-        catalogue, the routing or the model's list being in some other state
-        than the harness expects.
-
-        Args:
-            names: The tools to take out — one or several.  **Empty means
-                "enforce the budget"**: whatever is over
-                `tool_load.threshold` goes, least recently used first, and
-                nothing named in `tool_load.autoload` is ever a candidate.
-                Naming one of those is refused rather than obeyed: the list
-                that starts loaded is the list the model may not empty.
-
-        Returns:
-            `unloaded` — the names that moved, which is the answer this exists
-            for — plus `refused` (named but not unloadable), `no_load_state` (a
-            playbook or an installed command, which has no list entry to take
-            away), `unknown` (no row has that name) and `not_loaded` (named but
-            already out of the list), and `text`, the same thing said in a
-            sentence.
-        """
-        found = await unload_tools(
-            catalogue,
-            live_sources(),
-            list(names or []),
-        )
-        # `text` is the same answer said as the model reads it — the harness
-        # writes the trim into the conversation as a tool pair, and the pair's
-        # result is text on every wire (`slife2.clients.toolclient.trim_answer`).
-        return {**found, "text": as_tool_text(_unload_answer(found))}
+        return await load_tools(catalogue, [name], live_sources())
 
     @mcp.tool
     async def servers(fresh: bool = True) -> dict[str, Any]:
