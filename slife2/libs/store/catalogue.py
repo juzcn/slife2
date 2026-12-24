@@ -166,7 +166,7 @@ NOT_APPLICABLE = "n/a"
 #: modules: the hub must not be importable from the catalogue's half, and the db
 #: must not import a server.
 MODEL_VISIBLE_HARNESS_TOOLS = frozenset(
-    {"_check_new_input", "_turn_compact", "_context_rebuild"}
+    {"_check_new_input", "_context_compact", "_context_rebuild"}
 )
 
 #: The columns the code reads or writes on `tool`, checked at open in both
@@ -2457,7 +2457,7 @@ def _injectable_sql(sources: Sequence[str]) -> str:
     with it.)
 
     **The exceptions are the harness pairs** — `_check_new_input`,
-    `_turn_compact` and `_context_rebuild`, each written into the conversation
+    `_context_compact` and `_context_rebuild`, each written into the conversation
     as a tool pair.  A pair names a tool, and a request whose history calls a
     tool its `tools` array does not declare is a 400 from the Responses and
     Messages backends.  A tool the model reads in its own history but cannot

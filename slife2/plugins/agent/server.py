@@ -91,8 +91,8 @@ from slife2.libs.turn.runtime import TurnRuntime
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
+    CONTEXT_COMPACT,
     CONTEXT_USAGE,
-    TURN_COMPACT,
 )
 
 from . import membership, model_tools
@@ -108,7 +108,7 @@ __all__ = [
     "ATTACH_IMAGE",
     "CHECK_NEW_INPUT",
     "CONTEXT_USAGE",
-    "TURN_COMPACT",
+    "CONTEXT_COMPACT",
     "SUBAGENT_CREATE",
     "SUBAGENT_REMOVE",
     "Pending",

@@ -1413,7 +1413,7 @@ class AgentSettings:
     #: The fraction of the **prompt budget** (`ModelSettings.prompt_window` —
     #: the window minus the completion the request asks for) at which a turn
     #: compacts its own live context, or **0 for a manual-only
-    #: `_turn_compact`**.  Read by the agent server when the conversation
+    #: `_context_compact`**.  Read by the agent server when the conversation
     #: starts — the same moment as `max_iterations` — which is why it is here
     #: rather than in `context:`: the section a key lives in is the plugin that
     #: reads it, and `context:`'s numbers are the context plugin's.  The budget
@@ -1762,7 +1762,7 @@ DEFAULT_TOOL_LOAD = 100
 #:   an `_async` call returns.  A list without them leaves a background call
 #:   running with no way to ask where it stands or stop it.
 #: * `context_usage` is the only read of how full the turn's view is.  The model
-#:   can call `_turn_compact` before the automatic threshold only if it can see
+#:   can call `_context_compact` before the automatic threshold only if it can see
 #:   how close that threshold is, and having to load the reader first is a step
 #:   between the model and the decision it was told to make.
 #:
@@ -1778,7 +1778,7 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
     "func_tool_load",
     "func_tool_unload",
     "_check_new_input",
-    "_turn_compact",
+    "_context_compact",
     "_context_rebuild",
     "context_usage",
     "skill_use",

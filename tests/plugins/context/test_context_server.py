@@ -40,14 +40,14 @@ from slife2.libs.turn.context import (
 )
 from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
 from slife2.libs.turn.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_COMPACT_HELPER,
+    CONTEXT_COMPACT_TEXT,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_HELPER,
     CONTEXT_REBUILD_TEXT,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
-    TURN_COMPACT,
-    TURN_COMPACT_HELPER,
-    TURN_COMPACT_TEXT,
 )
 from slife2.plugins.context.server import _ask_model, _ask_screen, build_server
 from tests.fakes import StubEmbedder, config_file
@@ -329,7 +329,7 @@ async def test_none_of_the_harness_tools_is_the_models() -> None:
 
     A model may read its own history; the context plugin's own selection tools
     are the harness's, not the model's — a model's selection reaches it through
-    the agent server's `_context_rebuild`/`_turn_compact`, which carry the
+    the agent server's `_context_rebuild`/`_context_compact`, which carry the
     decision schema.  That is a claim about the marks rather than about the
     code, so it is asserted here.
     """
@@ -344,7 +344,7 @@ async def test_none_of_the_harness_tools_is_the_models() -> None:
         "restore",
         "rebuild",
         "__context_rebuild_helper",
-        "__turn_compact_helper",
+        "__context_compact_helper",
     ):
         assert "slife2/audience" not in (listed[name].meta or {})
 
@@ -2620,8 +2620,10 @@ async def test_the_context_rebuild_helper_returns_arguments_or_its_llm_failure()
 
 
 @pytest.mark.asyncio
-async def test_the_turn_compact_helper_returns_arguments_or_its_llm_failure() -> None:
-    """The same contract for `_turn_compact`'s helper."""
+async def test_the_context_compact_helper_returns_arguments_or_its_llm_failure() -> (
+    None
+):
+    """The same contract for `_context_compact`'s helper."""
 
     async def keep(
         agent: str,
@@ -2639,7 +2641,7 @@ async def test_the_turn_compact_helper_returns_arguments_or_its_llm_failure() ->
         build_server(default_config(), embedder=EMBEDDER, select=keep)
     ) as client:
         answer = await client.call_tool(
-            TURN_COMPACT_HELPER,
+            CONTEXT_COMPACT_HELPER,
             {
                 "agent": "jack",
                 "messages": messages,
@@ -2663,7 +2665,7 @@ async def test_the_turn_compact_helper_returns_arguments_or_its_llm_failure() ->
         build_server(default_config(), embedder=EMBEDDER, select=down)
     ) as client:
         answer = await client.call_tool(
-            TURN_COMPACT_HELPER,
+            CONTEXT_COMPACT_HELPER,
             {
                 "agent": "jack",
                 "messages": messages,
@@ -2838,7 +2840,7 @@ async def test_a_call_to_another_tool_is_not_a_decision(monkeypatch) -> None:
 
     async def capture(*_args: Any, **_kwargs: Any) -> StreamChatResult:
         return StreamChatResult(
-            tool_calls=(ToolCall(id="c1", name=TURN_COMPACT, arguments={}),),
+            tool_calls=(ToolCall(id="c1", name=CONTEXT_COMPACT, arguments={}),),
             stop_reason="tool_calls",
         )
 
@@ -2880,7 +2882,7 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
             tool_calls=(
                 ToolCall(
                     id="call_2",
-                    name=TURN_COMPACT,
+                    name=CONTEXT_COMPACT,
                     arguments={"compact": [1]},
                 ),
             ),
@@ -2908,10 +2910,10 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
     assert call["asked"][-1]["role"] == "system"
     assert "Decision" in call["asked"][-1]["content"]
     tool = call["tools"][0]["function"]
-    assert tool["name"] == TURN_COMPACT
-    assert tool["description"] == TURN_COMPACT_TEXT
+    assert tool["name"] == CONTEXT_COMPACT
+    assert tool["description"] == CONTEXT_COMPACT_TEXT
     assert tool["parameters"] == LIVE_REPLY
-    assert call["tool_choice"] == TURN_COMPACT
+    assert call["tool_choice"] == CONTEXT_COMPACT
     assert call["thinking"] == "disabled"
 
 
@@ -2922,7 +2924,7 @@ async def test_the_selector_drops_past_decision_pairs_from_its_view(
     """The selector needs the view it elects from, not past decision traces.
 
     Every tool exchange in the view stays — tool results are what it hides —
-    but a past `_context_rebuild` / `_turn_compact` pair is a selection the
+    but a past `_context_rebuild` / `_context_compact` pair is a selection the
     one-shot call must not copy, so call and result go together.
     """
     seen: list[list[dict[str, Any]]] = []
@@ -2940,7 +2942,7 @@ async def test_the_selector_drops_past_decision_pairs_from_its_view(
         seen.append(asked)
         return StreamChatResult(
             tool_calls=(
-                ToolCall(id="call_2", name=TURN_COMPACT, arguments={"compact": []}),
+                ToolCall(id="call_2", name=CONTEXT_COMPACT, arguments={"compact": []}),
             ),
             stop_reason="tool_calls",
         )

@@ -126,14 +126,14 @@ from slife2.libs.turn.runtime import (
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
+    CONTEXT_COMPACT,
+    CONTEXT_COMPACT_TEXT,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_TEXT,
     CONTEXT_USAGE,
     CONTEXT_USAGE_TEXT,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
-    TURN_COMPACT,
-    TURN_COMPACT_TEXT,
     ApprovalRequest,
     ApprovalVerdict,
     CatalogueAnswer,
@@ -1622,7 +1622,7 @@ class AgentCore:
                 surface=ask_surface if item.watched else None,
             )
             # **The running loop, for the one tool that reads its bill.**  A
-            # `_turn_compact` call is answered with the last measured call, which
+            # `_context_compact` call is answered with the last measured call, which
             # is the number the status bar is showing; the field is cleared where
             # `turn_token` is, so an idle conversation never keeps a loop.
             loop.live = agent_loop
@@ -2801,15 +2801,15 @@ class AgentCore:
         )
         return applied.text
 
-    async def turn_compact(self, ctx: Context, compact: Any = None) -> str:
+    async def context_compact(self, ctx: Context, compact: Any = None) -> str:
         """Drop what this turn no longer needs from the view it is running on.
 
-        **The model-facing description is `TURN_COMPACT_TEXT`** in
+        **The model-facing description is `CONTEXT_COMPACT_TEXT`** in
         `slife2.libs.turn.tools` — one text for the model in a turn and for the
         forced decision call.  This docstring is the code reader's.
 
         **The tool, not the decision.**  The selector is the context plugin's
-        (`__turn_compact_helper`), and what this side owns is the live loop: the
+        (`__context_compact_helper`), and what this side owns is the live loop: the
         state a compaction hides (`Loop.hidden`), the list it must never touch,
         and the answer's voice in the transcript.  The harness calls this when a
         turn's measured context crosses `agent.compact_at`, and the model may
@@ -2869,7 +2869,7 @@ class AgentCore:
             # live view; a selection that dropped nothing changed nothing.
             loop.live.view_changed(ViewCompacted(tuple(sorted(loop.hidden))))
         logger.info(
-            "turn_compact %s seen=%d dropped=%d held=%d decision=%s hold=%s",
+            "context_compact %s seen=%d dropped=%d held=%d decision=%s hold=%s",
             describe((loop.agent, loop.subagent)),
             result.seen,
             result.dropped,
@@ -3084,9 +3084,9 @@ class AgentCore:
                 meta=FOR_THE_MODEL,
             ).model_copy(update={"parameters": RECALL_REPLY}),
             FunctionTool.from_function(
-                self.turn_compact,
-                name=TURN_COMPACT,
-                description=TURN_COMPACT_TEXT,
+                self.context_compact,
+                name=CONTEXT_COMPACT,
+                description=CONTEXT_COMPACT_TEXT,
                 meta=FOR_THE_MODEL,
             ).model_copy(update={"parameters": LIVE_REPLY}),
             FunctionTool.from_function(

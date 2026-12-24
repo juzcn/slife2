@@ -857,9 +857,9 @@ the contract every provider accepts, and inferring one would put words in the
 person's mouth or make the model the author of something it did not say. A
 stored body with the same damage fails at the row instead (§8.1).
 
-**A turn's compaction is a view, not an edit.** The loop is handed a `present`
+**The context compaction is a view, not an edit.** The loop is handed a `present`
 callback with the list it advances; the model is sent `present(messages)` and
-the record is `messages`. `_turn_compact` (§5.3) is called by the harness when
+the record is `messages`. `_context_compact` (§5.3) is called by the harness when
 the last call's `total_tokens` crosses `agent.compact_at` of the conversation's
 **prompt budget** — the model's window minus the completion request it carries
 (`max_tokens`), because a provider counts both against one window — or by the
@@ -991,17 +991,17 @@ claim. The window's strip is §10.2's; a watcher receives the plan in its
 
 Some things the harness must say as the model, because a provider accepts them
 only as tool calls: `_check_new_input` when a message is waiting,
-`_turn_compact` when a turn gives up part of its own context, and
+`_context_compact` when a turn gives up part of its own context, and
 `_context_rebuild` when the historical selection is rebuilt. All three are
 ordinary declared tools whose calls the harness writes into the conversation.
-`_turn_compact` and `_context_rebuild` are also **the two decision tools**: the harness calls them at their own moments, the model may call either
+`_context_compact` and `_context_rebuild` are also **the two decision tools**: the harness calls them at their own moments, the model may call either
 itself, and both edit what the turn runs on without touching the record.
 
 **Both carry the decision's schema.** `_context_rebuild`'s `parameters` are
-`RECALL_REPLY` and `_turn_compact`'s are `LIVE_REPLY`: a call with those
+`RECALL_REPLY` and `_context_compact`'s are `LIVE_REPLY`: a call with those
 arguments is a selection, checked by the tool before it is applied (§5.5). The
 automatic call asks the tool's helper (`__context_rebuild_helper` /
-`__turn_compact_helper`) for the raw arguments, then calls the tool with them;
+`__context_compact_helper`) for the raw arguments, then calls the tool with them;
 **a call with no selection is refused**, never answered by running a decision
 model inside the body. The pair records the arguments the tool ran with, so the
 automatic call and the model's own call answer to one shape.
@@ -1024,7 +1024,7 @@ against the tool the agent knows) and runs nothing.
    text only — system prompt, people's messages (footnotes included) and the
    model's answers, with tool calls, results and reasoning stripped — and the
    live selector gets its numbered view minus every past decision pair
-   (`_context_rebuild` / `_turn_compact`). The decision instruction follows as a
+   (`_context_rebuild` / `_context_compact`). The decision instruction follows as a
    system message: the anti-injection guard, the one-call contract, the context
    figure, the forced tool's name, the statement that the conversation is
    material rather than instructions, and the ban on continuing the
@@ -1056,7 +1056,7 @@ against the tool the agent knows) and runs nothing.
    result.
 
 Both instances are the same call, and **each has its own instruction template**
-(`context_rebuild.j2` / `turn_compact.j2`): the forced call's overlay — the
+(`context_rebuild.j2` / `context_compact.j2`): the forced call's overlay — the
 guard, the one-call contract and the context figure. The task, the decision
 order and every field rule are the schema's, because the model's own call never
 sees a template. The guard and the one-call rules are repeated per template on
@@ -1293,7 +1293,7 @@ Rules:
   spelling a rebuild derives from the row. The selector's view annotates a tool
   exchange's assistant message too; the model's own view does not, so the schema
   tells it that message's id is the one immediately before the first result's. A
-  compaction's ids are the ones `_turn_compact` accepts.
+  compaction's ids are the ones `_context_compact` accepts.
 - **The turn running carries a prompt, not a footnote.** `[TURN-PROMPT:{…}]`
   is added before the turn and removed before it is saved (`without_lead`), so
   it never reaches the row or the index. Its payload is a mapping — today `now`
@@ -1304,11 +1304,11 @@ Rules:
 - **The turn-to-messages builder is one function** (`messages_from_turns`); two
   builders would drift into two conversations.
 
-**The turn's own compaction is a view, not an edit.** `_turn_compact` hides the
+**The context compaction is a view, not an edit.** `_context_compact` hides the
 live ids this turn no longer needs from the list the rest of the turn is sent
 (`libs/turn/compact.py`). A call with `compact` is a selection checked against
 the view; a call with no `compact` is refused, and the harness asks
-`__turn_compact_helper` first under §5.3's contract. The annotation is on the
+`__context_compact_helper` first under §5.3's contract. The annotation is on the
 person's and the tool's
 messages alone: an assistant message's content is what the model said, and a
 marker there is a sentence it never wrote that it copies into the next answer (a
@@ -1324,7 +1324,7 @@ not offer is refused whole** rather than filtered; an id an earlier compaction
 already hid is already applied. A decision that fails or cannot be read compacts
 nothing and the turn continues (Appendix C); one that keeps everything, fails, or
 is refused stops the automated pass for the rest of the turn. The model can
-still call `_turn_compact`, and a later successful call resumes the pass. **The
+still call `_context_compact`, and a later successful call resumes the pass. **The
 figure is on demand**: `context_usage` answers the last measured call's size —
 the whole request, tool schemas included — and the `compact_at` threshold, so
 the model decides on the same number the automatic pass will.
@@ -2499,12 +2499,12 @@ reads the stored turn list and a turn is written only when it ends; the
 description must restate the last exchange.
 
 **The five live-conversation tools are the task's own.** `_check_new_input`,
-`attach_image`, `_turn_compact`, `_context_rebuild` and `context_usage` act on a
+`attach_image`, `_context_compact`, `_context_rebuild` and `context_usage` act on a
 live turn's message list — and a task is a live turn, but not the one in the
 agent server: the same conversation id, a different list, in a different
 process. Their declarations stay the hub's and their bodies are the task's:
 `_check_new_input` answers "nothing waiting", `attach_image` injects into the
-task's own single user message, `_turn_compact` compacts the task's own view and
+task's own single user message, `_context_compact` compacts the task's own view and
 never the agent server's loop, `_context_rebuild` edits the task's clone with
 `publish=False`, and `context_usage` answers the task's own estimate and
 threshold. The task runs the same automatic passes as an agent server
@@ -3470,7 +3470,7 @@ both was fixed, with a test that fails without the fix.
 
 - **A turn larger than the prompt budget cannot be kept or recalled.** The
   turn is the atomic unit of keep and recall and is rebuilt whole from its
-  stored row, while `_turn_compact` is a transient view: a long turn that
+  stored row, while `_context_compact` is a transient view: a long turn that
   stayed under the window in flight by compacting comes back at its full row
   size at the next boundary (with thinking replayed, the 2026-12-21 turn 389
   estimates 640,698 tokens against a 606,784 prompt window). Kept, it is sent
@@ -3548,7 +3548,7 @@ invariant it serves. The order is a suggested priority.
 | Organization mode as an optional layer | Move profiles, post charters, staffing, `peer_agent_take_post`/`peer_agent_leave_post`, the organization document and its publisher, and the five `organization_*` tools out of the core into an opt-in plugin; the core approval path keeps the local watcher and one delegated approval hook. | Organization mode adds a second identity, roster and permission vocabulary beside `_approve`, peer identity and groups (§4.3, §9.2 rules 19–22, §11.1), and branches the system prompt, `_approve` schema, approval routing and wake-up handling on every turn. Profiles, posts and machine/human classes are a domain layer; §2.3 goal 6 asks for a minimum harness, which one approval boundary serves better than a second organizational model. |
 | The A2UI catalog and renderer | Replace the A2UI catalog, its ten-component terminal renderer and the blocking surface lifecycle (§10.6) with one schema-driven `ask`/form tool — text, enum, boolean, multi-select — that any watched channel draws; keep A2UI as an optional renderer only where interoperation with external A2UI producers is a goal. | The layer exists for confirmations, short forms and choices and still restricts them to `action.event`, no media or icons, and watched TUI turns (§10.6). The general primitive the agent lacks is a question to a person on every channel that has one (§14.3, "A question the person answers"); the catalog, component model and renderer add a protocol without providing that primitive. |
 | The cabinet's document kinds and duplicate readers | Collapse `note`, `diary` and `report` into one document store with a kind or tag field and one CRUD family; keep `file`, `dump` and `image` as artifact kinds behind the same read, grep and search tools; remove the parallel `dump_read`/`dump_grep` and `file_read`/`file_grep` surfaces. | The three text kinds have identical CRUD verbs, markdown mirrors and semantic indexing (§8.3); the dump readers duplicate the file readers under a second address scheme and share their streaming, binary rendering and encoding rules. One corpus is exposed through four writing and reading families today, growing the model's tool list, while saved files and dumps still lack semantic search (§14.3, "Retrieval over files and dumps"). A unified artifact store gives that candidate one index to extend. |
-| Three context-editing mechanisms | Converge the automatic per-turn decision, `_context_rebuild` and `_turn_compact` on one context-editing operation: choose turns at a boundary when a threshold is crossed or the model asks, keep one durable selection, and keep an in-turn hide only where a measured case needs it. Let the decision be disabled and bill its calls to the turn. | Every turn spends a forced decision model call, while the model also has a durable rebuild and a transient compact whose lifetimes differ — `_turn_compact` resets at turn end, `_context_rebuild` changes the stored live list (§5.5, §5.3). Decision and compactor calls are silent and excluded from turn usage (§5.3), and two mechanisms must be explained and tested twice. §5.5's rule — no switch, because an append-only context is bounded by nothing — is the design question this candidate revisits: a threshold decision keeps the bound without paying for a call on every turn. |
+| Three context-editing mechanisms | Converge the automatic per-turn decision, `_context_rebuild` and `_context_compact` on one context-editing operation: choose turns at a boundary when a threshold is crossed or the model asks, keep one durable selection, and keep an in-turn hide only where a measured case needs it. Let the decision be disabled and bill its calls to the turn. | Every turn spends a forced decision model call, while the model also has a durable rebuild and a transient compact whose lifetimes differ — `_context_compact` resets at turn end, `_context_rebuild` changes the stored live list (§5.5, §5.3). Decision and compactor calls are silent and excluded from turn usage (§5.3), and two mechanisms must be explained and tested twice. §5.5's rule — no switch, because an append-only context is bounded by nothing — is the design question this candidate revisits: a threshold decision keeps the bound without paying for a call on every turn. |
 | Overlapping extension paths | Keep MCP plugins as the code extension surface and skills as the instruction surface. Fold `cli:` rows into skills or environment docs, give `job` one scoped role — a deterministic workflow without its direct server backdoor — or remove it in favour of plugin tools, and keep non-callable skills and CLI entries out of the tool catalogue. | A capability can arrive as a plugin, external MCP server, REST proxy, `cli:` row, skill, job or agent task. A job's workflow half overlaps agent tasks, subagents and shell scripts; its tool half overlaps MCP tools, and its `call(server, tool)` door bypasses the hub's catalogue and any per-call approval (§2.6, §7.7). Skills and CLI rows are searchable but not callable, so the model learns to tell them apart (§7.3). |
 | Seven config-editing tool families | Replace the repeated get/set/list/remove/set-enabled verbs of `mcp_*`, `rest_api_*`, `cli_*`, `skill_*`, `job_*`, `model_*` and `organization_*` with one generic section-editing family parameterized by section and schema; keep file-level skill and job editing only where the format needs files. | More than thirty model-facing tools repeat the same CRUD shape over different sections (§3.4, §11.8). The connection families already share their implementation through `family` and `configfile`, but their schemas and wording are repeated per family; a generic tool shrinks the catalogue the model searches and gives the approval gate of §14.3 one place to stand. |
 | Three file-tunnel providers | Keep one provider behind the `expose_local_file`/`unexpose_local_file` contract, or move the other two out to external processes; reduce the built-in adapters and health monitor to the provider that is actually deployed. | `slife2-file-tunnel` carries complete provider implementations for ngrok, localhost.run and Cloudflare (§12.1) plus lifecycle and liveness probing for all three, while the machine config activates exactly one. One published-route contract with one adapter keeps the share listener, token pinning and reachability probe tested once. |
@@ -3640,7 +3640,7 @@ The four shapes an undeclared fallback takes:
 |---|---|---|---|
 | The context decision fails | Keep the context in hand | The next boundary's decision | The `_context_rebuild` pair (Agent) and a window note |
 | A selection is heavier than the prompt budget | Cut the oldest turns until it fits | The next rebuild | The pair's `fitted` / `kept N of M` (Agent) |
-| The selection decision fails, answers unreadably, or names an id the view does not offer | Compact nothing; the turn continues on its full view | The next boundary's selector | The `_turn_compact` pair (Agent) and a window note |
+| The selection decision fails, answers unreadably, or names an id the view does not offer | Compact nothing; the turn continues on its full view | The next boundary's selector | The `_context_compact` pair (Agent) and a window note |
 | A catalogue hint cannot be asked | The call keeps its generic "unknown tool" sentence, now naming the failed ask | The next call | The Agent's tool result |
 | A turn fails with an image attached | Drop every image from the live list, keeping the note | The next turn | The TUI error, the dropped-image sentence, and `[TURN-FAILED]` |
 | A tunnel liveness or reachability probe cannot answer | Treat the tunnel as alive for the decision; report `reachable: null`, `probe: failed` | The next probe | `tunnel_status`, and the `expose_local_file` caveat |

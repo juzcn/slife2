@@ -42,7 +42,7 @@ the turn runs on.  The screen takes no action word (`clear`/`keep`) and no
 and a screen reply the model could copy from it was echoed back as a clear (or
 a lazy keep-all); forcing every answer to name its turn ids removes both.
 
-**The live selection is the same decision, one question later.**  `_turn_compact`
+**The live selection is the same decision, one question later.**  `_context_compact`
 asks which of the running turn's messages it no longer needs; `parse_live` reads
 that answer into the live message ids to drop, and `LIVE_REPLY` is its schema.
 The same call and failure rules apply (`slife2.plugins.context.server`; SDD
@@ -76,10 +76,10 @@ from slife2.libs.harness.markers import wrap
 from slife2.libs.turn.messages import UnreadableMessage
 from slife2.libs.turn.prompt import render_instruction
 from slife2.libs.turn.tools import (
+    CONTEXT_COMPACT,
     CONTEXT_REBUILD,
     INTERRUPTED,
     RECALL_SCREEN,
-    TURN_COMPACT,
 )
 
 #: The decision model's instruction, **one template per decision**, shipped as
@@ -92,7 +92,7 @@ from slife2.libs.turn.tools import (
 #: purpose: calibrating one decision's wording must not move the other.
 DECISION_TEMPLATES = {
     CONTEXT_REBUILD: "context_rebuild.j2",
-    TURN_COMPACT: "turn_compact.j2",
+    CONTEXT_COMPACT: "context_compact.j2",
     RECALL_SCREEN: "recall_screen.j2",
 }
 
@@ -703,7 +703,7 @@ def parse_with_reason(text: str) -> tuple[Decision | None, str]:
 
 #: The one task paragraph each decision carries.  **The envelope is shared and
 #: the task is not**: `_context_rebuild` chooses turns for the current work,
-#: while `_turn_compact` edits the running turn's view and its job is to keep
+#: while `_context_compact` edits the running turn's view and its job is to keep
 #: that turn from growing past its window.  The paragraph used to be in the
 #: template as one text, and the compact read turn-selection rules it could not
 #: act on; the field rules stay in each schema.
@@ -711,7 +711,7 @@ def decision_instruction(usage: str, tool: str) -> str:
     """What a decision model is told, in that tool's own template.
 
     **One template per decision.**  The anti-injection guard and the one-call
-    rules are repeated in `context_rebuild.j2`, `turn_compact.j2` and
+    rules are repeated in `context_rebuild.j2`, `context_compact.j2` and
     `recall_screen.j2` on purpose: the decisions need different emphases, and a
     shared envelope made a calibration of one move the other.  Each template
     names its own tool and carries its own task; the field rules stay in its
@@ -1293,7 +1293,7 @@ def messages_from_turns(
 
 
 #: The two decision tools whose calls stay in a turn's record as pairs.
-_DECISION_TOOLS = (CONTEXT_REBUILD, TURN_COMPACT)
+_DECISION_TOOLS = (CONTEXT_REBUILD, CONTEXT_COMPACT)
 
 
 def conversation_text(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -1342,7 +1342,7 @@ def without_decision_pairs(
 
     **A past decision's pair is not an example.**  Every turn's first boundary
     leaves a `_context_rebuild` call and its report in the conversation, and a
-    compaction leaves a `_turn_compact` pair; each is a selection in the exact
+    compaction leaves a `_context_compact` pair; each is a selection in the exact
     shape the one-shot decision model is about to fill, and a model that copies
     one (an empty `keep.turn_ids: []` above all) restates an older decision
     instead of making this one.  The pair stays in the agent's conversation,

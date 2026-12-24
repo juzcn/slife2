@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `_turn_compact` is renamed `_context_compact`, and its helper
+  `__context_compact_helper`: the tool drops messages from the current context
+  view, not only the running turn.
 - Tool list trimming moved into loading: `func_tool_load` enforces
   `tool_load.threshold` when a load passes the cap, evicting the least recently
   used tool(s) and naming them in the answer's `unloaded` list. The harness no

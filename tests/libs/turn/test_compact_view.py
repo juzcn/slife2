@@ -330,7 +330,7 @@ def test_a_task_report_claims_no_record() -> None:
 
 
 def test_the_two_compaction_refusals_are_one_sentence_each() -> None:
-    """Both servers that serve `_turn_compact` read these; the copies they each
+    """Both servers that serve `_context_compact` read these; the copies they each
     carried were model-facing text that could drift."""
     from slife2.libs.turn import compact as compact_module
 

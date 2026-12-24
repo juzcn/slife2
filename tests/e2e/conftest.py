@@ -152,7 +152,7 @@ def _config_text(
     """The home file and the machine file, because the addresses are the machine's."""
     servers = "\n".join(f"  {name}: {{port: {port}}}" for name, port in ports.items())
     # **The names the system works by are read from their one spelling.**  A
-    # copy here is a copy that falls behind (it did when `_turn_compact`
+    # copy here is a copy that falls behind (it did when `_context_compact`
     # arrived), and the e2e lane is outside the fast run that would have said
     # so — its first sign is every scenario failing to load this file.
     required = "\n".join(f"    - {name}" for name in REQUIRED_AUTOLOAD)

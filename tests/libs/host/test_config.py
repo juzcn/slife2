@@ -319,8 +319,8 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     assert CHECK_NEW_INPUT in MODEL_VISIBLE_HARNESS_TOOLS
 
 
-def test_turn_compact_is_held_together_across_the_same_boundaries() -> None:
-    """`_turn_compact` is written into a conversation, so the same four agree.
+def test_context_compact_is_held_together_across_the_same_boundaries() -> None:
+    """`_context_compact` is written into a conversation, so the same four agree.
 
     It is the third harness pair: the server declares it and writes the call,
     the autoload keeps it in the model's list, the store's gate lets the
@@ -330,11 +330,11 @@ def test_turn_compact_is_held_together_across_the_same_boundaries() -> None:
     """
     from slife2.libs.host.config import REQUIRED_AUTOLOAD
     from slife2.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
-    from slife2.plugins.agent.server import TURN_COMPACT
+    from slife2.plugins.agent.server import CONTEXT_COMPACT
 
-    assert TURN_COMPACT == "_turn_compact"
-    assert TURN_COMPACT in REQUIRED_AUTOLOAD
-    assert TURN_COMPACT in MODEL_VISIBLE_HARNESS_TOOLS
+    assert CONTEXT_COMPACT == "_context_compact"
+    assert CONTEXT_COMPACT in REQUIRED_AUTOLOAD
+    assert CONTEXT_COMPACT in MODEL_VISIBLE_HARNESS_TOOLS
 
 
 def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:

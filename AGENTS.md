@@ -30,7 +30,7 @@ Every function tool takes `_timeout`, `_async` and `_approve`. `_async` answers 
 | CLI | `cli_get`, `cli_list`, `cli_set`, `cli_remove`, `cli_set_enabled` |
 | Models | `model_get`, `model_list`, `model_set`, `model_remove`, `model_switch` |
 
-Harness tools — `_check_new_input`, `_turn_compact`, `_context_rebuild` — are the harness's; it calls them, and so may you.
+Harness tools — `_check_new_input`, `_context_compact`, `_context_rebuild` — are the harness's; it calls them, and so may you.
 
 ## Configured sources
 

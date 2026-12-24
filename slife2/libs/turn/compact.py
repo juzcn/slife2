@@ -28,7 +28,7 @@ is refused whole — a tool error for the model's own call, a report for the
 automatic one — so the turn continues on its full view instead of failing the
 next request.  Being wrong costs a call, not a turn.
 
-**A selection is read by one parser.**  The model's own `_turn_compact` call
+**A selection is read by one parser.**  The model's own `_context_compact` call
 writes the same `compact` list the selector writes, so it is read by
 `slife2.libs.turn.context.parse_live` and checked here — the shape and the ids
 answer to one rule, whichever party wrote the list.
@@ -46,7 +46,7 @@ from slife2.libs.turn.tokens import estimate_turn_tokens
 
 
 class Refusal(Exception):
-    """A `_turn_compact` call that cannot be applied, in the tool's own words.
+    """A `_context_compact` call that cannot be applied, in the tool's own words.
 
     **The sentence is shared; the exception type is the server's.**  The tool
     body's refusal, the unreadable selection and the parser's own refusal are
@@ -56,7 +56,7 @@ class Refusal(Exception):
     """
 
 
-#: The refusal a `_turn_compact` call that names no selection gets.  **One
+#: The refusal a `_context_compact` call that names no selection gets.  **One
 #: sentence for the two servers that serve the tool** (the agent's and an agent
 #: task's): both bodies had their own copy, and it is model-facing text.
 NO_SELECTION = (
@@ -304,7 +304,7 @@ def unknown_ids(
 
     The caller refuses the whole selection rather than applying the part of it
     that resolves, because the rest would be a decision the model did not make
-    (`slife2.libs.turn.runtime.compact_turn`).
+    (`slife2.libs.turn.runtime.compact_context`).
     """
     offered = set(selectable) | set(hidden)
     return [mid for mid in ids if mid not in offered]
@@ -321,7 +321,7 @@ def split_exchanges(view: Sequence[Message], ids: Collection[str]) -> list[list[
     half-named exchange: the safe direction is to keep the pair, and naming
     both is the decision the model can make because the selector's view
     annotates the assistant message too (`projection`).  The returned groups
-    are the ids that stayed; `compact_turn` filters them out of the drop and
+    are the ids that stayed; `compact_context` filters them out of the drop and
     records them in `Compacted.held`.
     """
     chosen = set(ids)

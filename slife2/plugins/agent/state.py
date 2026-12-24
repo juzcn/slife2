@@ -366,7 +366,7 @@ class Loop:
     #: value guard, because a queued turn may have replaced it first).
     turn_token: str = ""
     #: The loop running this turn, or None when the conversation is idle.  The
-    #: `_turn_compact` handler reads its last measured call — the figure the
+    #: `_context_compact` handler reads its last measured call — the figure the
     #: status bar is showing — and the turn that set it clears it on the way out
     #: under the same value guard `turn_token` uses.
     live: AgentLoop | None = None

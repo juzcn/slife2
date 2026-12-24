@@ -454,8 +454,8 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     # business — this is about which names it serves, and what they are.
     assert sorted(t.name for t in tools) == [
         "_check_new_input",
+        "_context_compact",
         "_context_rebuild",
-        "_turn_compact",
         "answer_approval",
         "answer_surface",
         "attach_image",
@@ -481,7 +481,7 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     # paths.
     by_name = {tool.name: tool for tool in tools}
     assert by_name["_context_rebuild"].input_schema == RECALL_REPLY
-    assert by_name["_turn_compact"].input_schema == LIVE_REPLY
+    assert by_name["_context_compact"].input_schema == LIVE_REPLY
 
 
 @pytest.mark.asyncio

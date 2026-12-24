@@ -21,8 +21,8 @@ The two decision models, and where they sit in a turn
 `restore` runs when a conversation starts.  After it, the harness assembles the
 arguments of each decision tool through its `__<tool>_helper` before the
 automatic call, and the tool executes with them: `__context_rebuild_helper` for
-`_context_rebuild` at the first boundary, `__turn_compact_helper` for
-`_turn_compact` when the turn crosses `agent.compact_at`:
+`_context_rebuild` at the first boundary, `__context_compact_helper` for
+`_context_compact` when the turn crosses `agent.compact_at`:
 
 ```
 send_message
@@ -32,7 +32,7 @@ send_message
        first boundary → __context_rebuild_helper → _context_rebuild
                                                      ← keep ∪ recall, one decision call
                                                        (a second keep when recall finds candidates)
-       each compact_at crossing → __turn_compact_helper → _turn_compact
+       each compact_at crossing → __context_compact_helper → _context_compact
                                                      ← what the turn still needs,
                                                        one decision call
        save                                           the new id joins the live list
@@ -41,7 +41,7 @@ send_message
 **The helpers are agent-invisible.**  Each is a `__`-prefixed tool on this
 plugin with no model audience; the agent never sees it, no pair is written
 under its name, and the forced tool call advertises the real harness tool
-(`_context_rebuild` / `_turn_compact`) with its own schema.  Its only failure is
+(`_context_rebuild` / `_context_compact`) with its own schema.  Its only failure is
 its own model call failing: it returns `{"arguments": …, "failure": …}`, and the
 harness writes the tool's pair with `argument assembly failed: <reason>` as its
 result — the failure counts against the tool the agent knows — and runs nothing.
@@ -51,7 +51,7 @@ result — the failure counts against the tool the agent knows — and runs noth
 instruction and log subject; SDD §5.3 states the contract they answer to.
 **The answer is raw
 arguments and is not parsed here**: the harness calls `_context_rebuild` /
-`_turn_compact` with them, and those tools check legality and answer with a
+`_context_compact` with them, and those tools check legality and answer with a
 tool error when the arguments are wrong.  The agent reads that error and can
 correct the call itself.  There is no repair round and no second check.
 
@@ -60,8 +60,8 @@ plugin's API and not the model's either — but it is reached through
 `_context_rebuild`, a *harness tool*: LLM-visible, auto-invoked at the first
 boundary, and written into the conversation as a pair whose answer reports what
 was kept and recalled (`slife2.libs.turn.tools` tells the two words apart).  The
-model has `turn_list`, `turn_read`, `_context_rebuild` and `_turn_compact`; the
-helpers `__context_rebuild_helper` and `__turn_compact_helper` assemble those
+model has `turn_list`, `turn_read`, `_context_rebuild` and `_context_compact`; the
+helpers `__context_rebuild_helper` and `__context_compact_helper` assemble those
 tools' arguments for the harness and are never shown to the model; the
 decision model still decides the selection, and the footnote it reads on each
 turn is how it says what it wants kept without calling anything
@@ -131,14 +131,14 @@ from slife2.libs.turn.context import Decision
 from slife2.libs.turn.messages import StreamChatResult, ToolSpec, Usage
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_COMPACT_HELPER,
+    CONTEXT_COMPACT_TEXT,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_HELPER,
     CONTEXT_REBUILD_TEXT,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
-    TURN_COMPACT,
-    TURN_COMPACT_HELPER,
-    TURN_COMPACT_TEXT,
 )
 
 logger = logging.getLogger(__name__)
@@ -223,7 +223,7 @@ class Selector(Protocol):
     """The live compaction selector, as a seam: the view and its candidates in,
     the selection tool's raw argument text out.
 
-    One call and no parse, for `DecisionModel`'s reason: `_turn_compact` checks
+    One call and no parse, for `DecisionModel`'s reason: `_context_compact` checks
     the arguments it receives.
     """
 
@@ -281,7 +281,7 @@ async def _ask_tool(
     has nowhere else to put the answer.
 
     **The tool is named, not run.**  For the two decision tools the forced name
-    is the real tool's (`_context_rebuild` / `_turn_compact`); the recall screen
+    is the real tool's (`_context_rebuild` / `_context_compact`); the recall screen
     has no real tool and names its own internal `_recall_screen`, whose call is
     consumed inside `rebuild` and never enters a conversation.  This function
     talks to the model server directly and never the toolhub: what comes back is
@@ -305,7 +305,7 @@ async def _ask_tool(
     decisions (`_context_rebuild`, `_recall_screen`) get the conversation's
     text only (`decisions.conversation_text`): the system prompt, people's
     messages and the model's own answers, never a tool call, result or
-    reasoning trace.  The live selector (`_turn_compact`) needs the numbered
+    reasoning trace.  The live selector (`_context_compact`) needs the numbered
     view it elects from, so its tool exchanges stay — only past decision pairs
     are dropped (`decisions.without_decision_pairs`).  The caller's list is
     never changed.
@@ -315,7 +315,7 @@ async def _ask_tool(
     """
     shaped = (
         decisions.without_decision_pairs(messages)
-        if tool_name == TURN_COMPACT
+        if tool_name == CONTEXT_COMPACT
         else decisions.conversation_text(messages)
     )
     tool = ToolSpec(name=tool_name, description=tool_text, parameters=parameters)
@@ -387,7 +387,7 @@ async def _ask_selector(
 ) -> str:
     """The live selector's forced tool call, over the view the caller annotated.
 
-    **The forced tool is `_turn_compact`** — the name, description and schema
+    **The forced tool is `_context_compact`** — the name, description and schema
     the model already calls in a turn.  **The ids are already on the messages.**
     The live view writes each message's `[MESSAGE:{"id": …}]` annotation before
     the request, so this call adds nothing: the selector reads the ids the
@@ -395,7 +395,7 @@ async def _ask_selector(
     context figure the caller measured — the same figure the status bar and the
     turn prompt show; the rules (the fixed two, the tool-exchange legality) are
     the schema's, `decisions.LIVE_REPLY`.  The call rules are `_ask_tool`'s, and
-    the answer is unchecked: `_turn_compact` checks it.
+    the answer is unchecked: `_context_compact` checks it.
 
     `selectable` is the seam's candidate set, handed to an injected selector
     so a test can script an answer against it; the instruction does not list it,
@@ -409,10 +409,10 @@ async def _ask_selector(
         subagent,
         model,
         messages,
-        tool_name=TURN_COMPACT,
-        tool_text=TURN_COMPACT_TEXT,
+        tool_name=CONTEXT_COMPACT,
+        tool_text=CONTEXT_COMPACT_TEXT,
         parameters=decisions.LIVE_REPLY,
-        instruction=decisions.decision_instruction(usage, TURN_COMPACT),
+        instruction=decisions.decision_instruction(usage, CONTEXT_COMPACT),
         kind="compactor",
     )
 
@@ -1475,8 +1475,8 @@ def build_server(
             lambda: ask_model(agent, subagent, model, messages, usage=usage),
         )
 
-    @mcp.tool(name=TURN_COMPACT_HELPER)
-    async def turn_compact_helper(
+    @mcp.tool(name=CONTEXT_COMPACT_HELPER)
+    async def context_compact_helper(
         agent: str,
         messages: list[dict[str, Any]],
         selectable: list[str],
@@ -1485,10 +1485,10 @@ def build_server(
         subagent: str = "",
         context_tokens: int = 0,
     ) -> dict[str, Any]:
-        """Assemble `_turn_compact`'s arguments for the harness's call.
+        """Assemble `_context_compact`'s arguments for the harness's call.
 
         **Agent-invisible**, for `__context_rebuild_helper`'s reason: the
-        harness calls it before its automatic `_turn_compact` call, never a
+        harness calls it before its automatic `_context_compact` call, never a
         model.  The ids are the live view's, each message already carries its
         `[MESSAGE:{"id": …}]`, and nothing is stored with them.  `messages` is
         the view — the list the model will run on, not the turn's record — and
@@ -1501,7 +1501,7 @@ def build_server(
 
         `arguments` is the forced call's raw argument text and `failure` is
         `""` for an answer, otherwise why the LLM call did not produce one.
-        `_turn_compact` checks the arguments against the view; an unknown id or
+        `_context_compact` checks the arguments against the view; an unknown id or
         a split tool exchange is that tool's error result, and the agent
         corrects it.
 

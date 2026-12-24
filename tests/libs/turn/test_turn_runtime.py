@@ -34,8 +34,8 @@ from slife2.libs.turn.runtime import (
 )
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
+    CONTEXT_COMPACT_HELPER,
     CONTEXT_REBUILD_HELPER,
-    TURN_COMPACT_HELPER,
     ToolRegistry,
 )
 
@@ -147,7 +147,7 @@ async def test_restore_refuses_a_turn_id_that_is_not_one(
     out of the restore.  Each is a store answer this build did not write, and
     an id that got in would be written back into the live-context list by the
     next publishing rebuild — the same rule `Recorder.remember_turn` and
-    `turn_compact_helper` keep for the ids they read.
+    `context_compact_helper` keep for the ids they read.
     """
     store = Store(restore={"messages": [], "turn_ids": turn_ids, "turns": []})
     with pytest.raises(UnreadableAnswer, match="turn-id list"):
@@ -625,7 +625,7 @@ async def test_a_model_selection_is_read_by_the_selector_parser() -> None:
     """The model's own call and the selector's answer are one shape, one read."""
     hidden: set[str] = set()
 
-    result = await wired(Store()).compact_turn(
+    result = await wired(Store()).compact_context(
         IDENTITY,
         a_view(),
         hidden,
@@ -715,7 +715,7 @@ async def test_a_half_named_exchange_stays_while_the_rest_is_applied() -> None:
     """
     hidden: set[str] = set()
 
-    result = await wired(Store()).compact_turn(
+    result = await wired(Store()).compact_context(
         IDENTITY,
         an_exchange_view(),
         hidden,
@@ -733,7 +733,7 @@ async def test_a_half_named_exchange_alone_drops_nothing() -> None:
     """The old refusal's case: only one member is named, so nothing moves."""
     hidden: set[str] = set()
 
-    result = await wired(Store()).compact_turn(
+    result = await wired(Store()).compact_context(
         IDENTITY,
         an_exchange_view(),
         hidden,
@@ -755,7 +755,7 @@ async def test_a_selection_naming_an_id_the_view_does_not_offer_is_refused() -> 
     """
     hidden: set[str] = set()
 
-    result = await wired(Store()).compact_turn(
+    result = await wired(Store()).compact_context(
         IDENTITY,
         a_view(),
         hidden,
@@ -773,7 +773,7 @@ async def test_an_already_hidden_id_is_not_an_error() -> None:
     """A model repeating a cumulative list is asking for the same view."""
     hidden = {"6.0"}
 
-    result = await wired(Store()).compact_turn(
+    result = await wired(Store()).compact_context(
         IDENTITY,
         a_view(),
         hidden,
@@ -789,7 +789,7 @@ async def test_a_malformed_model_selection_is_refused_as_unreadable() -> None:
     """A string is iterable; reading it as ids would hide the wrong messages."""
     hidden: set[str] = set()
 
-    result = await wired(Store()).compact_turn(
+    result = await wired(Store()).compact_context(
         IDENTITY,
         a_view(),
         hidden,
@@ -804,7 +804,7 @@ async def test_a_malformed_model_selection_is_refused_as_unreadable() -> None:
 
 
 async def test_a_compaction_with_no_selection_asks_the_selector() -> None:
-    """The direct-caller seam: no selection, one `__turn_compact_helper` call.
+    """The direct-caller seam: no selection, one `__context_compact_helper` call.
 
     Both servers ask the helper before the call, so this is the context
     plugin's asking path kept for a caller that holds no selection — the same
@@ -813,7 +813,7 @@ async def test_a_compaction_with_no_selection_asks_the_selector() -> None:
     """
     store = Store(
         **{
-            TURN_COMPACT_HELPER: {
+            CONTEXT_COMPACT_HELPER: {
                 "arguments": '{"compact": ["6.0"]}',
                 "failure": "",
             }
@@ -821,25 +821,25 @@ async def test_a_compaction_with_no_selection_asks_the_selector() -> None:
     )
     hidden: set[str] = set()
 
-    result = await wired(store).compact_turn(
+    result = await wired(store).compact_context(
         IDENTITY, a_view(), hidden, REF.reference, 8192
     )
 
     assert (result.dropped, result.decision, result.refused) == (1, "", "")
     assert hidden == {"6.0"}
     name, arguments = store.calls[0]
-    assert name == TURN_COMPACT_HELPER
+    assert name == CONTEXT_COMPACT_HELPER
     assert arguments["selectable"] == ["6.0"]
 
 
 async def test_a_selector_failure_is_reported_and_nothing_is_hidden() -> None:
     """A provider failure is a decision's absence, not an empty answer."""
     store = Store(
-        **{TURN_COMPACT_HELPER: {"arguments": "", "failure": "RuntimeError: down"}}
+        **{CONTEXT_COMPACT_HELPER: {"arguments": "", "failure": "RuntimeError: down"}}
     )
     hidden: set[str] = set()
 
-    result = await wired(store).compact_turn(
+    result = await wired(store).compact_context(
         IDENTITY, a_view(), hidden, REF.reference, 8192
     )
 
@@ -856,7 +856,12 @@ async def test_the_automatic_arguments_carry_a_failure_as_the_tools_result() -> 
     """
     runtime = wired(
         Store(
-            **{TURN_COMPACT_HELPER: {"arguments": "", "failure": "RuntimeError: down"}}
+            **{
+                CONTEXT_COMPACT_HELPER: {
+                    "arguments": "",
+                    "failure": "RuntimeError: down",
+                }
+            }
         )
     )
     assert await runtime.compact_arguments(

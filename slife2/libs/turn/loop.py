@@ -168,7 +168,7 @@ class AutoCall:
     how it is written down.  `name` is the tool; the loop runs it out of the
     registry the last request advertised, so the answer in the pair is the
     tool's own.  **`arguments` is the call's arguments, filled before it runs**:
-    a parameterized tool (`_context_rebuild`, `_turn_compact`) has its
+    a parameterized tool (`_context_rebuild`, `_context_compact`) has its
     arguments assembled by its helper here, and the tool is executed with what
     the helper returned — never with an empty call that is rewritten afterwards.
 
@@ -423,7 +423,7 @@ class AgentLoop:
         mechanism at an iteration boundary.
 
         **The arguments are built before the call, and the pair is that call.**
-        A parameterized tool — `_context_rebuild`, `_turn_compact` — has its
+        A parameterized tool — `_context_rebuild`, `_context_compact` — has its
         arguments assembled by its helper inside `auto`, and the `AutoCall`
         carries them.  The tool executes on those arguments, and the pair
         carries the same arguments; there is no empty call to rewrite after the

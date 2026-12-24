@@ -391,7 +391,7 @@ the view differs.
   redrawing the window.
 - **`live`** follows the model's live view: a context rebuild that changes the
   context redraws the history from the conversation the turn now runs on, and a
-  turn compaction hides the messages it removed from the view (a rebuild or the
+  context compaction hides the messages it removed from the view (a rebuild or the
   next turn shows them again).
 
 Both modes draw the restored conversation when the window opens. Switching back
@@ -674,7 +674,7 @@ spend what they leave below `context.ceiling` — when they already use it, no
 recall runs and the report says so.
 
 A turn over `agent.compact_at` (default 0.9) of that budget hides what it no
-longer needs from its own view with `_turn_compact`; the answer reports the
+longer needs from its own view with `_context_compact`; the answer reports the
 view's remaining size as `estimated message tokens ~N (P%)`, the log keeps
 everything, and the next turn starts from the full conversation. The model can
 ask `context_usage` at any point for the last model call's measured token usage

@@ -88,7 +88,7 @@ load evicts the least recently used tool(s) over `tool_load.threshold` and
 names what it took, so the list never grows past the budget between turns.
 `func_tool_unload` is a normal model tool for taking named tools out of the
 list; a name in `tool_load.autoload` is refused.  The machines' own pairs —
-`_check_new_input`, `_turn_compact` and `_context_rebuild` — are still written
+`_check_new_input`, `_context_compact` and `_context_rebuild` — are still written
 into conversations and declared in the model's list; `tool_load.autoload` is
 where they are kept from leaving.
 

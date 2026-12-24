@@ -30,7 +30,7 @@ that varies about it, which is who calls it:
   and it would be called whether or not the model ever chose it.  *LLM-visible*
   is why there are so few: the call is written into the conversation as a pair,
   and a pair has to name a tool the request declares.  **There are three**,
-  `_check_new_input`, `_turn_compact` and `_context_rebuild`, and that is the
+  `_check_new_input`, `_context_compact` and `_context_rebuild`, and that is the
   whole class.  The last two are the ones whose model call is *wanted* as well
   as harmless: a turn that sees its own context filling may ask for the same
   compaction the harness would have asked for at the next threshold, and a turn
@@ -52,7 +52,7 @@ arrive.  What the design guarantees is only that the unwanted call is not a
 damaging one:
 `_check_new_input` hands over a message the next boundary would have handed over
 anyway, so a call from the model is the same thing sooner rather than something
-new.  `_turn_compact` and `_context_rebuild` are the cases where the model's
+new.  `_context_compact` and `_context_rebuild` are the cases where the model's
 call is the point: there is no boundary the harness alone knows better, and each
 edits a view the record keeps.  The compaction hides messages from the rest of the turn; the rebuild
 changes only the historical selection, never the turn running (it has no id
@@ -252,7 +252,7 @@ CHECK_NEW_INPUT = "_check_new_input"
 #: names that act on a live conversation are spelled in one place.
 ATTACH_IMAGE = "attach_image"
 
-#: The turn's own compaction, by name.
+#: The context compaction, by name.
 #:
 #: **One of the two harness tools whose model call is a second trigger rather
 #: than an accident.**  The agent server calls it when a turn's measured context
@@ -263,12 +263,12 @@ ATTACH_IMAGE = "attach_image"
 #: pair under it.
 #:
 #: **And one of the two tools a decision call is made for.**  The harness asks
-#: its helper (`TURN_COMPACT_HELPER`) for the selection — the same tool, forced,
-#: over the live view — and calls `_turn_compact` with it; the tool body asks
+#: its helper (`CONTEXT_COMPACT_HELPER`) for the selection — the same tool, forced,
+#: over the live view — and calls `_context_compact` with it; the tool body asks
 #: nothing.  The decision call costs a second model call, logged by the model
 #: server under `kind=compactor` and not added to the turn's own bill;
 #: `_context_rebuild`'s decision is the same arrangement under `kind=decision`.
-TURN_COMPACT = "_turn_compact"
+CONTEXT_COMPACT = "_context_compact"
 
 #: The two argument-assembly helpers: the harness's way of asking the decision
 #: model for a parameterized harness tool's arguments.
@@ -278,7 +278,7 @@ TURN_COMPACT = "_turn_compact"
 #: unmarked tool off the model's side — see `slife2.libs.plugin.audience`), no
 #: pair is written under its name, and its instruction never enters the
 #: conversation.  The harness calls it before the automatic call to assemble
-#: `_context_rebuild`'s `keep`/`recall` or `_turn_compact`'s `compact`, and
+#: `_context_rebuild`'s `keep`/`recall` or `_context_compact`'s `compact`, and
 #: writes the tool's own pair with what it returned.
 #:
 #: **A helper's only failure is its own LLM call failing.**  When that happens
@@ -288,14 +288,14 @@ TURN_COMPACT = "_turn_compact"
 #: passed to the tool as they are: a selection the tool cannot read is the
 #: tool's error, where the model's own call is checked too.
 CONTEXT_REBUILD_HELPER = "__context_rebuild_helper"
-TURN_COMPACT_HELPER = "__turn_compact_helper"
+CONTEXT_COMPACT_HELPER = "__context_compact_helper"
 
-#: The model-facing description of `_turn_compact`, and the decision call's
+#: The model-facing description of `_context_compact`, and the decision call's
 #: tool description — **one text for both callers**, for `CONTEXT_REBUILD_TEXT`'s
 #: reason.  **The rules are the schema's** (`slife2.libs.turn.context.LIVE_REPLY`):
 #: the model's own call sees this description and the parameters, never the
 #: template.
-TURN_COMPACT_TEXT = (
+CONTEXT_COMPACT_TEXT = (
     "Drop messages from the view the turn running's later calls are sent. The "
     "answer says how many left the view and the view's estimated `message "
     "tokens`; the record and the live list keep every one, and the next turn "
@@ -303,8 +303,8 @@ TURN_COMPACT_TEXT = (
     "context instead."
 )
 
-#: The durable counterpart of `_turn_compact`: the tool that edits the
-#: **historical turns** the conversation is made of.  `_turn_compact` hides
+#: The durable counterpart of `_context_compact`: the tool that edits the
+#: **historical turns** the conversation is made of.  `_context_compact` hides
 #: messages from the turn's view — historical or current — and forgets them at
 #: the turn's end; this drops and recalls turns in the live context itself, and
 #: the selection is what the conversation comes back to.  The turn running is
@@ -359,7 +359,7 @@ CONTEXT_USAGE_TEXT = (
     "Report the last model call's measured token usage — the whole request, "
     "tool schemas included — its share of the prompt budget, and the fraction "
     "at which the harness compacts automatically. Call it when deciding "
-    "whether to run `_turn_compact` early."
+    "whether to run `_context_compact` early."
 )
 
 #: **The tools that act on a live turn's own message list.**  They are the five
@@ -372,7 +372,7 @@ CONTEXT_USAGE_TEXT = (
 #: serve them against *its* list instead, because the id alone cannot tell the
 #: two loops apart (`slife2.plugins.agent_task.server`).
 LIVE_CONVERSATION_TOOLS = frozenset(
-    {CHECK_NEW_INPUT, ATTACH_IMAGE, TURN_COMPACT, CONTEXT_REBUILD, CONTEXT_USAGE}
+    {CHECK_NEW_INPUT, ATTACH_IMAGE, CONTEXT_COMPACT, CONTEXT_REBUILD, CONTEXT_USAGE}
 )
 
 #: What a tool call that never produced an answer is recorded as.  **One
@@ -525,7 +525,7 @@ def advertised(
     `META_PROPERTIES_ORG`, whose `_approve` also names a post and a class.
     """
     # **A harness tool takes none of the three.**  The machinery calls these
-    # (`_check_new_input`, `_turn_compact`, `_context_rebuild`) and the design
+    # (`_check_new_input`, `_context_compact`, `_context_rebuild`) and the design
     # says a harness tool's meta-parameters do nothing; advertising them invited
     # a model to background `_check_new_input`, which took a message outside any
     # foreground call and let whichever call happened to be running wear its

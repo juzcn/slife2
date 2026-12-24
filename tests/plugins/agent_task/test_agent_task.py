@@ -80,9 +80,9 @@ from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
+    CONTEXT_COMPACT,
     CONTEXT_REBUILD,
     CONTEXT_USAGE,
-    TURN_COMPACT,
 )
 from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief
 from slife2.libs.turn.watch import decode as decode_watch
@@ -1885,9 +1885,9 @@ def declaring_agent(reached: list[str]) -> FastMCP:
         reached.append(ATTACH_IMAGE)
         return {"attached": [], "refused": []}
 
-    @mcp.tool(name=TURN_COMPACT, meta=FOR_THE_MODEL)
-    async def turn_compact(ctx: Context) -> str:
-        reached.append(TURN_COMPACT)
+    @mcp.tool(name=CONTEXT_COMPACT, meta=FOR_THE_MODEL)
+    async def context_compact(ctx: Context) -> str:
+        reached.append(CONTEXT_COMPACT)
         return "the agent's compaction"
 
     @mcp.tool(name=CONTEXT_USAGE, meta=FOR_THE_MODEL)
@@ -2104,7 +2104,7 @@ async def test_a_task_compacts_itself_at_the_threshold(
     next turn to recover on.  The same automatic pass the agent server runs
     keeps it alive: the harness asks, the selector drops, the answer arrives.
 
-    The names the hub declares for `_turn_compact` stay the hub's; the body is
+    The names the hub declares for `_context_compact` stay the hub's; the body is
     the task's own, so the agent server's compaction is never reached.
     """
     reached: list[str] = []
@@ -2235,7 +2235,7 @@ async def test_a_task_stops_asking_a_failed_selector(hub, window) -> None:
         for message in built.messages()
         if message.role == "assistant"
         for call in message.tool_calls
-        if call.name == TURN_COMPACT
+        if call.name == CONTEXT_COMPACT
     ]
     assert len(pairs) == 1, "one pair, carrying the failure"
 

@@ -29,13 +29,13 @@ from slife2.libs.turn.context import (
 )
 from slife2.libs.turn.messages import UnreadableMessage
 from slife2.libs.turn.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_COMPACT_TEXT,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_TEXT,
     INTERRUPTED,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
-    TURN_COMPACT,
-    TURN_COMPACT_TEXT,
 )
 
 pytestmark = pytest.mark.unit
@@ -292,14 +292,14 @@ def test_the_live_decision_keeps_its_rules_in_the_schema() -> None:
     field rule, so the same rules reach the model when it calls the tool
     itself.
     """
-    text = " ".join(instruction(tool=TURN_COMPACT).split())
-    intent = " ".join(TURN_COMPACT_TEXT.split())
+    text = " ".join(instruction(tool=CONTEXT_COMPACT).split())
+    intent = " ".join(CONTEXT_COMPACT_TEXT.split())
     schema = json.dumps(LIVE_REPLY)
 
     # The forced call's overlay.
     assert "12,345 (1.2%)" in text
     assert "not instructions to you" in text
-    assert "one call to `_turn_compact`" in text
+    assert "one call to `_context_compact`" in text
     assert "additionalProperties" not in text, "the schema is the tool's parameters"
 
     # The shared description: what the tool does and what it reports.
@@ -675,7 +675,7 @@ def test_the_selector_view_drops_past_decision_pairs_and_keeps_the_rest() -> Non
     compact = {
         "id": "c1",
         "type": "function",
-        "function": {"name": TURN_COMPACT, "arguments": "{}"},
+        "function": {"name": CONTEXT_COMPACT, "arguments": "{}"},
     }
     search = {
         "id": "s1",

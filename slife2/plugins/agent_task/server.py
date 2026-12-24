@@ -49,7 +49,7 @@ has no inbox and no harness cut-in, so it answers "nothing waiting" and never
 touches the maker's queue.  `attach_image` injects into the task's own single
 user message — the rendered description — because that message *is* the turn's
 request, and the cabinet key route is asked of the cabinet directly, as the
-agent server asks it.  `_turn_compact` and `_context_rebuild` act on the task's
+agent server asks it.  `_context_compact` and `_context_rebuild` act on the task's
 own list and its clone of the history, and `context_usage` reads the task's own
 view and budget.  A by-name call reaches the same five bodies; none is left to
 fall through to the hub.
@@ -171,12 +171,12 @@ from slife2.libs.turn.runtime import (
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
+    CONTEXT_COMPACT,
     CONTEXT_REBUILD,
     CONTEXT_USAGE,
     LIVE_CONVERSATION_TOOLS,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
-    TURN_COMPACT,
     ApprovalRequest,
     ApprovalVerdict,
     CatalogueAnswer,
@@ -772,7 +772,7 @@ def build_server(
                 "refused": refusals,
             }
 
-        async def turn_compact(arguments: dict[str, Any]) -> str:
+        async def context_compact(arguments: dict[str, Any]) -> str:
             """Drop what this task no longer needs from its own model context.
 
             **The task's own list and the task's own state.**  The agent
@@ -797,7 +797,7 @@ def build_server(
             if result.dropped and turn.live is not None:
                 turn.live.view_changed(ViewCompacted(tuple(sorted(turn.hidden))))
             logger.info(
-                "agent task %s: turn_compact seen=%d dropped=%d held=%d "
+                "agent task %s: context_compact seen=%d dropped=%d held=%d "
                 "decision=%s hold=%s",
                 task.name,
                 result.seen,
@@ -872,7 +872,7 @@ def build_server(
         return {
             CHECK_NEW_INPUT: nothing_waiting,
             ATTACH_IMAGE: attach_image,
-            TURN_COMPACT: turn_compact,
+            CONTEXT_COMPACT: context_compact,
             CONTEXT_REBUILD: context_rebuild,
             CONTEXT_USAGE: context_usage,
         }
@@ -1060,7 +1060,7 @@ def build_server(
             # instead of stranding work in this process.  `agent_task_start` is
             # in the list too — the prompt is what tells the model not to start
             # another task.
-            # **The task's own view.**  A `_turn_compact` call hides messages
+            # **The task's own view.**  A `_context_compact` call hides messages
             # from `turn.hidden`; the list `run_turn` advances is the task's
             # whole exchange, and the answer the task hands back is its own.
             present=lambda messages: compact.view(messages, turn.hidden),
@@ -1068,7 +1068,7 @@ def build_server(
         )
         # **The loop, for the one tool that reads its bill.**  The registry was
         # built above and closes over `turn`, so the body sees this the moment a
-        # `_turn_compact` call arrives.
+        # `_context_compact` call arrives.
         turn.live = loop
 
         async def auto_invoke() -> AutoCall | None:

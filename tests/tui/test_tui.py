@@ -49,9 +49,9 @@ from slife2.libs.turn.events import (
 from slife2.libs.turn.messages import Message, ToolCall, Usage
 from slife2.libs.turn.tools import (
     CHECK_NEW_INPUT,
+    CONTEXT_COMPACT,
     FUNC_TOOL_UNLOAD,
     HARNESS_CALL_PREFIX,
-    TURN_COMPACT,
 )
 from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
 from slife2.tui.app import SlifeApp, TurnEventMessage
@@ -504,8 +504,8 @@ async def test_a_compaction_note_is_drawn_mid_turn() -> None:
     def respond(prompt: str, on_event):
         on_event(
             ToolCallFinished(
-                call_id=f"{HARNESS_CALL_PREFIX}turn_compact_test",
-                name=TURN_COMPACT,
+                call_id=f"{HARNESS_CALL_PREFIX}context_compact_test",
+                name=CONTEXT_COMPACT,
                 ok=True,
                 result_preview=report,
                 result_chars=len(report),
@@ -525,7 +525,7 @@ async def test_a_compaction_note_is_drawn_mid_turn() -> None:
 
 
 async def test_a_model_called_compaction_is_a_panel_not_a_note() -> None:
-    """The model may call `_turn_compact`; that call is the model's tool use.
+    """The model may call `_context_compact`; that call is the model's tool use.
 
     A panel is the ordinary shape for a call the model made; the machinery's
     own call is the note.  The transcript shows the panel and no note.
@@ -533,11 +533,11 @@ async def test_a_model_called_compaction_is_a_panel_not_a_note() -> None:
     report = "Dropped 2 message(s) from this turn's model context."
 
     def respond(prompt: str, on_event):
-        on_event(ToolCallStarted(call_id="c1", name=TURN_COMPACT, arguments={}))
+        on_event(ToolCallStarted(call_id="c1", name=CONTEXT_COMPACT, arguments={}))
         on_event(
             ToolCallFinished(
                 call_id="c1",
-                name=TURN_COMPACT,
+                name=CONTEXT_COMPACT,
                 ok=True,
                 result_preview=report,
                 result_chars=len(report),
@@ -554,7 +554,7 @@ async def test_a_model_called_compaction_is_a_panel_not_a_note() -> None:
         notes = [str(widget.render()) for widget in app.query(".system-message")]
         panels = [panel.tool_name for panel in app.query(ToolCallWidget)]
 
-    assert panels == [TURN_COMPACT], "a model's own call is an ordinary panel"
+    assert panels == [CONTEXT_COMPACT], "a model's own call is an ordinary panel"
     assert not any(report in text for text in notes)
 
 
@@ -1959,20 +1959,20 @@ async def test_a_restored_compaction_reads_as_the_tools_own_output() -> None:
                 content=None,
                 tool_calls=[
                     ToolCall(
-                        id=f"{HARNESS_CALL_PREFIX}turn_compact_test",
-                        name=TURN_COMPACT,
+                        id=f"{HARNESS_CALL_PREFIX}context_compact_test",
+                        name=CONTEXT_COMPACT,
                     )
                 ],
             ),
             Message(
                 role="tool",
                 content=report,
-                tool_call_id=f"{HARNESS_CALL_PREFIX}turn_compact_test",
+                tool_call_id=f"{HARNESS_CALL_PREFIX}context_compact_test",
             ),
             Message(
                 role="assistant",
                 content=None,
-                tool_calls=[ToolCall(id="c1", name=TURN_COMPACT)],
+                tool_calls=[ToolCall(id="c1", name=CONTEXT_COMPACT)],
             ),
             Message(role="tool", content=own, tool_call_id="c1"),
             Message(role="assistant", content="done"),
@@ -1986,7 +1986,7 @@ async def test_a_restored_compaction_reads_as_the_tools_own_output() -> None:
 
     assert f"[{report}]" in text
     assert f"[{own}]" not in text, "the model's own call is not a note"
-    assert [panel.tool_name for panel in panels] == [TURN_COMPACT], (
+    assert [panel.tool_name for panel in panels] == [CONTEXT_COMPACT], (
         "a model's own call is an ordinary panel"
     )
 

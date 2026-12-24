@@ -1,4 +1,4 @@
-"""`_turn_compact`: the view a turn's later calls run on, and the record.
+"""`_context_compact`: the view a turn's later calls run on, and the record.
 
 The mechanism is a projection, so the two things worth proving are the two
 lists: the model's last call is missing what the selector dropped, and the
@@ -33,7 +33,7 @@ from slife2.libs.turn.events import (
     decode,
 )
 from slife2.libs.turn.messages import ToolCall, Usage
-from slife2.libs.turn.tools import CONTEXT_REBUILD, CONTEXT_USAGE, TURN_COMPACT
+from slife2.libs.turn.tools import CONTEXT_COMPACT, CONTEXT_REBUILD, CONTEXT_USAGE
 from slife2.plugins.agent.server import build_server
 from slife2.plugins.context.server import build_server as build_context
 from slife2.plugins.toolhub.server import build_server as build_hub
@@ -219,7 +219,7 @@ async def run_turn(
 
     **The hub has to reach the very agent server under test**, because the
     harness tools are declared by that server and are in the model's list
-    through the hub's catalogue (`_turn_compact` is in `REQUIRED_AUTOLOAD`).
+    through the hub's catalogue (`_context_compact` is in `REQUIRED_AUTOLOAD`).
     `holder` is filled after the server exists and before the hub connects —
     the transport factory is called then, not at construction.
     """
@@ -306,7 +306,7 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
 ) -> None:
     """**The whole mechanism, in one turn.**
 
-    The model reads a tool result, then calls `_turn_compact` with the exchange
+    The model reads a tool result, then calls `_context_compact` with the exchange
     that produced it; the tool drops it from the view; the model's next call is
     missing it.  The turn's saved row has the user's message, both calls, both
     results and the answer — the record is the conversation, not the view.
@@ -315,7 +315,7 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
     cfg = config_over()
     backend = FakeBackend(
         calling("fake__echo", {"text": OLD}, "c1"),
-        calling("_turn_compact", {"compact": ["cur.3", "cur.4"]}, "c2"),
+        calling("_context_compact", {"compact": ["cur.3", "cur.4"]}, "c2"),
         answered("done"),
     )
     seen: list[list[dict]] = []
@@ -350,7 +350,7 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
     finished = [
         event
         for event in events
-        if isinstance(event, ToolCallFinished) and event.name == TURN_COMPACT
+        if isinstance(event, ToolCallFinished) and event.name == CONTEXT_COMPACT
     ]
     assert finished, "the tool's output reaches the turn's stream"
     assert [event for event in events if isinstance(event, ViewCompacted)] == [
@@ -379,7 +379,7 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
         message.get("role") == "tool" and without_id(message.get("content")) == OLD
         for message in rows
     ), "the record kept the dropped result"
-    assert any("_turn_compact" in json.dumps(message) for message in rows), (
+    assert any("_context_compact" in json.dumps(message) for message in rows), (
         "the pair is part of the turn"
     )
     report = [
@@ -410,7 +410,7 @@ async def test_the_model_fills_the_compaction_itself(tmp_path, monkeypatch) -> N
         def stream(self, messages: list[Any], tools: list[Any]) -> Any:
             if len(self.calls) == 1:
                 self._turns[0] = calling(
-                    TURN_COMPACT, {"compact": pair_ids(messages)}, "c2"
+                    CONTEXT_COMPACT, {"compact": pair_ids(messages)}, "c2"
                 )
             return super().stream(messages, tools)
 
@@ -443,7 +443,7 @@ async def test_the_model_fills_the_compaction_itself(tmp_path, monkeypatch) -> N
         message
         for message in rows
         if message.get("tool_calls")
-        and message["tool_calls"][0]["function"]["name"] == TURN_COMPACT
+        and message["tool_calls"][0]["function"]["name"] == CONTEXT_COMPACT
     ]
     assert pair, "the model's call is in the turn"
     assert json.loads(pair[0]["tool_calls"][0]["function"]["arguments"]).get(
@@ -606,7 +606,7 @@ async def test_a_half_named_exchange_stays_and_the_rest_applies(
                     if message.role == "tool" and OLD in without_id(message.content)
                 )
                 self._turns[0] = calling(
-                    TURN_COMPACT, {"compact": [half, *second]}, "c4"
+                    CONTEXT_COMPACT, {"compact": [half, *second]}, "c4"
                 )
             return super().stream(messages, tools)
 
@@ -748,14 +748,14 @@ async def test_the_harness_asks_at_the_measured_threshold(
         for call in (message.get("tool_calls") or [])
     ]
     assert any(
-        call["function"]["name"] == "_turn_compact"
-        and call["id"].startswith("_harness_turn_compact_")
+        call["function"]["name"] == "_context_compact"
+        and call["id"].startswith("_harness_context_compact_")
         for call in calls
     ), "the harness minted the pair, not the model"
     arguments = [
         json.loads(call["function"]["arguments"])
         for call in calls
-        if call["function"]["name"] == "_turn_compact"
+        if call["function"]["name"] == "_context_compact"
     ]
     assert arguments and arguments[0].get("compact"), (
         "the harness pair carries the selector's ids"
@@ -803,7 +803,7 @@ async def test_a_successful_compaction_can_be_asked_again(
         for message in rows
         if message.get("role") == "assistant"
         for call in (message.get("tool_calls") or [])
-        if call["function"]["name"] == "_turn_compact"
+        if call["function"]["name"] == "_context_compact"
     ]
     assert len(pairs) == 2, "both asks are in the record"
 
@@ -846,7 +846,7 @@ async def test_a_keep_all_decision_stops_the_automatic_pass(
         for message in rows
         if message.get("role") == "assistant"
         for call in (message.get("tool_calls") or [])
-        if call["function"]["name"] == "_turn_compact"
+        if call["function"]["name"] == "_context_compact"
     ]
     assert len(pairs) == 1
     assert any(
@@ -865,7 +865,7 @@ async def test_a_selector_that_keeps_everything_drops_nothing(
     cfg = config_over()
     backend = FakeBackend(
         calling("fake__echo", {"text": OLD}, "c1"),
-        calling("_turn_compact", {"compact": []}, "c2"),
+        calling("_context_compact", {"compact": []}, "c2"),
         answered("done"),
     )
 
@@ -927,7 +927,7 @@ async def test_a_later_turn_can_drop_a_historical_exchange(
         def stream(self, messages: list[Any], tools: list[Any]) -> Any:
             if len(self.calls) == 0:
                 self._turns[0] = calling(
-                    TURN_COMPACT, {"compact": pair_ids(messages)}, "c2"
+                    CONTEXT_COMPACT, {"compact": pair_ids(messages)}, "c2"
                 )
             return super().stream(messages, tools)
 
@@ -965,7 +965,7 @@ async def test_a_selection_naming_an_id_the_view_does_not_offer_is_refused(
     cfg = config_over()
     backend = FakeBackend(
         calling("fake__echo", {"text": OLD}, "c1"),
-        calling(TURN_COMPACT, {"compact": ["99.9"]}, "c2"),
+        calling(CONTEXT_COMPACT, {"compact": ["99.9"]}, "c2"),
         answered("done"),
     )
 
@@ -999,7 +999,7 @@ async def test_a_malformed_selection_is_a_tool_error_not_a_silent_no_op(
     cfg = config_over()
     backend = FakeBackend(
         calling("fake__echo", {"text": OLD}, "c1"),
-        calling(TURN_COMPACT, {"compact": "cur.1"}, "c2"),
+        calling(CONTEXT_COMPACT, {"compact": "cur.1"}, "c2"),
         answered("done"),
     )
 
@@ -1100,6 +1100,6 @@ async def test_a_failed_selector_is_not_asked_again_this_turn(
         for message in rows
         if message.get("role") == "assistant"
         for call in (message.get("tool_calls") or [])
-        if call["function"]["name"] == TURN_COMPACT
+        if call["function"]["name"] == CONTEXT_COMPACT
     ]
     assert len(pairs) == 1, "one pair, carrying the failure"

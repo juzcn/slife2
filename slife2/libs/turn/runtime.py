@@ -69,10 +69,10 @@ from slife2.libs.turn.loop import AgentLoop, AutoCall
 from slife2.libs.turn.messages import Message, ToolCall
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_COMPACT_HELPER,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_HELPER,
-    TURN_COMPACT,
-    TURN_COMPACT_HELPER,
     ApprovalRequest,
     ApprovalVerdict,
     ToolRegistry,
@@ -279,7 +279,7 @@ def _turn_id_list(payload: dict[str, Any]) -> list[int]:
     each becomes a real id in `Loop.turn_ids`, and the next rebuild that
     publishes anything writes that id into the stored live-context list.  The
     two other readers of a store-written id (`Recorder.remember_turn`,
-    `TurnRuntime.turn_compact_helper`) already refuse these; a restore is the same
+    `TurnRuntime.context_compact_helper`) already refuse these; a restore is the same
     question asked earlier, so it is answered the same way (SDD Appendix C).
     """
     raw = payload.get("turn_ids")
@@ -1036,9 +1036,9 @@ class TurnRuntime:
             over_budget=tuple(over_budget),
         )
 
-    # ── the turn's own compaction ────────────────────────────────────────
+    # ── the live context's compaction ────────────────────────────────────
 
-    async def turn_compact_helper(
+    async def context_compact_helper(
         self,
         identity: ConversationId,
         messages: list[Message],
@@ -1047,12 +1047,12 @@ class TurnRuntime:
         prompt_window: int,
         context_tokens: int = 0,
     ) -> HelperReply:
-        """Ask `__turn_compact_helper` for `_turn_compact`'s raw arguments.
+        """Ask `__context_compact_helper` for `_context_compact`'s raw arguments.
 
         **The argument-assembly half of the automatic compaction.**  The model
-        reaches compaction through `_turn_compact`, and the harness asks here
+        reaches compaction through `_context_compact`, and the harness asks here
         before its own call.  The answer is the forced tool's raw argument
-        text, not a parsed list: `_turn_compact` (here, `compact_turn`) checks
+        text, not a parsed list: `_context_compact` (here, `compact_context`) checks
         it.  Only the payload's own shapes are refused — `arguments` that is
         neither text nor a mapping, or a failure that is not text — as a build
         this one cannot read (`slife2.libs.plugin.protocol.unreadable`).
@@ -1068,7 +1068,7 @@ class TurnRuntime:
         itself applies a selection to is untouched.
         """
         return await self._helper_reply(
-            TURN_COMPACT_HELPER,
+            CONTEXT_COMPACT_HELPER,
             _helper_fields(
                 identity,
                 [message.to_wire() for message in messages],
@@ -1089,7 +1089,7 @@ class TurnRuntime:
         context_tokens: int = 0,
         prompt_window: int = 0,
     ) -> HelperArguments:
-        """The automatic `_turn_compact` arguments — asked once.
+        """The automatic `_context_compact` arguments — asked once.
 
         **The helper assembles the arguments; the tool checks them**, for
         `rebuild_arguments`' reason: what the model returned is passed on as it
@@ -1101,7 +1101,7 @@ class TurnRuntime:
         `view` is the projection the caller built with `compact.due`, and
         `selectable` is its candidate set — the ids the selector may name.
         """
-        reply = await self.turn_compact_helper(
+        reply = await self.context_compact_helper(
             identity,
             view,
             selectable,
@@ -1116,7 +1116,7 @@ class TurnRuntime:
             "nothing was compacted, and the turn continues on its full view",
         )
 
-    async def compact_turn(
+    async def compact_context(
         self,
         identity: ConversationId,
         messages: list[Message],
@@ -1161,7 +1161,7 @@ class TurnRuntime:
         if not candidates:
             return compact.Compacted(seen=len(view), dropped=0)
         if selection is None:
-            reply = await self.turn_compact_helper(
+            reply = await self.context_compact_helper(
                 identity,
                 view,
                 candidates,
@@ -1257,7 +1257,7 @@ class TurnRuntime:
         context_tokens: int,
         prompt_window: int,
     ) -> AutoCall | None:
-        """The `_turn_compact` call when the threshold is due, or `None`.
+        """The `_context_compact` call when the threshold is due, or `None`.
 
         **One threshold rule and one decision call for both servers** — a task
         runs one turn and has no next turn to recover on, so the same rule is
@@ -1274,7 +1274,7 @@ class TurnRuntime:
                 compact_at=view.compact_at,
                 held=view.compact_hold,
             )
-            if live is not None and live.declares(TURN_COMPACT)
+            if live is not None and live.declares(CONTEXT_COMPACT)
             else None
         )
         if asked is None:
@@ -1294,7 +1294,7 @@ class TurnRuntime:
             # later boundary would pay the same failing model call again.
             view.compact_hold = True
         return AutoCall(
-            TURN_COMPACT, arguments=selection.arguments, failure=selection.failure
+            CONTEXT_COMPACT, arguments=selection.arguments, failure=selection.failure
         )
 
     async def apply_compaction(
@@ -1307,7 +1307,7 @@ class TurnRuntime:
         context_tokens: int,
         prompt_window: int,
     ) -> compact.Compacted:
-        """The shared body of `_turn_compact`: refuse, apply, and hold the pass.
+        """The shared body of `_context_compact`: refuse, apply, and hold the pass.
 
         **The arguments are the selection, and a call must carry one.**  The
         servers word the refusal in their own exception type; `compact.Refusal`
@@ -1332,7 +1332,7 @@ class TurnRuntime:
         if isinstance(selection, str):
             view.compact_hold = True
             raise compact.Refusal(compact.unreadable_selection(selection))
-        result = await self.compact_turn(
+        result = await self.compact_context(
             identity,
             view.messages,
             view.hidden,
