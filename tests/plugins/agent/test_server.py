@@ -82,6 +82,8 @@ from slife2.libs.turn.context import (
     turn_failed_error,
     turn_failed_note,
     turn_footnote,
+    turn_interrupted_note,
+    turn_interrupted_reason,
 )
 from slife2.libs.turn.events import (
     MessageCutIn,
@@ -1627,6 +1629,65 @@ async def test_a_cancellation_in_the_final_reports_keeps_the_folded_answer(
 
 
 @pytest.mark.asyncio
+async def test_a_cancellation_in_the_final_reports_adds_no_marker(context) -> None:
+    """The answer is already the turn's ending; nothing is added after it.
+
+    A cancellation that lands while the loop emits its closing reports finds
+    the answer appended and `AgentLoop.result` held.  The turn ends on that
+    answer — `[TURN-INTERRUPTED:…]` would be a line after the very words the
+    turn produced, and the next request would carry both.
+    """
+    backend = FakeBackend(
+        asks_for_a_tool(
+            delay=0.1  # timeouts: the value this test is built around, not a budget
+        ),  # timeouts: the value this test is built around, not a budget
+        text_turn("answered together"),
+    )
+    hub_client, server = wired(backend, context)
+    final_report = asyncio.Event()
+    reports = 0
+
+    async def on_progress(progress, total, message):
+        nonlocal reports
+        event = decode(message or "")
+        if isinstance(event, UsageReported):
+            reports += 1
+            if reports == 2:
+                final_report.set()
+                # Hold the closing report open until the caller is cancelled:
+                # the answer is already in the list and the result is held.
+                await asyncio.Event().wait()
+
+    async with hub_client:
+        async with Client(server) as first_client:
+            first = asyncio.create_task(
+                first_client.call_tool(
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": "one"},
+                    progress_handler=on_progress,
+                )
+            )
+            await wait_for_streams(backend)
+            await asyncio.wait_for(final_report.wait(), 5)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+        # The write is detached from the cancelled handler; give it a moment
+        # to land rather than racing it.
+        await asyncio.sleep(0.5)
+        async with Client(server) as reader:
+            answer = await reader.call_tool("transcript", {"agent": DEFAULT_AGENT})
+
+    first_turn = answer.data["turns"][0]
+    messages = first_turn["messages"]
+    assert messages[-1]["role"] == "assistant"
+    assert messages[-1]["content"] == "answered together", (
+        "the answer is the turn's ending; no marker follows it"
+    )
+    assert all(turn_interrupted_reason(m.get("content")) is None for m in messages)
+
+
+@pytest.mark.asyncio
 async def test_a_cut_in_whose_pair_never_landed_runs_its_own_turn(context) -> None:
     """**A take is not a delivery.**  The pair is written after the fit.
 
@@ -1756,18 +1817,20 @@ async def test_a_cancelled_message_leaves_the_lock_free(context, hub) -> None:
 
 
 @pytest.mark.asyncio
-async def test_an_interrupted_stream_leaves_only_the_users_message(
+async def test_an_interrupted_stream_ends_the_turn_with_the_harness_marker(
     context, hub
 ) -> None:
-    """The stream case: nothing had been written, so only the question remains.
+    """The stream case: nothing was produced, and the turn still ends assistant.
 
     The loop appends a response only after its stream completes, so an
     interruption that lands in the stream has no work to keep.  What survives is
     the user's message — losing it is the failure this whole arrangement exists
-    to prevent — and the next turn is sent that and its own message.  **It also
-    carries its `[TURN:…]`**: the write is taken up by `settle_record`, so an
-    interrupted turn is addressable like any other.  The batch case, where there
-    *is* work to keep, is `test_an_interrupted_turn_keeps_the_tool_batch_it_finished`.
+    to prevent — followed by the harness's `[TURN-INTERRUPTED:…]` note, so the
+    record ends on an assistant message and the next request carries why the
+    turn stopped.  **It also carries its `[TURN:…]`**: the write is taken up by
+    `settle_record`, so an interrupted turn is addressable like any other.  The
+    batch case, where there *is* work to keep, is
+    `test_an_interrupted_turn_keeps_the_tool_batch_it_finished`.
 
     Asserted through the next turn rather than by reaching inside: what the
     model is sent is the only thing that actually matters.
@@ -1792,7 +1855,11 @@ async def test_an_interrupted_stream_leaves_only_the_users_message(
         await interrupted
 
     await send(server, "two")
-    assert prompts_seen(backend, 1) == ["user:one", "user:two"]
+    assert prompts_seen(backend, 1) == [
+        "user:one",
+        f"assistant:{turn_interrupted_note('cancelled')}",
+        "user:two",
+    ]
     raw = [m for m in backend.calls[1][0] if m.role == "user"][0]
     assert str(raw.content).startswith("one [TURN:"), (
         "the interrupted turn is addressable"
@@ -1834,7 +1901,13 @@ async def test_an_interrupted_turn_keeps_the_tool_batch_it_finished(
     await send(server, "continue")
 
     sent = [m for m in backend.calls[2][0] if m.role != "system"]
-    assert [m.role for m in sent] == ["user", "assistant", "tool", "user"]
+    assert [m.role for m in sent] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "user",
+    ]
     assert without_id(sent[1].content) == "checking"
     assert sent[1].tool_calls[0].id == "c1"
     assert sent[1].tool_calls[0].name == "skill_list"
@@ -1842,12 +1915,19 @@ async def test_an_interrupted_turn_keeps_the_tool_batch_it_finished(
     assert sent[2].content and sent[2].content != INTERRUPTED, (
         "the call answered before the interruption, so its result is the real one"
     )
+    assert sent[3].content == turn_interrupted_note("cancelled")
 
     # And the record is what the conversation resumes from after a restart.
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
     first = answer.data["turns"][0]
-    assert [m["role"] for m in first["messages"]] == ["user", "assistant", "tool"]
+    assert [m["role"] for m in first["messages"]] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+    assert turn_interrupted_reason(first["messages"][-1]["content"]) == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -1857,9 +1937,9 @@ async def test_an_interrupted_turn_is_still_recorded(
     """Recording is unconditional, so the cancel path is not a special case.
 
     A turn that happened gets a row, and a cancelled one is the shape of a
-    question with no answer — which is what it was.  The alternative is a
-    message the user can see, the model will see, and the database has never
-    heard of.
+    question with the harness's interruption note — the record ends on an
+    assistant message like every other turn.  The alternative is a message the
+    user can see, the model will see, and the database has never heard of.
     """
     from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
     from slife2.plugins.context.server import build_server as build_context
@@ -1893,8 +1973,9 @@ async def test_an_interrupted_turn_is_still_recorded(
     )
     assert len(rows) == 1, "the cancelled turn was not recorded"
     stored = json.loads(rows[0][0])
-    assert [m["role"] for m in stored] == ["user"]
+    assert [m["role"] for m in stored] == ["user", "assistant"]
     assert stored[0]["content"] == "one"
+    assert stored[1]["content"] == turn_interrupted_note("cancelled")
 
 
 @pytest.mark.asyncio
@@ -3635,6 +3716,23 @@ async def test_max_iterations_comes_from_the_config(context, hub) -> None:
 
     assert len(backend.calls) == 2
     assert result.data["stop_reason"] == "max_iterations"
+    # The cap cuts the turn off after the last tool batch; the harness closes
+    # it with `[TURN-INTERRUPTED:…]` so the record still ends on an assistant
+    # message and the model reads why it stopped.
+    async with Client(server) as client:
+        answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
+    messages = answer.data["turns"][0]["messages"]
+    assert [m["role"] for m in messages] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+    assert messages[-1]["content"] == turn_interrupted_note(
+        "max_iterations", by="harness"
+    )
 
 
 # --- the streaming contract --------------------------------------------------
@@ -4604,7 +4702,11 @@ async def test_a_cancelled_turn_is_repaired_over_real_http(context, hub) -> None
             )
 
     assert result.data["text"] == "fine"
-    assert prompts_seen(backend, 1) == ["user:one", "user:two"]
+    assert prompts_seen(backend, 1) == [
+        "user:one",
+        f"assistant:{turn_interrupted_note('cancelled')}",
+        "user:two",
+    ]
 
 
 # --- subagents ---------------------------------------------------------------

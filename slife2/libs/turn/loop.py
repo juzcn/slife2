@@ -26,6 +26,7 @@ from slife2.libs.harness.dumps import Compress
 from slife2.libs.model.base import Chunk, LLMBackend
 from slife2.libs.plugin.audience import ConversationKey
 from slife2.libs.turn import compact
+from slife2.libs.turn.context import turn_interrupted_note
 from slife2.libs.turn.events import (
     NULL_OBSERVER,
     MessageCutIn,
@@ -884,6 +885,15 @@ class AgentLoop:
         # Only a capped turn ever gets here: with no cap the iterator does not
         # end, so the only way out of the loop is the return above.
         logger.warning("turn hit the %d-iteration limit", self._max_iterations)
+        # **The turn still ends with an assistant message.**  The last batch's
+        # results are what the limit cut the turn off after, so the harness
+        # says why the turn stops there; the record never ends on `tool`.
+        messages.append(
+            Message(
+                role="assistant",
+                content=turn_interrupted_note("max_iterations", by="harness"),
+            )
+        )
         final = TurnResult(
             text=last_text,
             usage=total_usage,

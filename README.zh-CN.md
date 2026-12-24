@@ -463,7 +463,7 @@ cli:
 
 `turn_list`、`turn_search`、`turn_read` 和 `turn_summarize` 用于浏览模型自己的历史。`turn_search`、`cabinet_search` 和 `tool_search` 共用一种回答形式：输入 `keywords` 和 `sentences`，输出 `results`、`best`、`confidence`、`browsed` 和 `limit`。
 
-一轮以 `[TURN-PROMPT:{…}]` 开头（包含 `now`，存在计划时还有 `plan`）；被重建的轮次带有一个 `[TURN:{…}]` 脚注。大写开头的 marker 是 harness 的注解；像 `[Wechat:{…}]` 这样词形的 marker 是发送者写的，会随消息一起存储。
+一轮以 `[TURN-PROMPT:{…}]` 开头（包含 `now`，存在计划时还有 `plan`）；被重建的轮次带有一个 `[TURN:{…}]` 脚注。未以回答结束的轮次以 harness 的 `[TURN-FAILED:{…}]` 或 `[TURN-INTERRUPTED:{…}]` 收尾。大写开头的 marker 是 harness 的注解；像 `[Wechat:{…}]` 这样词形的 marker 是发送者写的，会随消息一起存储。
 
 ### 工具
 

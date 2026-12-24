@@ -337,12 +337,17 @@ TURN_PREFIX = "[TURN:"
 #: screen.  **No context figure**: the previous call's is stale before the
 #: rebuild, and `_context_rebuild`'s report carries the turn's own estimate.
 TURN_PROMPT_PREFIX = "[TURN-PROMPT:"
-#: The harness's record of a turn that died, as a message of its own.  **The
-#: one capitals marker that is a message rather than a footnote**: the failure
+#: The harness's record of a turn that died, as a message of its own.  **A
+#: capitals marker that is a message rather than a footnote**: the failure
 #: belongs to the turn, but a footnote is derived from the row and a failure is
 #: not a column — so it follows the turn as an assistant message the harness
 #: wrote, which is stored, rebuilt, and still there after a restart.
 TURN_FAILED_PREFIX = "[TURN-FAILED:"
+#: The harness's record of a turn that was cut short — cancelled by its caller,
+#: or stopped at the iteration cap.  The same shape and the same reason as
+#: `TURN_FAILED_PREFIX`: a message, not a footnote, so the turn still ends with
+#: an assistant line and a model reading its history knows why it stopped.
+TURN_INTERRUPTED_PREFIX = "[TURN-INTERRUPTED:"
 TURN_SUFFIX = "]"
 
 
@@ -1137,25 +1142,57 @@ def turn_failed_note(error: str) -> str:
     return wrap(TURN_FAILED_PREFIX, {"by": "harness", "error": error})
 
 
-def turn_failed_error(content: Any) -> str | None:
-    """The error a `[TURN-FAILED:…]` message carries, or `None`.
+def _marker_field(content: Any, prefix: str, field: str) -> str | None:
+    """One string field of a harness marker message, or `None`.
 
-    The reader a screen uses to draw the failure as the harness's line rather
-    than as an answer — the same payload, one spelling.  A content that is not
-    a string, or a string that is not that marker, is `None`: a message of any
-    other shape is somebody else's.
+    The shared reader for the two turn-ending notes: a content that is not a
+    string, is not that marker, is torn, or holds no string under `field` is
+    None — a message of any other shape is somebody else's.
     """
-    if not isinstance(content, str) or not content.startswith(TURN_FAILED_PREFIX):
+    if not isinstance(content, str) or not content.startswith(prefix):
         return None
-    payload = content[len(TURN_FAILED_PREFIX) :]
+    payload = content[len(prefix) :]
     if not payload.endswith(TURN_SUFFIX):
         return None
     try:
         found = json.loads(payload[: -len(TURN_SUFFIX)])
     except json.JSONDecodeError:
         return None
-    error = found.get("error") if isinstance(found, dict) else None
-    return error if isinstance(error, str) else None
+    value = found.get(field) if isinstance(found, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def turn_failed_error(content: Any) -> str | None:
+    """The error a `[TURN-FAILED:…]` message carries, or `None`.
+
+    The reader a screen uses to draw the failure as the harness's line rather
+    than as an answer — the same payload, one spelling.
+    """
+    return _marker_field(content, TURN_FAILED_PREFIX, "error")
+
+
+def turn_interrupted_note(reason: str, *, by: str = "caller") -> str:
+    """The message a turn ends with when it was cut short before its answer.
+
+    **Every turn ends with an assistant message.**  A model's answer is its own
+    ending; a failure is `turn_failed_note`; a cancellation or the iteration
+    cap is this one, so the record never ends on `user` or `tool` and the model
+    reads why the turn stopped rather than an unanswered question.  The
+    capitals keep it in the harness's voice (`turn_failed_note`'s rule), and
+    `by` names who stopped it: `caller` for a cancellation, `harness` for the
+    cap or another interruption of the turn itself.  `reason` is the stable
+    word the `turn_done` log line uses (`cancelled`, `max_iterations`).
+    """
+    return wrap(TURN_INTERRUPTED_PREFIX, {"by": by, "reason": reason})
+
+
+def turn_interrupted_reason(content: Any) -> str | None:
+    """The reason a `[TURN-INTERRUPTED:…]` message carries, or `None`.
+
+    The screen's reader, beside `turn_failed_error`: a restored turn that was
+    cut short is the harness's line, not an answer the model gave.
+    """
+    return _marker_field(content, TURN_INTERRUPTED_PREFIX, "reason")
 
 
 def with_note(content: Any, note: str) -> Any:
@@ -1398,10 +1435,11 @@ def consistent(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     interruption.
 
     **The one invariant deliberately absent** is a history ending on `user` or
-    `tool` getting a closing assistant line.  That would exist for a history
-    that is *sent* as it stands; here a rebuilt list is handed straight
-    to a loop that appends the user's message to it before anything is sent, so a
-    closing line would be an assistant turn the user's message interrupts.
+    `tool` getting a closing assistant line.  A new turn closes itself
+    (`turn_interrupted_note`), but a row written before that rule may still end
+    on `user` or `tool`, and a rebuilt list is handed straight to a loop that
+    appends the user's message to it before anything is sent, so a closing line
+    would be an assistant turn the user's message interrupts.
 
     **A result answers the call before it, and no other.**  The scan keeps the
     latest unanswered call per id, and a tool result closes that one: one result

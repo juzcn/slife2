@@ -96,6 +96,7 @@ from slife2.libs.turn.context import (
     RECALL_REPLY,
     failure_text,
     turn_failed_note,
+    turn_interrupted_note,
     turn_prompt_lead,
     with_lead,
     without_lead,
@@ -2123,23 +2124,30 @@ class AgentCore:
                     self.keep_opening(
                         loop, item, outcome, time.monotonic() - turn_began
                     )
-                    # **A turn that cannot go on ends with the harness saying
-                    # so.**  A tool's failure is text in the result the model
-                    # reads and the turn carries on; an exception is the turn
-                    # itself stopping, and a conversation that ended on an
-                    # unanswered question with no account of why is one the
-                    # model can only guess about — including after a restart,
-                    # which is why this is a message and not a one-shot note.
-                    # The marker keeps it in the harness's voice: capitals are
-                    # the harness's (`turn_failed_note`), so the model does not
-                    # read it as prose it wrote.  A cancellation is not an error
-                    # — the caller stopped the turn — and there is nothing to
-                    # report.
+                    # **Every turn ends with an assistant message.**  A tool's
+                    # failure is text in the result the model reads and the turn
+                    # carries on; an exception is the turn itself stopping, so
+                    # the harness says so (`[TURN-FAILED]`, with the exception's
+                    # own words).  A cancellation or another BaseException is
+                    # not a failure — the caller stopped the turn, or the
+                    # process is leaving — and it ends with
+                    # `[TURN-INTERRUPTED]` instead, so the record never ends on
+                    # an unanswered question or an interrupted tool batch and
+                    # the model reads why it stopped.  The
+                    # capitals keep both in the harness's voice, so the model
+                    # does not take them for prose it wrote.  A cancellation in
+                    # the closing reports finds the answer already last, and a
+                    # turn that ends on its answer needs no marker.
                     if isinstance(exc, Exception):
-                        ended = Message(
-                            role="assistant",
-                            content=turn_failed_note(failure_text(exc)),
-                        )
+                        closing = turn_failed_note(failure_text(exc))
+                    elif isinstance(exc, asyncio.CancelledError):
+                        closing = turn_interrupted_note("cancelled")
+                    else:
+                        closing = turn_interrupted_note(failure_text(exc), by="harness")
+                    if not (
+                        outcome.messages and outcome.messages[-1].role == "assistant"
+                    ):
+                        ended = Message(role="assistant", content=closing)
                         loop.messages.append(ended)
                         outcome.messages.append(ended)
                     # **Repaired before it is recorded**, so the row and the live

@@ -40,7 +40,11 @@ from slife2.libs.harness import notes
 from slife2.libs.harness.i18n import t
 from slife2.libs.plugin.vocabulary import NOTHING_WAITING
 from slife2.libs.turn.attachments import IMAGE_PREFIX
-from slife2.libs.turn.context import turn_failed_error, turn_footnote
+from slife2.libs.turn.context import (
+    turn_failed_error,
+    turn_footnote,
+    turn_interrupted_reason,
+)
 from slife2.libs.turn.events import preview
 from slife2.libs.turn.messages import ToolCall
 from slife2.libs.turn.tools import (
@@ -229,14 +233,20 @@ def _draw_turn(chat: ChatView, turn: dict[str, Any]) -> None:
                 mids=(mid,),
             )
         elif role == "assistant":
-            # **The harness's record of a turn that died is a line, not an
-            # answer.**  It is an assistant message because that is where the
-            # record puts it — the turn has no row column to carry a failure —
-            # and drawing it as a block would show the model saying something
-            # it never said.
+            # **The harness's record of a turn that died or was cut short is a
+            # line, not an answer.**  It is an assistant message because that
+            # is where the record puts it — the turn has no row column to carry
+            # a failure or an interruption — and drawing it as a block would
+            # show the model saying something it never said.
             failed = turn_failed_error(message.get("content"))
             if failed is not None:
                 chat.add_note(notes.turn_failed(failed), ends_turn=True, mids=(mid,))
+                continue
+            interrupted = turn_interrupted_reason(message.get("content"))
+            if interrupted is not None:
+                chat.add_note(
+                    notes.turn_interrupted(interrupted), ends_turn=True, mids=(mid,)
+                )
                 continue
             _draw_answer(chat, message, results, turn_id, mid)
 

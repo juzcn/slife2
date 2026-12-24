@@ -119,6 +119,16 @@ def turn_failed(error: str) -> str:
     return t("turn_failed", error=error)
 
 
+def turn_interrupted(reason: str) -> str:
+    """A turn that was cut short before its answer, and why.
+
+    The restored transcript's half of the harness's `[TURN-INTERRUPTED:…]`
+    message — the same rule as `turn_failed`: the stored marker is the record,
+    and the screen shows its reason in the harness's own line.
+    """
+    return t("turn_interrupted", reason=reason)
+
+
 def not_on_the_mesh(reason: str) -> str:
     """The window could not put its agent on the A2A mesh, and why.
 

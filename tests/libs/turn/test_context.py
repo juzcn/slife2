@@ -25,6 +25,10 @@ from slife2.libs.turn.context import (
     parse_screen,
     parse_with_reason,
     rebuild_report,
+    turn_failed_error,
+    turn_failed_note,
+    turn_interrupted_note,
+    turn_interrupted_reason,
     without_decision_pairs,
 )
 from slife2.libs.turn.messages import UnreadableMessage
@@ -717,3 +721,17 @@ def test_the_selector_view_drops_past_decision_pairs_and_keeps_the_rest() -> Non
     assert kept[3] == {"role": "tool", "tool_call_id": "s1", "content": "found"}
     assert kept[4] == {"role": "assistant", "content": "a note"}
     assert messages[2]["tool_calls"] == [rebuild], "the agent's view is untouched"
+
+
+def test_a_turn_interrupted_note_round_trips_and_refuses_another_marker() -> None:
+    """The harness's closing notes read back as their own reason only."""
+    cancelled = turn_interrupted_note("cancelled")
+    assert turn_interrupted_reason(cancelled) == "cancelled"
+    assert turn_failed_error(cancelled) is None
+    capped = turn_interrupted_note("max_iterations", by="harness")
+    assert turn_interrupted_reason(capped) == "max_iterations"
+    assert '{"by": "harness", "reason": "max_iterations"}' in capped
+    failed = turn_failed_note("RuntimeError: boom")
+    assert turn_interrupted_reason(failed) is None
+    assert turn_interrupted_reason("not a marker") is None
+    assert turn_interrupted_reason(None) is None

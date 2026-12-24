@@ -843,7 +843,8 @@ moment its model and system prompt are read — so an edit reaches the next
 conversation, not the one already capped by the old value. `max_iterations: 0`
 or an absent key means no cap: a number nobody wrote is a bound nobody chose. A
 turn that reaches a stated cap ends normally with
-`stop_reason: "max_iterations"`, not with an exception.
+`stop_reason: "max_iterations"`, not with an exception, and its record ends with
+the harness's `[TURN-INTERRUPTED:…]` note (§5.6).
 
 A tool that fails is a result, not an exception. `ToolRegistry.execute` answers
 `(text, ok)` and never raises: a peer's refusal, a dead transport and a tool that
@@ -1418,15 +1419,18 @@ task records nothing at all and answers with its failure instead; its answer is
 a message like any other, and this rule keeps that message when the turn it
 arrives on fails too.
 
-**A turn that cannot go on ends with the harness saying so.** A tool's failure
-is text in the result the model reads and the turn carries on; an exception is
-the turn itself stopping, so the turn ends with an assistant message carrying
-`[TURN-FAILED:{"by": "harness", "error": …}]`. It is a message rather than a
-footnote because a footnote is derived from the row and a failure is not a
-column; it is capitalised because the harness is what failed, and a model
-reading its own history must not take the words for its own. The message is
-recorded with the turn, so the reason survives a restart; a cancellation ends
-nothing this way — the caller stopped the turn, and there is nothing to report.
+**Every turn ends with an assistant message.** A turn that completes ends with
+the model's answer. A tool's failure is text in the result the model reads and
+the turn carries on; an exception is the turn itself stopping, so it ends with
+`[TURN-FAILED:{"by": "harness", "error": …}]`. A cancellation or the iteration
+cap ends with `[TURN-INTERRUPTED:{"by": "caller", "reason": "cancelled"}]` — or
+`by: "harness"`, `reason: "max_iterations"` at the cap. Both are messages rather
+than footnotes, because a footnote is derived from the row and neither ending is
+a column; they are stored, rebuilt, and still there after a restart. They are
+capitalised because the harness wrote them, and a model reading its own history
+must not take the words for its own. The record therefore never ends on `user`
+or `tool`; a cancellation after the answer was appended adds nothing, because
+the answer is already the ending.
 
 The model's tool result is authoritative. Display chunks are not: progress
 notifications may be dropped, delayed, or coalesced without affecting the

@@ -57,7 +57,7 @@ Sends, continuations, completed results and group messages take `files`; a recei
 
 ## The turn
 
-`[TURN-PROMPT:{…}]` opens your message (`now`, and `plan` when there is one); `[TURN:{…}]` dates an earlier one; `[TURN-FAILED:{…}]` means the harness stopped it. A tool failure is a tool result.
+`[TURN-PROMPT:{…}]` opens your message (`now`, and `plan` when there is one); `[TURN:{…}]` dates an earlier one; `[TURN-FAILED:{…}]` means the harness stopped it, and `[TURN-INTERRUPTED:{…}]` means the turn was cut short (cancelled or at the iteration cap). A tool failure is a tool result.
 
 `ui_surface` shows one confirmation, form or choice and waits — watched terminal turns only, never WeChat, peer, scheduled, subagent or `_async`; `ui_catalog` and the `a2ui` skill describe it.
 

@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Every turn now ends with an assistant message: a cancelled turn, or one cut
+  short at `agent.max_iterations`, closes with the harness's
+  `[TURN-INTERRUPTED:{"by": …, "reason": …}]` note instead of leaving the record
+  on `user` or `tool`. A cancellation after the answer was appended adds
+  nothing; the restored transcript draws the note as the harness's line.
 - `_turn_compact` is renamed `_context_compact`, and its helper
   `__context_compact_helper`: the tool drops messages from the current context
   view, not only the running turn.

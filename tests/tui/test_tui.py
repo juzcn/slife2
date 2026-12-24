@@ -31,7 +31,7 @@ from slife2.clients.toolclient import ServerCounts, ToolCounts
 from slife2.libs.host import configfile
 from slife2.libs.host.config import load
 from slife2.libs.plugin.vocabulary import NOTE, Handover
-from slife2.libs.turn.context import turn_failed_note
+from slife2.libs.turn.context import turn_failed_note, turn_interrupted_note
 from slife2.libs.turn.events import (
     PREVIEW_CHARS,
     ContextRebuilt,
@@ -1905,6 +1905,34 @@ async def test_a_restored_failed_turn_reads_as_the_harness_line_not_an_answer() 
     assert "You> one" in text
     assert "turn failed: RuntimeError: the provider answered 500" in text
     assert "jack> [TURN-FAILED" not in text, "the harness's line is not the model's"
+
+
+async def test_a_restored_interrupted_turn_reads_as_the_harness_line_not_an_answer() -> (
+    None
+):
+    """A cancelled turn's marker is the harness's line, not the model's words.
+
+    The record closes every turn with an assistant message; a turn cut short
+    closes with `[TURN-INTERRUPTED:…]` and its reason.  Drawing that as an
+    answer would show the model saying something it never said, so the restored
+    transcript draws the same kind of line as `[interrupted]`.
+    """
+    client = answering_with(
+        stored(
+            Message(role="user", content="one"),
+            Message(role="assistant", content=turn_interrupted_note("cancelled")),
+        )
+    )
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        text = shown(app)
+
+    assert "You> one" in text
+    assert "turn interrupted: cancelled" in text
+    assert "jack> [TURN-INTERRUPTED" not in text, (
+        "the harness's line is not the model's"
+    )
 
 
 async def test_an_unload_note_is_drawn_mid_turn() -> None:

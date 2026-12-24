@@ -686,9 +686,10 @@ shape: `keywords` and `sentences` in, `results`, `best`, `confidence`, `browsed`
 and `limit` out.
 
 A turn opens with `[TURN-PROMPT:{…}]` (`now`, and `plan` when there is one); a
-rebuilt turn carries a `[TURN:{…}]` footnote. Capitalized markers are harness
-annotations; a word-shaped marker such as `[Wechat:{…}]` was written by the
-sender and is stored with the message.
+rebuilt turn carries a `[TURN:{…}]` footnote. A turn that did not end on its
+answer closes with the harness's `[TURN-FAILED:{…}]` or `[TURN-INTERRUPTED:{…}]`.
+Capitalized markers are harness annotations; a word-shaped marker such as
+`[Wechat:{…}]` was written by the sender and is stored with the message.
 
 ### Tools
 

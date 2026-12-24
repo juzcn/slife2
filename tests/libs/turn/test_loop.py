@@ -26,6 +26,7 @@ import slife2.libs.harness.async_tasks as async_tasks
 from slife2.libs.harness.async_tasks import cancel_async
 from slife2.libs.model.base import Chunk, ToolCallDelta
 from slife2.libs.turn import attachments
+from slife2.libs.turn.context import turn_interrupted_reason
 from slife2.libs.turn.events import (
     PREVIEW_CHARS,
     MessageCutIn,
@@ -635,9 +636,10 @@ async def test_max_iterations_cuts_off_a_runaway_loop() -> None:
         *[tool_turn(ToolCall(id=f"c{i}", name="now", arguments={})) for i in range(3)]
     )
     observer = ListObserver()
+    messages: list[Message] = []
 
     result = await AgentLoop(backend, registry(), max_iterations=3).run_turn(
-        [], "go", observer
+        messages, "go", observer
     )
 
     assert result.stop_reason == "max_iterations"
@@ -646,6 +648,8 @@ async def test_max_iterations_cuts_off_a_runaway_loop() -> None:
     final = observer.events[-1]
     assert isinstance(final, TurnFinished)
     assert final.stop_reason == "max_iterations"
+    assert messages[-1].role == "assistant", "the capped turn still ends assistant"
+    assert turn_interrupted_reason(messages[-1].content) == "max_iterations"
 
 
 async def test_the_step_travels_with_the_call() -> None:
