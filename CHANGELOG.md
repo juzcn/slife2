@@ -122,6 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `context.yaml`'s omitted `eval.policies` defaults to the defined policy names
   (sorted), so a home whose only definition is not named `whole_turn` loads
   without writing an `eval:` section.
+- The e2e stack fixture writes `context.yaml` beside `slife2.yaml`, so the
+  end-to-end lane loads a home after the policy-definition split.
 
 - MCP protocol compliance in the shared plugin layer: tool errors keep their
   kind through masking — `-32021` MissingRequiredClientCapability stays a

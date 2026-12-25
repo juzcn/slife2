@@ -52,7 +52,7 @@ from tests.e2e.edges import (
     MqttBroker,
     StubProvider,
 )
-from tests.fakes import a_home, wait_until_settled
+from tests.fakes import A_HOME_CONTEXT, a_home, wait_until_settled
 
 #: Two minutes for the teardown that follows a start that failed.  A magnitude
 #: of the kind this suite's timeout gate leaves to tests — "long enough" rather
@@ -301,6 +301,9 @@ async def stack(
         ports = _free_ports((*LOCAL_SERVERS, "openai-completions"))
         home_text, machine_text = _config_text(provider.base_url, ports, broker.port)
         (tmp_path / "slife2.yaml").write_text(home_text, encoding="utf-8")
+        # **A home requires `context.yaml` beside `slife2.yaml`** (§5.5): the
+        # selected policy is a definition in that file, not a built-in default.
+        (tmp_path / "context.yaml").write_text(A_HOME_CONTEXT, encoding="utf-8")
         (tmp_path / "machine.yaml").write_text(machine_text, encoding="utf-8")
         config = load()
         outcomes = list(launcher.ensure_all(config))
