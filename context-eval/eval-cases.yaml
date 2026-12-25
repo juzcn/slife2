@@ -1,7 +1,7 @@
 # eval case 示例，配合 `slife2.lab.eval` 使用：
 #
 #   uv run --no-sync python -m slife2.lab.eval \
-#     --home . --cases examples/eval-cases.yaml \
+#     --home . --cases context-eval/eval-cases.yaml \
 #     --policy whole_turn --policy whole_turn_tight \
 #     --repeat 1 --out runtime/eval-matrix.json
 #
