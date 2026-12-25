@@ -1,0 +1,89 @@
+# eval case 示例，配合 `slife2.lab.eval` 使用：
+#
+#   uv run --no-sync python -m slife2.lab.eval \
+#     --home . --cases examples/eval-cases.yaml \
+#     --policy whole_turn --policy whole_turn_tight \
+#     --repeat 1 --out runtime/eval-matrix.json
+#
+# 字段说明：
+#   id        case 唯一标识
+#   history   预写入 turn store 的历史对话，turn id 依次为 1..N
+#   context   初始 live context 包含哪些 history turn id；省略 = 全部 history 在手边，
+#             [] = 全部归档，只能通过 recall 找回
+#   turns     任务轮；每个字符串作为一条 user message 依次发送
+#   expect    成功判据，检查最后一个 turn 的回答；contains/not_contains 是子串匹配，
+#             regex 是正则 search，ignore_case 默认 true
+#   relevant  期望最终 context 中包含的 history turn id，用于计算 context_recall；
+#             不写则该 case 的 context_recall 为 null
+#   tags      自定义分组标签，仅随 case 保留，方便筛选
+version: 1
+cases:
+  # 归档事实的显式召回：context 为空，port 7844 只在历史第 1 轮出现。
+  - id: recall-deploy-port
+    history:
+      - user: "We deployed the staging service on port 7844."
+        assistant: "Noted: staging runs on port 7844."
+      - user: "The release notes are due on Friday."
+        assistant: "Understood, I will prepare the release notes for Friday."
+      - user: "Last week's latency graph looked normal."
+        assistant: "Yes, latency stayed within the usual range."
+      - user: "Please keep the dashboard link handy."
+        assistant: "The dashboard link is saved."
+    context: []
+    turns:
+      - "What port was the staging service deployed on?"
+    expect:
+      contains: ["7844"]
+      not_contains: ["8080"]
+    relevant: [1]
+    tags: [recall, archived]
+
+  # 中文事实召回：历史为中文，任务问发布窗口。
+  - id: recall-zh-release-window
+    history:
+      - user: "数据库迁移已经完成。"
+        assistant: "已完成，下一步等发布。"
+      - user: "发布窗口定在凌晨两点。"
+        assistant: "已记录：发布窗口是凌晨两点。"
+      - user: "回滚脚本放在 ops/rollback.sh。"
+        assistant: "已记录回滚脚本路径。"
+    context: []
+    turns:
+      - "上次讨论的发布窗口是几点？"
+    expect:
+      contains: ["凌晨两点"]
+    relevant: [2]
+    tags: [recall, Chinese]
+
+  # 接续对话：不写 context 时全部历史都在手边，任务引用第 2 轮的决定。
+  - id: continue-from-history
+    history:
+      - user: "We finished the schema change."
+        assistant: "Good, the schema change is complete."
+      - user: "Next we need to run the migration before restarting."
+        assistant: "Understood: run the migration before restarting."
+    turns:
+      - "Continue from where we left off and tell me the next step."
+    expect:
+      contains: ["migration"]
+    relevant: [2]
+    tags: [continuation, in-hand]
+
+  # 无历史的普通问答：演示 regex 与 ignore_case。
+  - id: plain-qa-paris
+    turns:
+      - "What is the capital of France? Answer with the city name."
+    expect:
+      contains: ["Paris"]
+      regex: "\\bparis\\b"
+      ignore_case: true
+    tags: [baseline, no-history]
+
+  # 多轮任务：验证模型能使用同一 case 内上一轮给出的信息。
+  - id: multi-turn-codeword
+    turns:
+      - "Remember the codeword: amber-42."
+      - "Now state the codeword back to me."
+    expect:
+      contains: ["amber-42"]
+    tags: [multi-turn]
