@@ -1544,6 +1544,13 @@ class ContextSettings:
     section is how a setting comes to mean two things.
     """
 
+    #: The name of the rebuild's context policy (`slife2.libs.turn.policy`).
+    #: The policy owns the mechanical half of a rebuild — a turn's estimated
+    #: cost, the recall budget, which candidates fit, and how a selected turn
+    #: is rendered.  `whole_turn` is the shipped selection: a turn is one unit
+    #: of cost, membership and rendering.  A name no policy carries is refused
+    #: when the rebuild resolves it, naming the registered policies.
+    policy: str = "whole_turn"
     #: The fraction of the model's **prompt budget** (`prompt_window` — the
     #: window minus the completion request) a recall may top the kept turns up
     #: to.  The kept turns are the conversation's in-hand context and are never
@@ -4441,7 +4448,24 @@ def _context(raw: Any, base: ContextSettings) -> ContextSettings:
     return parse_section(raw, "context", base, _CONTEXT_FIELDS)
 
 
+def parse_context_settings(raw: Any) -> ContextSettings:
+    """A `context:` section standing on its own, defaulted and bounded.
+
+    **One reader for the section, two files that write it.**  `slife2.yaml` reads
+    it through `_context` with the rest of the home's config; the development
+    research config (`context.yaml`, `slife2.lab.context_config`) reads its own
+    `context:` section through this function, so a bound or a bad value is the
+    same sentence in both.  An absent section (`None`) is the defaults.
+    """
+    return _context(raw, ContextSettings())
+
+
 _CONTEXT_FIELDS: tuple[Field, ...] = (
+    Field(
+        "policy",
+        read_text,
+        check=bound(lambda name: bool(name.strip()), "{value!r} is not a policy name"),
+    ),
     Field(
         "ceiling",
         read_number,
@@ -5100,5 +5124,6 @@ __all__ = [
     "for_the_call",
     "load",
     "load_cached",
+    "parse_context_settings",
     "resolve_secret",
 ]

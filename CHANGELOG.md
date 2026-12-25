@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `context.policy` selects the rebuild's mechanical policy
+  (`slife2.libs.turn.policy`): a turn's estimated cost, the recall budget, the
+  fit, and the render. The shipped `whole_turn` reproduces the previous
+  behaviour exactly, so a production home is unchanged.
+- Development checkout lab (never seeded by the installer, not in the sdist):
+  `context.yaml` beside a checkout's `slife2.yaml` replaces the home's
+  `context:` settings and turns on one JSONL trace event per rebuild under
+  `runtime/context-trace/` (decision, candidates with similarity and rerank
+  scores, costs, budget, selection, rendered estimate);
+  `python -m slife2.lab.replay` replays those events offline through named
+  policies and ceiling sweeps and writes a metrics report. Production homes are
+  never asked for the file and write no trace.
+
 ### Changed
 
 - Every turn now ends with an assistant message: a cancelled turn, or one cut

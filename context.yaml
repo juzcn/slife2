@@ -1,0 +1,33 @@
+# context.yaml — the development checkout's context-engineering research config.
+#
+# Read only when the call's home is a checkout of this project
+# (`slife2.libs.host.paths.checkout_root`), never from an installed home.  It is
+# not seeded by the installer and not part of the sdist: production never sees
+# it, and a production home is never asked for it.
+#
+# Present, its `context:` section replaces this home's `slife2.yaml` `context:`
+# section wholesale, and `slife2-context` writes one trace event per rebuild.
+# Delete the file (or set trace.enabled: false) to run production behaviour
+# with nothing traced.
+version: 1
+
+context:
+  policy: whole_turn
+  ceiling: 0.8
+  recall_page_limit: 80
+  min_similarity: 0.52
+  keyword_weight: 1.0
+  rerank_min_score: 0.3
+
+trace:
+  enabled: true
+  # Relative to the checkout (or absolute).  Under runtime/, which git ignores.
+  path: runtime/context-trace
+
+eval:
+  policies:
+    - whole_turn
+  # Ceiling fractions the replay sweeps in addition to the recorded one.
+  # Example: [0.5, 0.6, 0.7, 0.8, 0.9]
+  ceiling_sweep: []
+  out: runtime/eval-report.json

@@ -1351,11 +1351,21 @@ The context parameters are in `context:`:
 
 | Key | Meaning |
 |---|---|
+| `policy` | The rebuild's mechanical policy (`slife2.libs.turn.policy`): a turn's estimated cost, the recall budget, the fit, and the render. `whole_turn` is shipped — a turn is one unit of cost, membership and rendering; the name resolves against the registered policies and an unknown one fails the rebuild. |
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
+
+**A policy owns the mechanical half of a rebuild.** `context.policy` names the
+`ContextPolicy` that prices a turn, computes the recall budget, fits the
+candidates and renders the selected turns (`slife2.libs.turn.policy`). The
+decision model's `keep`/`recall` and the screen are the judgement half; the
+policy is the arithmetic, selected by configuration so the live path and an
+offline replay run one object. `whole_turn` is the shipped policy and the
+behaviour the rules above describe; a research policy is added to the registry
+and selected in a development checkout only (§13.5).
 
 **One budget, and it is the ceiling's.** The kept turns are the conversation's
 in-hand context and stand as the decision chose them — the harness never cuts
@@ -3464,6 +3474,25 @@ CI runs on Ubuntu, macOS, and Windows with Python 3.13: a wheel build, an
 assertion that the interpreter can load SQLite extensions, lint and format
 checks, type checking, the fast lane, and the e2e lane. The suite is the gate;
 both lanes pass before a change is done (Appendix A, invariant 13).
+
+### 13.5 The development lab (research only)
+
+Production is the general agent; a development checkout is a context-engineering
+research platform. The gate is the existing development detection
+(`checkout_root(home())`): only a call whose home is this project's checkout
+reads its `context.yaml` (`slife2.lab.context_config`), never an installed home.
+The gate is the call's home and not the daemon's working directory, because a
+checkout and an installation on one machine share one set of servers. Present,
+the file replaces the home's `context:` settings wholesale (including `policy`)
+and turns on the rebuild trace: one JSONL event per rebuild under
+`runtime/context-trace/`, outside `turns.db`, carrying the decision, the ranked
+candidates with similarity and rerank scores, per-turn costs, the budget
+arithmetic, the selection and the rendered estimate. `python -m
+slife2.lab.replay` replays the trace offline — the recorded decision and
+candidate pool, the policy and ceiling under test — through named policies and
+ceiling sweeps and writes the metrics report. Nothing here is seeded by the
+installer, included in the sdist, or registered as a plugin; without a checkout
+home the path is production behaviour, unchanged.
 
 ## 14. Open issues and deferred capabilities
 

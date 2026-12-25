@@ -85,6 +85,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -92,7 +93,10 @@ from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 
 from slife2.clients.embedder import EmbedderConnection
+from slife2.helpers.clock import now
 from slife2.helpers.threads import off_loop
+from slife2.lab.context_config import LabConfig, lab_for_call
+from slife2.lab.trace import TRACE_VERSION, write_event
 from slife2.libs.host.config import (
     API_SERVER_NAMES,
     CONTEXT_SERVER_NAME,
@@ -101,7 +105,7 @@ from slife2.libs.host.config import (
     for_the_call,
     load_cached,
 )
-from slife2.libs.host.paths import agents_dir, home_key
+from slife2.libs.host.paths import agents_dir, home, home_key
 from slife2.libs.paging import page_window
 from slife2.libs.plugin.audience import FOR_THE_MODEL
 from slife2.libs.plugin.protocol import (
@@ -129,7 +133,8 @@ from slife2.libs.store.textindex import EmptyQuery, terms
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.context import Decision
 from slife2.libs.turn.messages import StreamChatResult, ToolSpec, Usage
-from slife2.libs.turn.tokens import estimate_turn_tokens
+from slife2.libs.turn.policy import ContextPolicy, policy_named
+from slife2.libs.turn.tokens import estimate_message_tokens, estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
     CONTEXT_COMPACT_HELPER,
@@ -582,6 +587,42 @@ def decision_arguments(result: StreamChatResult, expected: str) -> str:
     return json.dumps(call.arguments, ensure_ascii=False)
 
 
+@dataclass
+class RecallStage:
+    """What one recall condition did, from the raw ranking to the fitted selection.
+
+    **The rebuild's report reads four fields; the trace reads the funnel.**  The
+    report takes `kept`, `rerank`, `headroom` and `over_budget` — the shape the
+    model-facing answer always had.  A trace event also records the stages that
+    led there (`ranked`, `gated`, `scored`, `order`, `costs`, `base_cost`,
+    `budget`), so an offline replay can put another policy through the same
+    recorded pool without a model or an embedder call.
+    """
+
+    kept: list[int] = field(default_factory=list)
+    rerank: str = ""
+    headroom: str = ""
+    over_budget: list[int] = field(default_factory=list)
+    #: `asked`, `no_headroom`, `empty_query` or `no_candidates`.
+    status: str = "asked"
+    #: Whether a question was asked — which fit the policy uses.
+    question: bool = False
+    #: The one question the cross-encoder was asked, or `""`.
+    ask: str = ""
+    #: The store's fused ranking, as `(turn_id, measured similarity or None)`.
+    ranked: list[tuple[int, float | None]] = field(default_factory=list)
+    #: The candidates that passed `min_similarity`.
+    gated: list[int] = field(default_factory=list)
+    #: Every candidate the reranker scored, as `(turn_id, score)` in its order.
+    scored: list[tuple[int, float]] = field(default_factory=list)
+    #: The candidates that passed the reranker's floor, in its order.
+    order: list[int] = field(default_factory=list)
+    #: Estimated cost of every candidate in `order`.
+    costs: dict[int, int] = field(default_factory=dict)
+    base_cost: int = 0
+    budget: int = 0
+
+
 def build_server(
     config: Config,
     *,
@@ -590,6 +631,8 @@ def build_server(
     ask: DecisionModel | None = None,
     select: Selector | None = None,
     screen: Screener | None = None,
+    policy: ContextPolicy | None = None,
+    lab: LabConfig | None = None,
 ) -> FastMCP:
     """Build the context server.
 
@@ -604,6 +647,10 @@ def build_server(
     `ask` is the *decision's* seam rather than the transport's, which is the one
     worth having: what a test of a rebuild wants to vary is what the model
     answered, and a fake model server would make it vary the wire instead.
+    `policy` is the same seam one layer down — the mechanical half a rebuild
+    runs (`slife2.libs.turn.policy`) — and `lab` injects a checkout's
+    `context.yaml` without a file on disk.  Both default to what the call's own
+    configuration selects.
     """
     #: The embedder, opened on first use.
     #:
@@ -640,6 +687,70 @@ def build_server(
         and the hub already use.
         """
         return for_the_call(source, config)
+
+    #: The policy and lab config a test injected, or the call's own resolution.
+    injected_policy = policy
+    injected_lab = lab
+
+    def current_lab() -> LabConfig | None:
+        """The research config for this call's home, or `None` in production.
+
+        `lab_for_call` gates on `checkout_root(home())`: a home that is not a
+        development checkout is never asked for `context.yaml`, so a shared
+        daemon starting in a checkout cannot leak the lab into a production
+        call it also serves.
+        """
+        return injected_lab if injected_lab is not None else lab_for_call()
+
+    def current_settings(found: LabConfig | None) -> ContextSettings:
+        """The `context:` settings this call runs on.
+
+        A checkout whose `context.yaml` writes the section replaces this home's
+        `slife2.yaml` section wholesale; otherwise the home's own settings
+        stand.  One accessor for the rebuild and `turn_search`, so a weight a
+        research config changed is the weight both use.
+        """
+        if found is not None and found.context is not None:
+            return found.context
+        return current().context
+
+    def current_policy(
+        found: LabConfig | None, settings: ContextSettings
+    ) -> ContextPolicy:
+        """The policy this call's configuration selects, by name.
+
+        **Selected by configuration, never by the daemon.**  `context.policy` is
+        a `slife2.yaml` key (production) and the same key in a checkout's
+        `context.yaml` (research); either way the name resolves against one
+        registry.  An unknown name fails the call with the registered names,
+        rather than silently falling back to the shipped policy.
+        """
+        if injected_policy is not None:
+            return injected_policy
+        return policy_named(settings.policy)
+
+    async def write_trace(found: LabConfig | None, event: dict[str, Any]) -> None:
+        """Append one rebuild event, when a checkout asked for tracing.
+
+        **Instrumentation, never a failure.**  A trace that cannot be written
+        is logged and the rebuild continues: the research record must not take
+        a conversation down with it.
+        """
+        if found is None or not found.trace.enabled:
+            return
+        try:
+            root = found.trace_root(home())
+            await off_loop(
+                write_event,
+                root,
+                str(event.get("agent") or ""),
+                str(event.get("subagent") or ""),
+                event,
+            )
+        except Exception as exc:  # noqa: BLE001 — instrumentation, not the work
+            logger.warning(
+                "context_trace_failed reason=%s", decisions.failure_text(exc)
+            )
 
     #: Files whose indexes have been brought up to date, once per process.  A
     #: file created after the startup pass is not re-synced: its own save writes
@@ -1043,7 +1154,7 @@ def build_server(
                 until=until,
                 limit=limit,
                 exclude=live,
-                keyword_weight=current().context.keyword_weight,
+                keyword_weight=current_settings(current_lab()).keyword_weight,
             )
         )[: page_limit(limit)]
         records = {
@@ -1319,8 +1430,10 @@ def build_server(
         rows, missing = await off_loop(_rows, store, turn_ids)
         unreadable = _damaged(rows)
         readable = [row for row in rows if not bool(row.get("unreadable"))]
-        rebuilt = decisions.consistent(
-            decisions.messages_from_turns(readable, head=_head(messages))
+        found_lab = current_lab()
+        settings = current_settings(found_lab)
+        rebuilt = current_policy(found_lab, settings).render(
+            readable, head=_head(messages)
         )
         restored = [int(row["turn_id"]) for row in readable]
         logger.info(
@@ -1651,6 +1764,10 @@ def build_server(
         # answer, because the same figure is what the model's "recalled 0/N" is
         # read from.
         outside = max(await off_loop(store.count) - len(turn_ids), 0)
+        found_lab = current_lab()
+        settings = current_settings(found_lab)
+        policy = current_policy(found_lab, settings)
+        tracing = found_lab is not None and found_lab.trace.enabled
         # **A caller that names no budget gets the model's.**  The turn-running
         # servers pass the conversation's own; a direct RPC caller has none, and
         # `0` asks for the config's — which is also the one path that must fail
@@ -1718,6 +1835,101 @@ def build_server(
         # model that kept nothing and one that cleared what it had, which is the
         # question this line exists to answer without a replay.
         logger.info("recall_decided %s", _decision_words(decision))
+        head = _head(messages)
+        head_tokens = estimate_message_tokens(head) if tracing and head else 0
+        carried_tokens = (
+            estimate_turn_tokens(messages[-carried:]) if tracing and carried > 0 else 0
+        )
+
+        def trace_base() -> dict[str, Any]:
+            """What every rebuild event carries, traced or not."""
+            return {
+                "v": TRACE_VERSION,
+                "at": now(),
+                "agent": agent,
+                "subagent": subagent,
+                "model": model,
+                "database": str(store.path),
+                "prompt_window": prompt_window,
+                "context_tokens": context_tokens,
+                "settings": {
+                    "ceiling": settings.ceiling,
+                    "recall_page_limit": settings.recall_page_limit,
+                    "min_similarity": settings.min_similarity,
+                    "keyword_weight": settings.keyword_weight,
+                    "rerank_min_score": settings.rerank_min_score,
+                },
+                "policy": policy.name,
+                "in_hand": [int(turn_id) for turn_id in turn_ids],
+                "outside": outside,
+                "carried": carried,
+                "head_tokens": head_tokens,
+                "carried_tokens": carried_tokens,
+                "decision": {
+                    "keep": None if decision.keep is None else list(decision.keep),
+                    "recall": decision.recall,
+                },
+            }
+
+        async def traced_costs(target_ids: Sequence[int]) -> list[dict[str, Any]]:
+            """Per-turn estimated costs for an in-hand exit; empty when not tracing."""
+            if not tracing:
+                return []
+            wanted = [int(turn_id) for turn_id in target_ids]
+            try:
+                costs = await off_loop(_cost_of, store, wanted, policy)
+            except Exception as exc:  # noqa: BLE001 — instrumentation, not the work
+                logger.debug(
+                    "context_trace_costs_failed reason=%s",
+                    decisions.failure_text(exc),
+                )
+                return []
+            return [
+                {"turn_id": turn_id, "cost": int(costs.get(turn_id, 0))}
+                for turn_id in wanted
+            ]
+
+        def recall_trace(
+            base_now: Sequence[int],
+            stage_now: RecallStage | None,
+            screened_now: list[int] | None,
+            screen_status: str,
+        ) -> dict[str, Any] | None:
+            """The recall funnel's stages, in the one shape the replay reads."""
+            if stage_now is None:
+                return None
+            return {
+                "status": stage_now.status,
+                "question": stage_now.question,
+                "ask": stage_now.ask,
+                "ranked": [[int(tid), sim] for tid, sim in stage_now.ranked],
+                "gated": [int(tid) for tid in stage_now.gated],
+                "reranked": [[int(tid), score] for tid, score in stage_now.scored],
+                "order": [int(tid) for tid in stage_now.order],
+                "costs": {
+                    str(int(tid)): int(cost) for tid, cost in stage_now.costs.items()
+                },
+                "base_cost": int(stage_now.base_cost),
+                "budget": int(stage_now.budget),
+                "kept": [int(tid) for tid in stage_now.kept],
+                "over_budget": [int(tid) for tid in stage_now.over_budget],
+                "headroom": stage_now.headroom,
+                "rerank": stage_now.rerank,
+                "screen": (
+                    {
+                        "status": screen_status,
+                        "offered": decisions.union(base_now, stage_now.kept),
+                        "kept": (
+                            None
+                            if screened_now is None
+                            else [int(tid) for tid in screened_now]
+                        ),
+                    }
+                    if stage_now.kept
+                    else None
+                ),
+            }
+
         # A keep-list is an **intersection** with what is in hand.  A model that
         # names a turn it can no longer see has made a mistake it cannot be told
         # about — there is no turn to refuse — so the id is dropped and the log
@@ -1731,10 +1943,30 @@ def build_server(
         screen = ""
         keep_in_hand = len(turn_ids)
         recalled_pool = 0
+        stage: RecallStage | None = None
         if decision.asks_for_nothing:
             # The ordinary case: the turns in hand are the answer, and they
             # stand as the conversation already holds them.
             logger.info("recall_not_needed reason=context_sufficient")
+            if tracing:
+                kept_now = [int(turn_id) for turn_id in turn_ids]
+                await write_trace(
+                    found_lab,
+                    {
+                        **trace_base(),
+                        "reason": "asked",
+                        "base": kept_now,
+                        "keep_in_hand": len(turn_ids),
+                        "recall": None,
+                        "pre_screen": kept_now,
+                        "final": kept_now,
+                        "rendered": {
+                            "turns": await traced_costs(kept_now),
+                            "tokens": estimate_turn_tokens(messages),
+                        },
+                        "changed": False,
+                    },
+                )
             return _in_hand(messages, turn_ids, outside, reason="asked")
         else:
             base = (
@@ -1761,9 +1993,19 @@ def build_server(
                 logger.info("recall_kept_nothing_known ids=%s", decision.keep)
                 raise ToolError("the keep-list named no turn in hand")
             if decision.recall is not None:
-                recalled, rerank, headroom, over_budget = await _recall_into(
-                    store, decision.recall, base, turn_ids, prompt_window
+                stage = await _recall_into(
+                    store,
+                    decision.recall,
+                    base,
+                    turn_ids,
+                    prompt_window,
+                    settings=settings,
+                    policy=policy,
                 )
+                recalled = stage.kept
+                rerank = stage.rerank
+                headroom = stage.headroom
+                over_budget = stage.over_budget
                 recalled_pool = len(recalled)
                 if recalled:
                     screened, screen = await _screen_into(
@@ -1783,6 +2025,27 @@ def build_server(
             # asked for — same set, so the same context, and re-rendering it
             # would only cost a fetch and a write.
             logger.info("recall_not_needed reason=context_unchanged")
+            if tracing:
+                kept_now = [int(turn_id) for turn_id in turn_ids]
+                await write_trace(
+                    found_lab,
+                    {
+                        **trace_base(),
+                        "reason": (
+                            "recalled" if decision.recall is not None else "asked"
+                        ),
+                        "base": [int(turn_id) for turn_id in base],
+                        "keep_in_hand": keep_in_hand,
+                        "recall": recall_trace(base, stage, screened, screen),
+                        "pre_screen": decisions.union(base, recalled),
+                        "final": kept_now,
+                        "rendered": {
+                            "turns": await traced_costs(kept_now),
+                            "tokens": estimate_turn_tokens(messages),
+                        },
+                        "changed": False,
+                    },
+                )
             return _in_hand(
                 messages,
                 turn_ids,
@@ -1824,9 +2087,7 @@ def build_server(
             logger.error("recall_abandoned reason=unfetchable")
             raise ToolError("the selected turns could not be fetched")
 
-        rebuilt = decisions.consistent(
-            decisions.messages_from_turns(rows, head=_head(messages))
-        )
+        rebuilt = policy.render(rows, head=head)
         # The carried tail goes back verbatim, after the turns.  It is the one
         # part of the list no turn in `turn_ids` describes, so it is the one part
         # a rebuild cannot reconstruct — and dropping it would silently delete
@@ -1844,6 +2105,35 @@ def build_server(
         # with `publish=False`; it records nothing, but it still has a turn.
         if carried > 0:
             rebuilt.extend(dict(message) for message in messages[-carried:])
+        if tracing:
+            per_turn_costs = {
+                int(row["turn_id"]): int(policy.turn_cost(row["messages"]))
+                for row in rows
+            }
+            await write_trace(
+                found_lab,
+                {
+                    **trace_base(),
+                    "reason": "",
+                    "base": [int(turn_id) for turn_id in base],
+                    "keep_in_hand": keep_in_hand,
+                    "recall": recall_trace(base, stage, screened, screen),
+                    "pre_screen": decisions.union(base, recalled),
+                    "final": [int(turn_id) for turn_id in target],
+                    "rendered": {
+                        "turns": [
+                            {
+                                "turn_id": int(turn_id),
+                                "cost": per_turn_costs[int(turn_id)],
+                            }
+                            for turn_id in target
+                            if int(turn_id) in per_turn_costs
+                        ],
+                        "tokens": estimate_turn_tokens(rebuilt),
+                    },
+                    "changed": True,
+                },
+            )
         # **A private rebuild stops here.**  The decision belongs to the
         # caller's own turn and is returned without a write: a task records
         # nothing, so its selection must not move the conversation it stands in
@@ -1916,8 +2206,17 @@ def build_server(
         base: list[int],
         in_hand: Sequence[int],
         prompt_window: int,
-    ) -> tuple[list[int], str, str, list[int]]:
+        *,
+        settings: ContextSettings,
+        policy: ContextPolicy,
+    ) -> RecallStage:
         """Run one recall condition, fit it, and report the rerank stage.
+
+        **The arithmetic is the selected policy's** (`slife2.libs.turn.policy`):
+        the budget from `ceiling` and the kept turns' cost, the fit against the
+        candidate costs, and the cost each turn is estimated at.  The stages are
+        returned as a `RecallStage` rather than a tuple so the trace can record
+        the funnel an offline replay later re-runs.
 
         The second half of the answer is the rerank stage's status — `""` when
         it ran or no question was asked, `"unavailable"` when the provider
@@ -1996,28 +2295,31 @@ def build_server(
 
         # The meaning leg's questions are the decision's sentences; a period
         # recall has no question, and a keyword-only recall has only its query.
+        question = bool(query or sentences)
+        stage = RecallStage(question=question)
         connection = embedding_for()
-        asker = await connection.get() if (query or sentences) else None
+        asker = await connection.get() if question else None
 
-        # The policy is the caller's home's, like the prompt budget: this
+        # The settings are the caller's home's, like the prompt budget: this
         # daemon serves every home, and `context:` is a section of the caller's
-        # `slife2.yaml` (`current`).  Read from the config this process started
-        # on, an edit would reach the budget and not the numbers sized against
-        # it, and a second home would be graded by the first home's ceiling.
-        policy = current().context
+        # `slife2.yaml` (`current`) — or a development checkout's `context.yaml`.
         # What the kept turns already cost, which is what the recall's budget is
         # the headroom *below*.  Summed here and not by the store: the store
         # ranks candidates, and how much room is left is a fact about a
         # selection the caller made.
-        base_cost = sum((await off_loop(_cost_of, store, base)).values())
+        base_cost = sum((await off_loop(_cost_of, store, base, policy)).values())
+        stage = replace(stage, base_cost=base_cost)
         # One budget, the ceiling's: what the kept turns leave below it.
         # A kept context at the ceiling leaves the recall nothing, and one
         # already over it is a negative budget — both answered by the
         # `budget <= 0` exit below rather than by a recall that overfills.
-        budget = int(prompt_window * policy.ceiling) - base_cost
+        budget = policy.recall_budget(
+            prompt_window=prompt_window, base_cost=base_cost, ceiling=settings.ceiling
+        )
+        stage = replace(stage, budget=budget)
         if budget <= 0:
             logger.info("recall_no_headroom base=%d", base_cost)
-            return [], "", "none", []
+            return replace(stage, headroom="none", status="no_headroom")
 
         # The pool is the ranker's, and it is a configured retrieval width: no
         # count cuts the selection afterwards.  The store applies its own page
@@ -2031,7 +2333,7 @@ def build_server(
                 since=since,
                 until=until,
                 anchor=anchor,
-                limit=policy.recall_page_limit,
+                limit=settings.recall_page_limit,
                 # **What is in hand, not only what was kept.**  The decision
                 # model read every turn in the conversation, so a turn it
                 # dropped was dropped deliberately; and a turn in both would
@@ -2039,7 +2341,7 @@ def build_server(
                 # exclusion is what makes the recall the half that looks
                 # elsewhere.
                 exclude=in_hand,
-                keyword_weight=policy.keyword_weight,
+                keyword_weight=settings.keyword_weight,
             )
         except EmptyQuery:
             # **A query with no term is not a keyword leg**, and the store is
@@ -2050,11 +2352,13 @@ def build_server(
             # is dropped and the keep-list runs alone — SDD §5.5's outcome when
             # a rebuild cannot do its job: keep the context it had.
             logger.info("recall_query_has_no_term")
-            return [], "", "", []
-        gated = decisions.gate(ranked, policy.min_similarity)
+            return replace(stage, status="empty_query")
+        stage = replace(stage, ranked=list(ranked))
+        gated = decisions.gate(ranked, settings.min_similarity)
         order = [turn_id for turn_id, _ in gated]
+        stage = replace(stage, gated=list(order))
         if not order:
-            return [], "", "", []
+            return replace(stage, status="no_candidates")
         # The cross-encoder sees the question, not the whole decision: the
         # sentences are the subject the model wrote (and already carry the
         # person's input when it was read as one), and a keyword-only decision
@@ -2067,26 +2371,31 @@ def build_server(
         ask = " ".join(sentences).strip() or query.strip()
         rerank = ""
         if ask:
-            order, rerank = await _rerank_into(store, order, ask, policy)
+            order, rerank, scored = await _rerank_into(store, order, ask, settings)
+            stage = replace(stage, ask=ask, rerank=rerank, scored=scored)
             if not order:
-                return [], rerank, "", []
+                return replace(stage, status="no_candidates")
         # **No count cut.**  What passed the floors is what the budget may buy;
         # a count here would make membership depend on a rank order the rebuilt
         # list then discards.  A time-ordered pool is bounded the same way, by
         # the budget, from the end its anchor named.
-        costs = await off_loop(_cost_of, store, order)
-        fit = decisions.fit_budget if (query or sentences) else decisions.fit_window
-        kept = fit(order, costs, budget)
+        costs = await off_loop(_cost_of, store, order, policy)
+        stage = replace(stage, order=list(order), costs=costs)
+        kept = policy.fit(order, costs, budget, question=question)
         kept_set = set(kept)
         over_budget = [turn_id for turn_id in order if turn_id not in kept_set]
         if over_budget:
             logger.info("recall_over_budget ids=%s", over_budget)
-        return kept, rerank, "", over_budget
+        return replace(stage, kept=list(kept), over_budget=over_budget)
 
     async def _rerank_into(
-        store: TurnStore, order: list[int], ask: str, policy: ContextSettings
-    ) -> tuple[list[int], str]:
+        store: TurnStore, order: list[int], ask: str, settings: ContextSettings
+    ) -> tuple[list[int], str, list[tuple[int, float]]]:
         """Reorder the pool with the provider's cross-encoder.
+
+        Returns the kept ids in the ranker's order, the stage's status, and
+        every candidate's score as `(turn_id, score)` — recorded by the trace
+        so a floor can be recalibrated from the log rather than guessed at.
 
         **A precision stage over the whole fused pool.**  Each leg retrieves
         `recall_page_limit` candidates, so a turn the two legs ranked low is
@@ -2107,10 +2416,10 @@ def build_server(
         fall back to the unjudged order.
         """
         if not ask or not order:
-            return order, ""
+            return order, "", []
         rows = await off_loop(_strict_records, store, order)
         if not rows:
-            return order, "failed"
+            return order, "failed", []
         ids = [int(record.turn_id) for record in rows]
         documents = [_rerank_text(record.messages) for record in rows]
         try:
@@ -2118,25 +2427,26 @@ def build_server(
         except Exception as exc:  # noqa: BLE001 — an optional stage's failure
             logger.info("recall_rerank_failed reason=%s", decisions.failure_text(exc))
             logger.debug("the rerank call raised", exc_info=True)
-            return order, "failed"
+            return order, "failed", []
         if scored is None:
             # No `rerank_model` on this endpoint: a capability answer, not a
             # failure, and nothing to log per turn.
-            return order, "unavailable"
+            return order, "unavailable", []
         if not scored:
             logger.info("recall_rerank_empty")
-            return order, "empty"
+            return order, "empty", []
+        every = [(ids[index], float(score)) for index, score in scored]
         kept: list[int] = []
         for index, score in scored:
-            if score >= policy.rerank_min_score:
+            if score >= settings.rerank_min_score:
                 turn_id = ids[index]
                 if turn_id not in kept:
                     kept.append(turn_id)
         logger.info("recall_reranked candidates=%d kept=%d", len(ids), len(kept))
         if not kept:
             logger.info("recall_reranked_nothing")
-            return [], ""
-        return kept, ""
+            return [], "", every
+        return kept, "", every
 
     async def _screen_into(
         store: TurnStore,
@@ -2211,15 +2521,19 @@ def build_server(
         )
         return final, ""
 
-    def _cost_of(store: TurnStore, turn_ids: list[int]) -> dict[int, int]:
-        """What each of those turns is estimated to cost, for the budget.
+    def _cost_of(
+        store: TurnStore, turn_ids: list[int], policy: ContextPolicy
+    ) -> dict[int, int]:
+        """What each of those turns costs, by the selected policy's estimate.
 
         An **estimate**, and `slife2.libs.turn.tokens` is where that is argued: nothing can
         have measured a turn that has not been sent, and the number this feeds is
-        a fraction of a window rather than a report about one.
+        a fraction of a window rather than a report about one.  The policy owns
+        the expression so a research policy that renders a turn differently is
+        priced the same way it renders.
         """
         return {
-            record.turn_id: estimate_turn_tokens(record.messages)
+            record.turn_id: policy.turn_cost(record.messages)
             for record in _strict_records(store, turn_ids)
         }
 
