@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -46,17 +47,21 @@ from typing import Any
 
 from slife2.helpers.clock import now
 from slife2.libs.host import paths
+from slife2.libs.host.context_config import (
+    CONTEXT_CONFIG_NAME,
+    ContextConfigError,
+    load_context_config,
+)
 from slife2.libs.store.db import TurnStore
 from slife2.libs.store.index import MAX_PAGE
 from slife2.libs.turn import context as decisions
-from slife2.libs.turn.policy import WHOLE_TURN, ContextPolicy, policy_named
+from slife2.libs.turn.policy import ContextPolicy
 from slife2.libs.turn.tokens import (
     estimate_message_tokens,
     estimate_text_tokens,
     estimate_turn_tokens,
 )
 
-from .context_config import LAB_CONFIG_NAME, load_lab_config
 from .trace import read_events, trace_files
 
 REPORT_VERSION = 1
@@ -145,7 +150,8 @@ def replay_event(
 ) -> Replayed:
     """Put one recorded event through *policy* under *ceiling*.
 
-    `ceiling` overrides the event's recorded setting when given.  The decision
+    `ceiling` overrides the policy definition's own ceiling when given; absent,
+    the policy's `settings.ceiling` is what its definition wrote.  The decision
     and the candidate order are the event's; the policy's cost, budget, fit and
     render are recomputed from the stored rows — the same rows the live rebuild
     rendered, so a policy change is the only difference.
@@ -166,10 +172,7 @@ def replay_event(
     costs = {turn_id: policy.turn_cost(by_id[turn_id].messages) for turn_id in wanted}
     base_cost = sum(costs.get(turn_id, 0) for turn_id in base)
     prompt_window = int(event.get("prompt_window") or 0)
-    settings = event.get("settings") or {}
-    ceiling_now = float(
-        ceiling if ceiling is not None else settings.get("ceiling", 0.8)
-    )
+    ceiling_now = float(ceiling if ceiling is not None else policy.settings.ceiling)
 
     kept: list[int] = []
     over_budget: list[int] = []
@@ -395,7 +398,7 @@ def _policy_rows(
             outcomes.append({"index": index, "error": str(exc)})
     row = aggregate(outcomes)
     row["policy"] = policy.name
-    row["ceiling"] = "recorded" if ceiling is None else ceiling
+    row["ceiling"] = "policy" if ceiling is None else ceiling
     return row
 
 
@@ -426,42 +429,33 @@ def run(
     out: Path | None = None,
     corpus: bool = True,
 ) -> dict[str, Any]:
-    """Replay *home_dir*'s trace through the selected policies and write a report."""
+    """Replay *home_dir*'s trace through the selected policies and write a report.
+
+    *home_dir*'s `context.yaml` is the source: its `policies:` are what
+    `--policy` (or `eval.policies`) names, its `trace.path` is where the trace
+    is read from unless `trace` names another, and `eval.out` is the default
+    report path.  A named policy the file does not define is refused, naming
+    the definitions it has.
+    """
     home_dir = Path(home_dir)
-    lab = None
-    config_path = home_dir / LAB_CONFIG_NAME
-    if config_path.is_file():
-        lab = load_lab_config(config_path)
-    trace_path = (
-        Path(trace)
-        if trace is not None
-        else (
-            lab.trace_root(home_dir)
-            if lab is not None
-            else home_dir / "runtime" / "context-trace"
-        )
-    )
+    loaded = load_context_config(home_dir / CONTEXT_CONFIG_NAME)
+    trace_path = Path(trace) if trace is not None else loaded.trace_root(home_dir)
     files = trace_files(trace_path)
     events = read_events(trace_path) if files else []
-    names = (
-        list(policies)
-        if policies
-        else (list(lab.eval.policies) if lab is not None else [WHOLE_TURN.name])
-    )
+    names = list(policies) if policies else list(loaded.eval.policies)
     ceilings_list = (
-        list(ceilings)
-        if ceilings is not None
-        else (list(lab.eval.ceiling_sweep) if lab is not None else [])
+        list(ceilings) if ceilings is not None else list(loaded.eval.ceiling_sweep)
     )
+    resolved = {name: loaded.policy_named(name) for name in names}
     stores = _stores(events)
     rows = []
     for name in names:
-        resolved = policy_named(name)
+        policy = resolved[name]
         if ceilings_list:
             for ceiling in ceilings_list:
-                rows.append(_policy_rows(events, stores, resolved, ceiling))
+                rows.append(_policy_rows(events, stores, policy, ceiling))
         else:
-            rows.append(_policy_rows(events, stores, resolved, None))
+            rows.append(_policy_rows(events, stores, policy, None))
     report: dict[str, Any] = {
         "version": REPORT_VERSION,
         "generated_at": now(),
@@ -470,19 +464,11 @@ def run(
         "events": len(events),
         "decisions": decision_summary(events),
         "corpus": (
-            _corpus(events, stores, policy_named(names[0])) if corpus and names else {}
+            _corpus(events, stores, resolved[names[0]]) if corpus and names else {}
         ),
         "policies": rows,
     }
-    report_path = (
-        Path(out)
-        if out is not None
-        else (
-            lab.eval_out(home_dir)
-            if lab is not None
-            else home_dir / "runtime" / "eval-report.json"
-        )
-    )
+    report_path = Path(out) if out is not None else loaded.eval_out(home_dir)
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -514,7 +500,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="python -m slife2.lab.replay",
         description="Replay recorded context rebuilds under candidate policies.",
     )
-    parser.add_argument("--home", default=None, help="the checkout data directory")
+    parser.add_argument("--home", default=None, help="the home the trace belongs to")
     parser.add_argument("--trace", default=None, help="a trace file or directory")
     parser.add_argument(
         "--policy",
@@ -539,14 +525,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     home_dir = Path(args.home) if args.home else paths.home()
-    report = run(
-        home_dir,
-        trace=Path(args.trace) if args.trace else None,
-        policies=args.policies,
-        ceilings=args.ceilings,
-        out=Path(args.out) if args.out else None,
-        corpus=not args.no_corpus,
-    )
+    try:
+        report = run(
+            home_dir,
+            trace=Path(args.trace) if args.trace else None,
+            policies=args.policies,
+            ceilings=args.ceilings,
+            out=Path(args.out) if args.out else None,
+            corpus=not args.no_corpus,
+        )
+    except (ContextConfigError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     _print_report(report)
     return 0
 

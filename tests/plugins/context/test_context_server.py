@@ -124,6 +124,20 @@ def _exchange(question: str, answer: str) -> list[dict]:
     ]
 
 
+def _policy_settings(config, **changes):
+    """*config* with its `whole_turn` definition's parameters replaced.
+
+    The parameters belong to the policy definition in `context.yaml`, not to
+    `slife2.yaml`; a test that varies one replaces the definition's settings.
+    """
+    current = config.context_config.policy_named("whole_turn")
+    policy = replace(current, settings=replace(current.settings, **changes))
+    return replace(
+        config,
+        context_config=replace(config.context_config, policies={"whole_turn": policy}),
+    )
+
+
 class Replies:
     """A decision model that answers with whatever it was told to.
 
@@ -635,7 +649,7 @@ async def test_search_reads_the_callers_keyword_weight() -> None:
     only turn left.
     """
     mine, callers = default_config(), default_config()
-    callers = replace(callers, context=replace(callers.context, keyword_weight=0.0))
+    callers = _policy_settings(callers, keyword_weight=0.0)
     server = build_server(mine, embedder=EMBEDDER, source=lambda: callers)
 
     async with Client(server) as client:
@@ -1165,8 +1179,8 @@ async def test_the_recall_policy_comes_from_the_callers_home() -> None:
     `rerank_min_score` must not apply it to another home's recall.
     """
     mine, callers = default_config(), default_config()
-    mine = replace(mine, context=replace(mine.context, rerank_min_score=0.9))
-    callers = replace(callers, context=replace(callers.context, rerank_min_score=0.0))
+    mine = _policy_settings(mine, rerank_min_score=0.9)
+    callers = _policy_settings(callers, rerank_min_score=0.0)
     server = build_server(
         mine,
         embedder=RerankingEmbedder(),
@@ -1370,10 +1384,7 @@ async def test_a_candidate_below_the_rerank_floor_is_not_recalled() -> None:
     question beside each exchange and scores one above the floor and one below.
     """
     base = default_config()
-    config = replace(
-        base,
-        context=replace(base.context, rerank_min_score=0.5),
-    )
+    config = _policy_settings(base, rerank_min_score=0.5)
     reranker = RerankingEmbedder()
 
     async with Client(
@@ -1401,10 +1412,7 @@ async def test_a_candidate_below_the_rerank_floor_is_not_recalled() -> None:
 async def test_a_failing_reranker_keeps_the_fused_order() -> None:
     """An optional precision stage that is down is not a failed recall."""
     base = default_config()
-    config = replace(
-        base,
-        context=replace(base.context, rerank_min_score=0.5),
-    )
+    config = _policy_settings(base, rerank_min_score=0.5)
     reranker = RerankingEmbedder(fail=True)
 
     async with Client(
@@ -1449,7 +1457,7 @@ async def test_the_shipped_rerank_floor_drops_a_keyword_incidental() -> None:
         await _seed(client, "jack", ("trump real", "1"), ("trump noise", "2"))
         answer = await _rebuild(client, "", turn_ids=[])
 
-    assert default_config().context.rerank_min_score == 0.3
+    assert default_config().context_policy.settings.rerank_min_score == 0.3
     assert answer.data["recalled"] == 1
     assert answer.data["turn_ids"] == [1]
     assert answer.data["rerank"] == "", "the ranker ran"
@@ -1491,7 +1499,7 @@ async def test_the_similarity_floor_drops_a_diluted_candidate() -> None:
     the floor leaves it as the only candidate the budget may buy.
     """
     base = default_config()
-    config = replace(base, context=replace(base.context, min_similarity=0.52))
+    config = _policy_settings(base, min_similarity=0.52)
 
     async with Client(
         build_server(

@@ -6,14 +6,16 @@ in `turns.db`: deleting a conversation's store must not delete the observations
 made about it, and the trace's schema is free to change without touching a
 schema the delivered system owns.
 
-**One record per rebuild call, written by the context plugin in lab mode only.**
-A line carries what the rebuild had and what it did — the conversation and its
-prompt window, the decision's `keep`/`recall`, the ranked candidates with their
-similarity and rerank scores, each turn's estimated cost, the budget arithmetic,
-the recall's kept/over-budget ids, the screen's outcome, the final selection,
-and the rendered estimate.  That is enough to answer what happened in a live
-turn and enough to replay the mechanical policy offline (`slife2.lab.replay`)
-without asking a model or the embedder again.
+**One record per rebuild call, written only when `context.yaml` sets
+`trace.enabled: true`** — off in the shipped file, so an installed home writes
+nothing until somebody asks.  A line carries what the rebuild had and what it
+did — the conversation and its prompt window, the decision's `keep`/`recall`,
+the ranked candidates with their similarity and rerank scores, each turn's
+estimated cost, the budget arithmetic, the recall's kept/over-budget ids, the
+screen's outcome, the final selection, and the rendered estimate.  That is
+enough to answer what happened in a live turn and enough to replay the
+mechanical policy offline (`slife2.lab.replay`) without asking a model or the
+embedder again.
 """
 
 from __future__ import annotations

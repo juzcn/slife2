@@ -92,6 +92,19 @@ embeddings:
       model: test-emb
 """
 
+#: The policy definitions every test home gets beside its `slife2.yaml`.
+A_MINIMAL_CONTEXT = """\
+version: 1
+policies:
+  whole_turn:
+    kind: whole_turn
+    ceiling: 0.8
+    recall_page_limit: 80
+    min_similarity: 0.52
+    keyword_weight: 1.0
+    rerank_min_score: 0.3
+"""
+
 
 def _dump(mapping: dict) -> str:
     return yaml.safe_dump(mapping, sort_keys=False)
@@ -147,6 +160,9 @@ def write(tmp_path, text: str, *, required: bool = True, machine: bool = True):
                 machine_path.unlink(missing_ok=True)
     path = tmp_path / "slife2.yaml"
     path.write_text(text, encoding="utf-8")
+    context = tmp_path / "context.yaml"
+    if not context.exists():
+        context.write_text(A_MINIMAL_CONTEXT, encoding="utf-8")
     return path
 
 
@@ -804,7 +820,6 @@ def test_a_value_that_is_not_a_number_is_a_config_error(tmp_path) -> None:
         ("agent:\n  max_iterations: many\n", "agent.max_iterations"),
         ("tool_load:\n  threshold: lots\n", "tool_load.threshold"),
         ("tool_result:\n  bytes: lots\n", "tool_result.bytes"),
-        ("context:\n  ceiling: high\n", "context.ceiling"),
         ("servers:\n  context:\n    port: eight\n", "servers.context.port"),
         # **A value that is a number and not the setting's number is a typo
         # too.**  `int(inf)` raised `OverflowError` past every handler, and
@@ -812,7 +827,6 @@ def test_a_value_that_is_not_a_number_is_a_config_error(tmp_path) -> None:
         ("agent:\n  max_iterations: .inf\n", "agent.max_iterations"),
         ("agent:\n  max_iterations: 2.9\n", "agent.max_iterations"),
         ("servers:\n  context:\n    port: true\n", "servers.context.port"),
-        ("context:\n  ceiling: .nan\n", "context.ceiling"),
     ]:
         with pytest.raises(ConfigError, match=expected):
             load(write(tmp_path, text))
@@ -853,50 +867,24 @@ providers:
         )
 
 
-def test_the_ceiling_is_bounded(tmp_path) -> None:
-    """The ceiling is a window fraction, and the one budget the two halves share.
+def test_context_selects_a_policy_by_name(tmp_path) -> None:
+    """`context:` names a `context.yaml` definition; parameters are not here.
 
-    **A key this reader does not take is refused**, not ignored: `floor` and
-    `recall_limit` are spellings a previous build said and this one does not, and
-    a silent ignore is how an operator's edit means nothing while looking
-    applied.  The config module's own rule (its `ConfigError` docstring) is that
-    silently ignoring a value is the worst of the behaviours.
+    **A key this reader does not take is refused**, not ignored: a parameter
+    like `ceiling` belongs to a policy definition in `context.yaml` (beside the
+    file), and a silent ignore would let a leftover key look applied while the
+    definition's value ran.  A selection no definition carries is refused with
+    the defined names, at load.
     """
-    for ceiling in ("0", "1.5"):
-        with pytest.raises(ConfigError, match="context.ceiling"):
-            load(write(tmp_path, f"context:\n  ceiling: {ceiling}\n"))
+    config = load(write(tmp_path, "context:\n  policy: whole_turn\n"))
+    assert config.context.policy == "whole_turn"
+    assert config.context_policy.name == "whole_turn"
+    assert config.context_policy.settings.ceiling == 0.8
 
     with pytest.raises(ConfigError, match="unknown key"):
-        load(
-            write(
-                tmp_path,
-                "context:\n  ceiling: 0.6\n  floor: 0.2\n  recall_limit: 40\n",
-            )
-        )
-    assert load(write(tmp_path, "context:\n  ceiling: 0.6\n")).context.ceiling == 0.6
-
-
-def test_the_hybrid_search_knobs_are_read_and_bounded(tmp_path) -> None:
-    """The selectivity, weight and rerank numbers are one policy, one section."""
-    path = write(
-        tmp_path,
-        "context:\n"
-        "  keyword_weight: 2.0\n"
-        "  rerank_min_score: 0.3\n"
-        "  recall_page_limit: 120\n",
-    )
-    context = load(path).context
-    assert context.keyword_weight == 2.0
-    assert context.rerank_min_score == 0.3
-    assert context.recall_page_limit == 120
-
-    for text, expected in [
-        ("context:\n  keyword_weight: -1\n", "context.keyword_weight"),
-        ("context:\n  rerank_min_score: 2\n", "context.rerank_min_score"),
-        ("context:\n  recall_page_limit: 0\n", "context.recall_page_limit"),
-    ]:
-        with pytest.raises(ConfigError, match=expected):
-            load(write(tmp_path, text))
+        load(write(tmp_path, "context:\n  ceiling: 0.6\n"))
+    with pytest.raises(ConfigError, match="not a defined policy"):
+        load(write(tmp_path, "context:\n  policy: nope\n"))
 
 
 def test_an_embedding_provider_may_name_a_rerank_model(tmp_path) -> None:
@@ -2336,6 +2324,7 @@ def test_load_cached_does_not_answer_one_file_for_another(tmp_path) -> None:
     second = tmp_path / "elsewhere" / "slife2.yaml"
     second.parent.mkdir()
     second.write_text(A_PROVIDER.replace("local/small", "local/big"), encoding="utf-8")
+    (second.parent / "context.yaml").write_text(A_MINIMAL_CONTEXT, encoding="utf-8")
 
     assert load_cached(str(first)).default == "local/small"
     assert load_cached(str(second)).default == "local/big"
@@ -2362,6 +2351,7 @@ def test_two_homes_keep_two_cached_configs(
         (root / "slife2.yaml").write_text(
             A_PROVIDER.replace("local/small", model), encoding="utf-8"
         )
+        (root / "context.yaml").write_text(A_MINIMAL_CONTEXT, encoding="utf-8")
     monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
 
     with in_home(theirs):
@@ -2786,7 +2776,7 @@ def test_a_hand_written_section_refuses_a_key_it_does_not_read(tmp_path) -> None
         "agent-task:\n  max_runnin: 5\n": "max_running",
         "subagent:\n  max_runnin: 5\n": "max_running",
         "peer_agent:\n  brker: {}\n": "broker",
-        "context:\n  floor: 0.2\n": "ceiling",
+        "context:\n  polcy: whole_turn\n": "policy",
         "tool_load:\n  threshhold: 5\n": "threshold",
         "tool_result:\n  bytse: 32768\n": "bytes",
         "media:\n  provider: {}\n": "providers",

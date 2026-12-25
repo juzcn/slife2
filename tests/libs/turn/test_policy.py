@@ -1,4 +1,4 @@
-"""The context policy seam: production's whole-turn policy and the registry."""
+"""The context policy seam: production's whole-turn kind and the registry."""
 
 from __future__ import annotations
 
@@ -8,11 +8,12 @@ import pytest
 
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.policy import (
-    POLICIES,
+    POLICY_KINDS,
     WHOLE_TURN,
+    PolicySettings,
     WholeTurnPolicy,
-    policy_named,
-    policy_names,
+    build_policy,
+    policy_kinds,
 )
 from slife2.libs.turn.tokens import estimate_turn_tokens
 
@@ -35,6 +36,8 @@ def _turn(turn_id: int, text: str) -> dict[str, Any]:
 def test_the_whole_turn_policy_is_the_shipped_arithmetic() -> None:
     """Every method reproduces the expression the rebuild used before the seam."""
     policy = WholeTurnPolicy()
+    assert policy.name == "whole_turn" and policy.kind == "whole_turn"
+    assert policy.settings.ceiling == 0.8
     assert (
         policy.recall_budget(prompt_window=1000, base_cost=300, ceiling=0.8)
         == int(1000 * 0.8) - 300
@@ -57,13 +60,19 @@ def test_the_whole_turn_policy_renders_the_one_builder() -> None:
     )
 
 
-def test_the_registry_names_and_resolves_policies() -> None:
-    assert WHOLE_TURN.name == "whole_turn"
-    assert POLICIES[WHOLE_TURN.name] is WHOLE_TURN
-    assert policy_named("whole_turn") is WHOLE_TURN
-    assert "whole_turn" in policy_names()
+def test_a_definition_carries_a_name_kind_and_settings() -> None:
+    tight = build_policy("whole_turn_tight", "whole_turn", PolicySettings(ceiling=0.6))
+    assert tight.name == "whole_turn_tight"
+    assert tight.kind == "whole_turn"
+    assert tight.settings.ceiling == 0.6
+    assert isinstance(tight, WholeTurnPolicy)
 
 
-def test_an_unknown_policy_names_the_known_ones() -> None:
-    with pytest.raises(ValueError, match="unknown policy 'nope'.*known policies"):
-        policy_named("nope")
+def test_the_registry_names_and_builds_kinds() -> None:
+    assert POLICY_KINDS == {"whole_turn": WholeTurnPolicy}
+    assert "whole_turn" in policy_kinds()
+
+
+def test_an_unknown_kind_names_the_known_ones() -> None:
+    with pytest.raises(ValueError, match="unknown policy kind 'nope'.*known kinds"):
+        build_policy("p", "nope", PolicySettings())

@@ -10,20 +10,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `context.policy` selects the rebuild's mechanical policy
-  (`slife2.libs.turn.policy`): a turn's estimated cost, the recall budget, the
-  fit, and the render. The shipped `whole_turn` reproduces the previous
-  behaviour exactly, so a production home is unchanged.
-- Development checkout lab (never seeded by the installer, not in the sdist):
-  `context.yaml` beside a checkout's `slife2.yaml` replaces the home's
-  `context:` settings and turns on one JSONL trace event per rebuild under
-  `runtime/context-trace/` (decision, candidates with similarity and rerank
-  scores, costs, budget, selection, rendered estimate);
-  `python -m slife2.lab.replay` replays those events offline through named
-  policies and ceiling sweeps and writes a metrics report. Production homes are
-  never asked for the file and write no trace.
+- `context.yaml` beside `slife2.yaml` defines the home's named context
+  policies: each a `kind` (the implementation in `slife2.libs.turn.policy` —
+  a turn's estimated cost, the recall budget, the fit, the render) plus its
+  parameters (`ceiling`, `recall_page_limit`, `min_similarity`,
+  `keyword_weight`, `rerank_min_score`). `slife2.yaml`'s `context.policy`
+  selects one by name; the same kind can be defined twice under different
+  names for comparison. The installer seeds `context.yaml` (the shipped copy
+  follows the release, the old file is kept as `context-deprecated.yaml`) and
+  the sdist ships it. `load_cached` stamps it, so edits reach the next call.
+  The shipped `whole_turn` definition reproduces the previous behaviour
+  exactly.
+- The rebuild trace and offline replay: `context.yaml`'s `trace.enabled: true`
+  writes one JSONL event per rebuild under `runtime/context-trace/` (decision,
+  candidates with similarity and rerank scores, costs, budget, selection,
+  rendered estimate, policy name and kind); `python -m slife2.lab.replay`
+  replays recorded events through the named definitions and ceiling sweeps and
+  writes a metrics report. Trace is off in the shipped file.
 
 ### Changed
+
+- `slife2.yaml`'s `context:` section now reads only `policy`; the five context
+  parameters moved into the selected policy definition in `context.yaml`, and
+  the old keys are refused at load.
 
 - Every turn now ends with an assistant message: a cancelled turn, or one cut
   short at `agent.max_iterations`, closes with the harness's

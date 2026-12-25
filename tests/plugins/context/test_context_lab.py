@@ -1,11 +1,11 @@
-"""The development lab over the wire: `context.yaml`, the policy seam, the trace."""
+"""The context lab over the wire: named policy definitions and the rebuild trace."""
 
 from __future__ import annotations
 
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +14,13 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from slife2.lab.trace import read_events, trace_file
-from slife2.libs.host.config import default_config
-from slife2.libs.turn.policy import POLICIES, WHOLE_TURN
+from slife2.libs.host.config import ContextSelection, default_config
+from slife2.libs.host.context_config import ContextConfig, TraceSettings
+from slife2.libs.turn.policy import (
+    WHOLE_TURN,
+    PolicySettings,
+    WholeTurnPolicy,
+)
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.plugins.context.server import build_server
 from tests.fakes import StubEmbedder
@@ -24,31 +29,7 @@ pytestmark = pytest.mark.unit
 
 EMBEDDER = StubEmbedder()
 SYSTEM = {"role": "system", "content": "You are jack."}
-
-LAB_CONFIG = """\
-version: 1
-context:
-  policy: whole_turn
-  ceiling: 0.8
-  recall_page_limit: 80
-  min_similarity: 0.52
-  keyword_weight: 1.0
-  rerank_min_score: 0.3
-trace:
-  enabled: true
-  path: runtime/context-trace
-eval:
-  policies: [whole_turn]
-  out: runtime/eval-report.json
-"""
-
-
-def _checkout(home: Path, text: str = LAB_CONFIG) -> Path:
-    (home / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
-    )
-    (home / "context.yaml").write_text(text, encoding="utf-8")
-    return home
+TRACE = TraceSettings(enabled=True, path="runtime/context-trace")
 
 
 def _exchange(question: str, answer: str) -> list[dict[str, Any]]:
@@ -112,9 +93,14 @@ class RerankingEmbedder(StubEmbedder):
 
 @dataclass(frozen=True)
 class NoRecallPolicy:
-    """A research policy: it renders whole turns but never buys a recall."""
+    """A plain policy object: renders whole turns but never buys a recall."""
 
     name: str = "no_recall"
+    settings: PolicySettings = field(default_factory=PolicySettings)
+
+    @property
+    def kind(self) -> str:
+        return "no_recall"
 
     def turn_cost(self, messages: Sequence[Mapping[str, Any]]) -> int:
         return estimate_turn_tokens(messages)
@@ -143,6 +129,24 @@ class NoRecallPolicy:
         return WHOLE_TURN.render(rows, head=head)
 
 
+@dataclass(frozen=True)
+class MarkingPolicy(WholeTurnPolicy):
+    """A whole-turn policy whose render adds one marker message."""
+
+    name: str = "marking"
+
+    def render(
+        self,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        head: Mapping[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        return [
+            *WHOLE_TURN.render(rows, head=head),
+            {"role": "assistant", "content": "MARK"},
+        ]
+
+
 def _config_with_window(window: int):
     config = default_config()
     provider = config.providers["deepseek"]
@@ -159,6 +163,25 @@ def _config_with_window(window: int):
                 },
             )
         },
+    )
+
+
+def _config(
+    window: int = 1000,
+    *,
+    policies: Mapping[str, Any] | None = None,
+    selected: str = "whole_turn",
+    trace: TraceSettings | None = None,
+):
+    definitions = dict(policies) if policies is not None else {"whole_turn": WHOLE_TURN}
+    return replace(
+        _config_with_window(window),
+        context=ContextSelection(policy=selected),
+        context_config=ContextConfig(
+            path=None,
+            policies=definitions,
+            trace=trace if trace is not None else TraceSettings(enabled=False),
+        ),
     )
 
 
@@ -188,13 +211,14 @@ async def _rebuild(client: Client, **overrides: Any):
     )
 
 
+def _trace_events(home: Path) -> list[dict[str, Any]]:
+    return read_events(trace_file(home / "runtime" / "context-trace", "jack"))
+
+
 @pytest.mark.asyncio
-async def test_a_checkout_rebuild_writes_one_trace_event(
-    isolated_runtime: Path,
-) -> None:
-    home = _checkout(isolated_runtime)
+async def test_a_traced_rebuild_writes_one_event(isolated_runtime: Path) -> None:
     server = build_server(
-        _config_with_window(1000),
+        _config(trace=TRACE),
         embedder=EMBEDDER,
         ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump"}}'),
         screen=Screen(),
@@ -203,12 +227,13 @@ async def test_a_checkout_rebuild_writes_one_trace_event(
         await _seed(client, "jack", ("trump one", "1"), ("trump two", "2"))
         answer = await _rebuild(client)
 
-    events = read_events(trace_file(home / "runtime" / "context-trace", "jack"))
+    events = _trace_events(isolated_runtime)
     assert len(events) == 1
     event = events[0]
     assert event["v"] == 1
     assert event["agent"] == "jack"
     assert event["policy"] == "whole_turn"
+    assert event["policy_kind"] == "whole_turn"
     assert event["prompt_window"] == 1000
     assert event["decision"]["keep"] == [1]
     assert event["decision"]["recall"]["query"] == "trump"
@@ -233,9 +258,8 @@ async def test_a_checkout_rebuild_writes_one_trace_event(
 async def test_an_unchanged_rebuild_is_traced_as_an_in_hand_exit(
     isolated_runtime: Path,
 ) -> None:
-    home = _checkout(isolated_runtime)
     server = build_server(
-        _config_with_window(1000),
+        _config(trace=TRACE),
         embedder=EMBEDDER,
         ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
         screen=Screen(),
@@ -245,7 +269,7 @@ async def test_an_unchanged_rebuild_is_traced_as_an_in_hand_exit(
         answer = await _rebuild(client)
 
     assert answer.data["changed"] is False
-    events = read_events(trace_file(home / "runtime" / "context-trace", "jack"))
+    events = _trace_events(isolated_runtime)
     assert len(events) == 1
     event = events[0]
     assert event["changed"] is False
@@ -257,15 +281,26 @@ async def test_an_unchanged_rebuild_is_traced_as_an_in_hand_exit(
 
 
 @pytest.mark.asyncio
-async def test_context_yaml_settings_replace_the_homes_context(
+async def test_no_trace_is_written_without_the_switch(isolated_runtime: Path) -> None:
+    server = build_server(
+        _config(),
+        embedder=EMBEDDER,
+        ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
+    )
+    async with Client(server) as client:
+        await _seed(client, "jack", ("trump one", "1"))
+        await _rebuild(client)
+    assert not (isolated_runtime / "runtime" / "context-trace").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_policy_definition_carries_its_own_parameters(
     isolated_runtime: Path,
 ) -> None:
-    """A tight ceiling from the lab file is the ceiling the rebuild spends."""
-    home = _checkout(
-        isolated_runtime, LAB_CONFIG.replace("ceiling: 0.8", "ceiling: 0.01")
-    )
+    """A named definition with the whole-turn kind and a tight ceiling."""
+    tight = WholeTurnPolicy(name="tight", settings=PolicySettings(ceiling=0.01))
     server = build_server(
-        _config_with_window(1000),
+        _config(policies={"tight": tight}, selected="tight", trace=TRACE),
         embedder=EMBEDDER,
         ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump"}}'),
         screen=Screen(),
@@ -280,7 +315,9 @@ async def test_context_yaml_settings_replace_the_homes_context(
         answer = await _rebuild(client)
 
     assert answer.data["over_budget"] == [2]
-    events = read_events(trace_file(home / "runtime" / "context-trace", "jack"))
+    events = _trace_events(isolated_runtime)
+    assert events[0]["policy"] == "tight"
+    assert events[0]["policy_kind"] == "whole_turn"
     assert events[0]["settings"]["ceiling"] == 0.01
     assert (
         events[0]["recall"]["budget"]
@@ -289,115 +326,61 @@ async def test_context_yaml_settings_replace_the_homes_context(
 
 
 @pytest.mark.asyncio
-async def test_the_selected_policy_is_resolved_from_slife2_yaml() -> None:
-    """Production ships the policy its `context.policy` selects."""
-    config = replace(
-        _config_with_window(1000),
-        context=replace(default_config().context, policy="no_recall"),
-    )
-    saved = POLICIES.get("no_recall")
-    POLICIES["no_recall"] = NoRecallPolicy()
-    try:
-        server = build_server(
-            config,
-            embedder=EMBEDDER,
-            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump"}}'),
-            screen=Screen(),
-        )
-        async with Client(server) as client:
-            await _seed(client, "jack", ("trump one", "1"), ("trump two", "2"))
-            answer = await _rebuild(client)
-    finally:
-        if saved is None:
-            POLICIES.pop("no_recall", None)
-        else:
-            POLICIES["no_recall"] = saved
-    assert answer.data["headroom"] == "none"
-
-
-@pytest.mark.asyncio
-async def test_a_checkout_context_yaml_selects_a_research_policy(
+async def test_a_plain_policy_object_is_run_when_selected(
     isolated_runtime: Path,
 ) -> None:
-    home = _checkout(
-        isolated_runtime, LAB_CONFIG.replace("policy: whole_turn", "policy: no_recall")
+    server = build_server(
+        _config(
+            policies={"whole_turn": WHOLE_TURN, "no_recall": NoRecallPolicy()},
+            selected="no_recall",
+            trace=TRACE,
+        ),
+        embedder=EMBEDDER,
+        ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump"}}'),
+        screen=Screen(),
     )
-    POLICIES["no_recall"] = NoRecallPolicy()
-    try:
-        server = build_server(
-            _config_with_window(1000),
-            embedder=EMBEDDER,
-            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump"}}'),
-            screen=Screen(),
-        )
-        async with Client(server) as client:
-            await _seed(client, "jack", ("trump one", "1"), ("trump two", "2"))
-            answer = await _rebuild(client)
-    finally:
-        POLICIES.pop("no_recall", None)
+    async with Client(server) as client:
+        await _seed(client, "jack", ("trump one", "1"), ("trump two", "2"))
+        answer = await _rebuild(client)
     assert answer.data["headroom"] == "none"
-    events = read_events(trace_file(home / "runtime" / "context-trace", "jack"))
+    events = _trace_events(isolated_runtime)
     assert events[0]["policy"] == "no_recall"
+    assert events[0]["policy_kind"] == "no_recall"
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_policy_is_refused_naming_the_known_ones() -> None:
-    config = replace(
-        _config_with_window(1000),
-        context=replace(default_config().context, policy="nope"),
-    )
+async def test_restore_renders_through_the_selected_policy(
+    isolated_runtime: Path,
+) -> None:
     server = build_server(
-        config,
+        _config(policies={"marking": MarkingPolicy()}, selected="marking"),
+        embedder=EMBEDDER,
+    )
+    async with Client(server) as client:
+        await _seed(client, "jack", ("trump one", "1"))
+        restored = await client.call_tool(
+            "restore", {"agent": "jack", "messages": [SYSTEM]}
+        )
+    assert restored.data["messages"][-1] == {"role": "assistant", "content": "MARK"}
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_selection_fails_the_rebuild() -> None:
+    server = build_server(
+        _config(selected="nope"),
         embedder=EMBEDDER,
         ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
     )
     async with Client(server) as client:
         await _seed(client, "jack", ("trump one", "1"))
-        with pytest.raises(ToolError, match="unknown policy 'nope'"):
+        with pytest.raises(ToolError, match="not a defined policy"):
             await _rebuild(client)
 
 
 @pytest.mark.asyncio
-async def test_a_non_checkout_home_writes_no_trace_even_with_a_stray_file(
-    isolated_runtime: Path,
-) -> None:
-    """The gate is the caller's home: a production home is never asked."""
-    (isolated_runtime / "context.yaml").write_text("not: [valid\n", encoding="utf-8")
-    server = build_server(
-        _config_with_window(1000),
-        embedder=EMBEDDER,
-        ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
-    )
-    async with Client(server) as client:
-        await _seed(client, "jack", ("trump one", "1"))
-        answer = await _rebuild(client)
-    assert answer.data["turn_ids"] == [1]
-    assert not (isolated_runtime / "runtime" / "context-trace").exists()
-
-
-@pytest.mark.asyncio
-async def test_tracing_can_be_switched_off_in_a_checkout(
-    isolated_runtime: Path,
-) -> None:
-    home = _checkout(
-        isolated_runtime, LAB_CONFIG.replace("enabled: true", "enabled: false")
-    )
-    server = build_server(
-        _config_with_window(1000),
-        embedder=EMBEDDER,
-        ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
-    )
-    async with Client(server) as client:
-        await _seed(client, "jack", ("trump one", "1"))
-        await _rebuild(client)
-    assert not (home / "runtime" / "context-trace").exists()
-
-
-@pytest.mark.asyncio
 async def test_the_reranker_scores_are_recorded(isolated_runtime: Path) -> None:
-    home = _checkout(isolated_runtime)
     server = build_server(
-        _config_with_window(1000),
+        _config(trace=TRACE),
         embedder=RerankingEmbedder(),
         ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump high"}}'),
         screen=Screen(),
@@ -411,8 +394,7 @@ async def test_the_reranker_scores_are_recorded(isolated_runtime: Path) -> None:
             ("high trump three", "3"),
         )
         await _rebuild(client)
-    events = read_events(trace_file(home / "runtime" / "context-trace", "jack"))
-    recall = events[0]["recall"]
+    recall = _trace_events(isolated_runtime)[0]["recall"]
     assert recall["rerank"] == ""
     assert dict(recall["reranked"]) == {2: 0.1, 3: 1.0}
     assert set(recall["gated"]) == {2, 3}

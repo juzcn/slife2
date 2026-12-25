@@ -1307,14 +1307,29 @@ def test_both_installers_name_a_terminal_that_predates_them() -> None:
         )
 
 
+#: The `context.yaml` a shipped source carries beside its `slife2.yaml`;
+#: `require` loads the shipped slife2.yaml, which refuses a home without one.
+CONTEXT_YAML = """\
+version: 1
+policies:
+  whole_turn:
+    kind: whole_turn
+"""
+
+
 def _requirements(
     source: Path, home: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run `require`; *source* holds the shipped config, *home* the skills.
 
     The two are one directory in a checkout and separate for an installed home;
-    a test that does not build a home gets the source as both.
+    a test that does not build a home gets the source as both.  A source with
+    a `slife2.yaml` gets the `context.yaml` a shipped release carries beside
+    it, unless the test wrote one.
     """
+    context = source / "context.yaml"
+    if (source / "slife2.yaml").is_file() and not context.exists():
+        context.write_text(CONTEXT_YAML, encoding="utf-8")
     # The helper writes UTF-8 on every platform (a `cli:` hint may be any
     # language); `text=True` alone would decode it with the Windows code page.
     return subprocess.run(
@@ -2308,15 +2323,18 @@ def test_both_installers_take_requirements_from_the_shipped_source() -> None:
 
 
 def _seed(source: Path, home: Path, *extra: str) -> subprocess.CompletedProcess[str]:
-    """Run `seed` with the bundle a real one carries: a config and its guide.
+    """Run `seed` with the bundle a real one carries: two configs and its guide.
 
-    Every shipped bundle has `AGENTS.md` beside `slife2.yaml`; a fixture that
-    omitted it would be seeding a bundle no installer produces — and would
-    assert the warning path instead of the one users take.
+    Every shipped bundle has `AGENTS.md` and `context.yaml` beside `slife2.yaml`;
+    a fixture that omitted them would be seeding a bundle no installer produces
+    — and would assert the warning path instead of the one users take.
     """
     guide = source.parent / "AGENTS.md"
     if not guide.exists():
         guide.write_text("shipped guide\n", encoding="utf-8")
+    context = source.parent / "context.yaml"
+    if not context.exists():
+        context.write_text(CONTEXT_YAML, encoding="utf-8")
     return subprocess.run(
         [
             sys.executable,
@@ -2345,6 +2363,31 @@ def test_seed_creates_a_missing_live_file(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert (home / "slife2.yaml").read_text(encoding="utf-8") == "shipped: true\n"
     assert not (home / "slife2-deprecated.yaml").exists()
+
+
+def test_seed_follows_the_release_for_the_context_policies(tmp_path: Path) -> None:
+    """**`context.yaml` follows the release like `slife2.yaml`.**
+
+    A changed home copy is replaced by the shipped one and kept as
+    `context-deprecated.yaml`, so the definitions a release selects ship with
+    the selection.
+    """
+    source = tmp_path / "repo" / "slife2.yaml"
+    source.parent.mkdir()
+    source.write_text("shipped: true\n", encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "slife2.yaml").write_text("shipped: true\n", encoding="utf-8")
+    (home / "context.yaml").write_text("mine: true\n", encoding="utf-8")
+
+    result = _seed(source, home)
+
+    assert result.returncode == 0, result.stderr
+    assert (home / "context.yaml").read_text(encoding="utf-8") == CONTEXT_YAML
+    assert (home / "context-deprecated.yaml").read_text(
+        encoding="utf-8"
+    ) == "mine: true\n"
+    assert "context-deprecated.yaml" in result.stdout
 
 
 def test_seed_follows_the_release_for_the_machine_config(

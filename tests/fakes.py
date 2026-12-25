@@ -686,13 +686,38 @@ embeddings:
 A_HOME_AGENTS = "# Using your tools\n\nThe stub guide to this home's tools.\n"
 
 
+#: The `context.yaml` every test home starts with: the shipped `whole_turn`
+#: definition, in the same shape the installer seeds.  A home without one is
+#: refused at load (`slife2.libs.host.context_config`), so a test that is about
+#: that refusal removes the file.
+A_HOME_CONTEXT = """\
+version: 1
+policies:
+  whole_turn:
+    kind: whole_turn
+    ceiling: 0.8
+    recall_page_limit: 80
+    min_similarity: 0.52
+    keyword_weight: 1.0
+    rerank_min_score: 0.3
+trace:
+  enabled: false
+  path: runtime/context-trace
+eval:
+  policies: [whole_turn]
+  ceiling_sweep: []
+  out: runtime/eval-report.json
+"""
+
+
 def home_config(data_dir: Path) -> Path:
     """Write the files a home must have, and answer the config's path.
 
-    **Both required documents**, because a home without either is refused where
-    it is used: `slife2.yaml` at load, and `AGENTS.md` when the first system
-    prompt is rendered.  A test that is about one of those refusals removes the
-    file; every other test starts from the same home a running slife2 has.
+    **The required documents**, because a home without any of them is refused
+    where it is used: `slife2.yaml` and `context.yaml` at load, and `AGENTS.md`
+    when the first system prompt is rendered.  A test that is about one of
+    those refusals removes the file; every other test starts from the same home
+    a running slife2 has.
     """
     return config_file(data_dir, A_HOME_CONFIG)
 
@@ -727,6 +752,9 @@ def config_file(data_dir: Path, text: str) -> Path:
     a_home(data_dir)
     path = data_dir / "slife2.yaml"
     path.write_text(text, encoding="utf-8")
+    context = data_dir / "context.yaml"
+    if not context.exists():
+        context.write_text(A_HOME_CONTEXT, encoding="utf-8")
     return path
 
 

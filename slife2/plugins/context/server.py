@@ -95,16 +95,15 @@ from fastmcp.exceptions import ToolError
 from slife2.clients.embedder import EmbedderConnection
 from slife2.helpers.clock import now
 from slife2.helpers.threads import off_loop
-from slife2.lab.context_config import LabConfig, lab_for_call
 from slife2.lab.trace import TRACE_VERSION, write_event
 from slife2.libs.host.config import (
     API_SERVER_NAMES,
     CONTEXT_SERVER_NAME,
     Config,
-    ContextSettings,
     for_the_call,
     load_cached,
 )
+from slife2.libs.host.context_config import TraceSettings
 from slife2.libs.host.paths import agents_dir, home, home_key
 from slife2.libs.paging import page_window
 from slife2.libs.plugin.audience import FOR_THE_MODEL
@@ -133,7 +132,7 @@ from slife2.libs.store.textindex import EmptyQuery, terms
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.context import Decision
 from slife2.libs.turn.messages import StreamChatResult, ToolSpec, Usage
-from slife2.libs.turn.policy import ContextPolicy, policy_named
+from slife2.libs.turn.policy import ContextPolicy, PolicySettings
 from slife2.libs.turn.tokens import estimate_message_tokens, estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
@@ -631,8 +630,6 @@ def build_server(
     ask: DecisionModel | None = None,
     select: Selector | None = None,
     screen: Screener | None = None,
-    policy: ContextPolicy | None = None,
-    lab: LabConfig | None = None,
 ) -> FastMCP:
     """Build the context server.
 
@@ -647,10 +644,10 @@ def build_server(
     `ask` is the *decision's* seam rather than the transport's, which is the one
     worth having: what a test of a rebuild wants to vary is what the model
     answered, and a fake model server would make it vary the wire instead.
-    `policy` is the same seam one layer down — the mechanical half a rebuild
-    runs (`slife2.libs.turn.policy`) — and `lab` injects a checkout's
-    `context.yaml` without a file on disk.  Both default to what the call's own
-    configuration selects.
+    The mechanical half a rebuild runs is the policy `config.context_policy`
+    resolves from the home's `context.yaml` (`slife2.libs.turn.policy`); a
+    test varies it by handing in a config whose `context_config` defines
+    another policy.  The trace switch is the same file's `trace:` section.
     """
     #: The embedder, opened on first use.
     #:
@@ -688,61 +685,21 @@ def build_server(
         """
         return for_the_call(source, config)
 
-    #: The policy and lab config a test injected, or the call's own resolution.
-    injected_policy = policy
-    injected_lab = lab
-
-    def current_lab() -> LabConfig | None:
-        """The research config for this call's home, or `None` in production.
-
-        `lab_for_call` gates on `checkout_root(home())`: a home that is not a
-        development checkout is never asked for `context.yaml`, so a shared
-        daemon starting in a checkout cannot leak the lab into a production
-        call it also serves.
-        """
-        return injected_lab if injected_lab is not None else lab_for_call()
-
-    def current_settings(found: LabConfig | None) -> ContextSettings:
-        """The `context:` settings this call runs on.
-
-        A checkout whose `context.yaml` writes the section replaces this home's
-        `slife2.yaml` section wholesale; otherwise the home's own settings
-        stand.  One accessor for the rebuild and `turn_search`, so a weight a
-        research config changed is the weight both use.
-        """
-        if found is not None and found.context is not None:
-            return found.context
-        return current().context
-
-    def current_policy(
-        found: LabConfig | None, settings: ContextSettings
-    ) -> ContextPolicy:
-        """The policy this call's configuration selects, by name.
-
-        **Selected by configuration, never by the daemon.**  `context.policy` is
-        a `slife2.yaml` key (production) and the same key in a checkout's
-        `context.yaml` (research); either way the name resolves against one
-        registry.  An unknown name fails the call with the registered names,
-        rather than silently falling back to the shipped policy.
-        """
-        if injected_policy is not None:
-            return injected_policy
-        return policy_named(settings.policy)
-
-    async def write_trace(found: LabConfig | None, event: dict[str, Any]) -> None:
-        """Append one rebuild event, when a checkout asked for tracing.
+    async def write_trace(
+        trace: TraceSettings, trace_root: Path, event: dict[str, Any]
+    ) -> None:
+        """Append one rebuild event, when this home asked for tracing.
 
         **Instrumentation, never a failure.**  A trace that cannot be written
         is logged and the rebuild continues: the research record must not take
         a conversation down with it.
         """
-        if found is None or not found.trace.enabled:
+        if not trace.enabled:
             return
         try:
-            root = found.trace_root(home())
             await off_loop(
                 write_event,
-                root,
+                trace_root,
                 str(event.get("agent") or ""),
                 str(event.get("subagent") or ""),
                 event,
@@ -1154,7 +1111,7 @@ def build_server(
                 until=until,
                 limit=limit,
                 exclude=live,
-                keyword_weight=current_settings(current_lab()).keyword_weight,
+                keyword_weight=current().context_policy.settings.keyword_weight,
             )
         )[: page_limit(limit)]
         records = {
@@ -1430,11 +1387,7 @@ def build_server(
         rows, missing = await off_loop(_rows, store, turn_ids)
         unreadable = _damaged(rows)
         readable = [row for row in rows if not bool(row.get("unreadable"))]
-        found_lab = current_lab()
-        settings = current_settings(found_lab)
-        rebuilt = current_policy(found_lab, settings).render(
-            readable, head=_head(messages)
-        )
+        rebuilt = current().context_policy.render(readable, head=_head(messages))
         restored = [int(row["turn_id"]) for row in readable]
         logger.info(
             "restored %d turn(s) for %s", len(restored), describe((agent, subagent))
@@ -1764,10 +1717,12 @@ def build_server(
         # answer, because the same figure is what the model's "recalled 0/N" is
         # read from.
         outside = max(await off_loop(store.count) - len(turn_ids), 0)
-        found_lab = current_lab()
-        settings = current_settings(found_lab)
-        policy = current_policy(found_lab, settings)
-        tracing = found_lab is not None and found_lab.trace.enabled
+        config_now = current()
+        policy = config_now.context_policy
+        settings = policy.settings
+        trace = config_now.context_config.trace
+        tracing = trace.enabled
+        trace_root = config_now.context_config.trace_root(home())
         # **A caller that names no budget gets the model's.**  The turn-running
         # servers pass the conversation's own; a direct RPC caller has none, and
         # `0` asks for the config's — which is also the one path that must fail
@@ -1860,6 +1815,7 @@ def build_server(
                     "rerank_min_score": settings.rerank_min_score,
                 },
                 "policy": policy.name,
+                "policy_kind": policy.kind,
                 "in_hand": [int(turn_id) for turn_id in turn_ids],
                 "outside": outside,
                 "carried": carried,
@@ -1951,7 +1907,8 @@ def build_server(
             if tracing:
                 kept_now = [int(turn_id) for turn_id in turn_ids]
                 await write_trace(
-                    found_lab,
+                    trace,
+                    trace_root,
                     {
                         **trace_base(),
                         "reason": "asked",
@@ -1999,7 +1956,6 @@ def build_server(
                     base,
                     turn_ids,
                     prompt_window,
-                    settings=settings,
                     policy=policy,
                 )
                 recalled = stage.kept
@@ -2028,7 +1984,8 @@ def build_server(
             if tracing:
                 kept_now = [int(turn_id) for turn_id in turn_ids]
                 await write_trace(
-                    found_lab,
+                    trace,
+                    trace_root,
                     {
                         **trace_base(),
                         "reason": (
@@ -2111,7 +2068,8 @@ def build_server(
                 for row in rows
             }
             await write_trace(
-                found_lab,
+                trace,
+                trace_root,
                 {
                     **trace_base(),
                     "reason": "",
@@ -2207,7 +2165,6 @@ def build_server(
         in_hand: Sequence[int],
         prompt_window: int,
         *,
-        settings: ContextSettings,
         policy: ContextPolicy,
     ) -> RecallStage:
         """Run one recall condition, fit it, and report the rerank stage.
@@ -2297,6 +2254,7 @@ def build_server(
         # recall has no question, and a keyword-only recall has only its query.
         question = bool(query or sentences)
         stage = RecallStage(question=question)
+        settings = policy.settings
         connection = embedding_for()
         asker = await connection.get() if question else None
 
@@ -2389,7 +2347,7 @@ def build_server(
         return replace(stage, kept=list(kept), over_budget=over_budget)
 
     async def _rerank_into(
-        store: TurnStore, order: list[int], ask: str, settings: ContextSettings
+        store: TurnStore, order: list[int], ask: str, settings: PolicySettings
     ) -> tuple[list[int], str, list[tuple[int, float]]]:
         """Reorder the pool with the provider's cross-encoder.
 

@@ -112,7 +112,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
@@ -155,6 +155,24 @@ from slife2.libs.host.tool_config import (
 #: not have is the exception — see `_file_tunnel` — so this exists for that
 #: single line, and the asymmetry is the point rather than an oversight.
 logger = logging.getLogger(__name__)
+
+
+if TYPE_CHECKING:
+    from slife2.libs.host.context_config import ContextConfig
+    from slife2.libs.turn.policy import ContextPolicy
+
+
+def _default_context_config() -> ContextConfig:
+    """The in-memory `context.yaml` base for a config that names no file.
+
+    `default_config()` carries it so a test that injects a `Config` has a
+    working `whole_turn` definition without writing a home; `load` always
+    replaces it with the home's file.  Lazy import because the policy seam
+    reaches back to this module.
+    """
+    from slife2.libs.host.context_config import builtin_context_config
+
+    return builtin_context_config()
 
 
 class ConfigError(Exception):
@@ -1535,62 +1553,19 @@ class TuiSettings:
 
 
 @dataclass(frozen=True)
-class ContextSettings:
-    """How a conversation's context is decided.  Read by `slife2-context`.
+class ContextSelection:
+    """Which context policy this home runs.  Read by `slife2-context`.
 
-    Its own section rather than more keys under `agent:`, because the section a
-    key lives in is the plugin that reads it: `agent:` is what the agent server
-    reads, and every number here is the context plugin's.  Two readers of one
-    section is how a setting comes to mean two things.
+    **A selection, not a definition.**  Each named policy's kind and parameters
+    live in `context.yaml` beside this file (`slife2.libs.host.context_config`);
+    this section names the one the rebuild uses.  The name resolves against
+    that file's `policies:` at load, and a name it does not define is refused
+    there, naming the defined ones — so `slife2.yaml` carries one word and no
+    parameter is written twice.
     """
 
-    #: The name of the rebuild's context policy (`slife2.libs.turn.policy`).
-    #: The policy owns the mechanical half of a rebuild — a turn's estimated
-    #: cost, the recall budget, which candidates fit, and how a selected turn
-    #: is rendered.  `whole_turn` is the shipped selection: a turn is one unit
-    #: of cost, membership and rendering.  A name no policy carries is refused
-    #: when the rebuild resolves it, naming the registered policies.
+    #: The name of a policy defined in `context.yaml` beside `slife2.yaml`.
     policy: str = "whole_turn"
-    #: The fraction of the model's **prompt budget** (`prompt_window` — the
-    #: window minus the completion request) a recall may top the kept turns up
-    #: to.  The kept turns are the conversation's in-hand context and are never
-    #: cut; the recall spends what they leave below the ceiling, and nothing at
-    #: all when they already reach it.
-    ceiling: float = 0.8
-    #: How many candidates **each leg of the rebuild's recall** retrieves.  The
-    #: fused pool is their union — twice this for one question, more for
-    #: several — and the store does not cut it; the two floors and the token
-    #: budget decide membership.  The store's page bound (`MAX_PAGE`, 200) caps
-    #: each leg.  `turn_search` has a page of its own and reads none of this.
-    recall_page_limit: int = 80
-    #: The similarity a *measured* candidate must reach to be recalled.  **A
-    #: filter, not an ordering**: a candidate below it is dropped whether or not
-    #: the rest of the ranking would have selected it.  The keyword leg is
-    #: exempt: it has no similarity to measure, and an exact match is a stronger
-    #: signal than a cosine neighbourhood.
-    #:
-    #: **A cosine floor belongs to the embedding model, not to the design.**
-    #: bge-m3 scores unrelated same-domain text near 0.5 on the project's own
-    #: turn log, so 0.45 gates nothing and 0.52 is above that noise floor.
-    min_similarity: float = 0.52
-    #: Weighted RRF's weight on the keyword leg; the meaning leg is always 1.0.
-    #: Start equal and lower it only against a labelled set — a weight is a
-    #: belief about the corpus until it is measured.  `0` leaves the leg out.
-    #: Read by the rebuild's recall and `turn_search`; the *order* the rebuild
-    #: runs on is the reranker's when one is configured, so there it only
-    #: shapes the pool the ranker sees.
-    keyword_weight: float = 1.0
-    #: The cross-encoder score a candidate must reach to stay in the selection,
-    #: in 0–1.  **A filter, not an ordering**: what the ranker returned below it
-    #: is dropped; its order is used only by the token budget.  `0.0` keeps
-    #: whatever the reranker returned (it still reorders, and the order only
-    #: matters where the token budget cuts); the shipped `0.3` keeps the turns a
-    #: recall needs (0.37–1.0 on this project's log) and drops the incidental
-    #: tail (0.00–0.24).  The scale belongs to the reranker, so calibrate it like
-    #: `min_similarity` rather than copying a number from another model.  Every
-    #: candidate in the fused recall pool (each leg's `recall_page_limit`, 80 by
-    #: default) is reranked, so a hit RRF put low is still judged.
-    rerank_min_score: float = 0.3
 
 
 @dataclass(frozen=True)
@@ -2497,9 +2472,20 @@ class Config:
     #: `slife2-agent`, which owns the two tools that make and unmake one — there
     #: is no plugin for this, because a subagent is not a process (SDD §3.5).
     subagent: SubagentSettings = field(default_factory=SubagentSettings)
-    #: How a conversation's context is decided, from `context:`.  Read by
+    #: Which context policy this home runs, from `context:`.  Read by
     #: `slife2-context`, which is the plugin that owns the turn log.
-    context: ContextSettings = field(default_factory=ContextSettings)
+    context: ContextSelection = field(default_factory=ContextSelection)
+    #: The home's parsed `context.yaml`: its policy definitions, trace and
+    #: replay defaults (`slife2.libs.host.context_config`).  `load` requires
+    #: the file and checks `context.policy` against these definitions;
+    #: `default_config()` carries an in-memory `whole_turn` for injected tests.
+    context_config: ContextConfig = field(default_factory=_default_context_config)
+
+    @property
+    def context_policy(self) -> ContextPolicy:
+        """The policy `context.policy` selects from this home's `context.yaml`."""
+        return self.context_config.policy_named(self.context.policy)
+
     #: How the window displays the conversation, from `tui:`.  Read by the
     #: window itself; `Ctrl+L` toggles it and writes it back.
     tui: TuiSettings = field(default_factory=TuiSettings)
@@ -3064,7 +3050,7 @@ def load(explicit: str | Path | None = None, *, fetch_shared: bool = False) -> C
     raw = _read_mapping_file(path)
     machine_path = machine_config_path()
     machine_raw = _read_mapping_file(machine_path, missing_ok=True)
-    return _build(
+    config = _build(
         raw,
         config_dir=path.parent,
         source=path,
@@ -3072,6 +3058,30 @@ def load(explicit: str | Path | None = None, *, fetch_shared: bool = False) -> C
         machine_source=machine_path,
         fetch_shared=fetch_shared,
     )
+    return _with_context_config(config, path.parent)
+
+
+def _with_context_config(config: Config, home: Path) -> Config:
+    """Attach the home's `context.yaml` and check the selected policy is defined.
+
+    **Required, like `slife2.yaml`.**  A home with no `context.yaml` has no
+    policy definitions to select from, so it is refused here naming the file
+    rather than at the first rebuild; a `context.policy` that names no
+    definition is refused with the defined names.  `load_cached` stamps this
+    file too, so editing a definition or its selection reaches the next call.
+    """
+    from slife2.libs.host.context_config import (
+        CONTEXT_CONFIG_NAME,
+        ContextConfigError,
+        load_context_config,
+    )
+
+    try:
+        loaded = load_context_config(home / CONTEXT_CONFIG_NAME)
+        loaded.policy_named(config.context.policy)
+    except ContextConfigError as exc:
+        raise ConfigError(str(exc)) from exc
+    return replace(config, context_config=loaded)
 
 
 #: One file's `(mtime_ns, size)`, or None for an absent optional file.
@@ -3095,9 +3105,9 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
     return (stat.st_mtime_ns, stat.st_size)
 
 
-#: What each pair of files looked like when it was read: by canonical
-#: `(home file, machine file)`, `((home stamp, machine stamp), doc path, doc
-#: stamp, config)`.
+#: What each trio of files looked like when it was read: by canonical
+#: `(home file, machine file)`, `((home stamp, machine stamp, context stamp),
+#: doc path, doc stamp, config)`.
 #:
 #: **One entry per pair, and not one slot, because a process serves more than
 #: one home.**  `find_config_path` resolves in the caller's home, so a daemon
@@ -3115,6 +3125,10 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
 #: rebuilt when it changes, or a shared plugin would keep serving the old
 #: address until restart.
 #:
+#: **And so is `context.yaml`.**  Editing a policy definition or a parameter in
+#: it is the ordinary way to run an experiment, and it must reach the next
+#: rebuild without a restart exactly as a command-line selection would.
+#:
 #: **And so is the organization document a broker-sourced home read.**  It is
 #: the third level of configuration, and a shared profile edited by the
 #: publisher must reach a reader that never touched its own file — the peer
@@ -3123,7 +3137,7 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
 #: just parsed, and a config whose file changed is reloaded anyway.
 _latest: dict[
     tuple[Path, Path],
-    tuple[tuple[_Stamp, _Stamp], Path | None, _Stamp, Config],
+    tuple[tuple[_Stamp, _Stamp, _Stamp], Path | None, _Stamp, Config],
 ] = {}
 
 
@@ -3155,11 +3169,15 @@ def load_cached(explicit: str | Path | None = None) -> Config:
     home's traffic keeps answering "yes" to.
     """
     global _latest
+    from slife2.libs.host.context_config import CONTEXT_CONFIG_NAME
+
     path = find_config_path(explicit)
     machine_path = machine_config_path()
+    context_path = path.parent / CONTEXT_CONFIG_NAME
     stamp = (
         _stamp(path, missing_ok=False),
         _stamp(machine_path, missing_ok=True),
+        _stamp(context_path, missing_ok=True),
     )
     # **The key is the canonical spelling.**  Two clients may reach one home
     # through a symlink, a junction, a `..` or a different case, and this cache
@@ -4437,27 +4455,9 @@ _TUI_FIELDS: tuple[Field, ...] = (
 )
 
 
-def _context(raw: Any, base: ContextSettings) -> ContextSettings:
-    """The `context:` section, defaulted and bounded.
-
-    **The ceiling is a fraction of the window, within (0, 1].**  A fraction above
-    one is a budget larger than the window it is a fraction of.  An absent
-    section is the default, as everywhere else; an *explicit* zero is refused
-    rather than read as absent, because `read_number` keeps a written zero.
-    """
+def _context(raw: Any, base: ContextSelection) -> ContextSelection:
+    """The `context:` section: which policy this home runs, by name."""
     return parse_section(raw, "context", base, _CONTEXT_FIELDS)
-
-
-def parse_context_settings(raw: Any) -> ContextSettings:
-    """A `context:` section standing on its own, defaulted and bounded.
-
-    **One reader for the section, two files that write it.**  `slife2.yaml` reads
-    it through `_context` with the rest of the home's config; the development
-    research config (`context.yaml`, `slife2.lab.context_config`) reads its own
-    `context:` section through this function, so a bound or a bad value is the
-    same sentence in both.  An absent section (`None`) is the defaults.
-    """
-    return _context(raw, ContextSettings())
 
 
 _CONTEXT_FIELDS: tuple[Field, ...] = (
@@ -4465,44 +4465,6 @@ _CONTEXT_FIELDS: tuple[Field, ...] = (
         "policy",
         read_text,
         check=bound(lambda name: bool(name.strip()), "{value!r} is not a policy name"),
-    ),
-    Field(
-        "ceiling",
-        read_number,
-        check=bound(
-            lambda fraction: 0 < fraction <= 1,
-            "{value} is not a window fraction (0 < ceiling <= 1)",
-        ),
-    ),
-    Field(
-        "recall_page_limit",
-        read_int,
-        check=bound(lambda page: page >= 1, "{value} recalls nothing"),
-    ),
-    # **A cosine is a similarity in [0, 1]**, so `min_similarity: 2` is a gate
-    # nothing can pass — and it would recall nothing from the meaning leg
-    # *silently*, since a keyword hit is exempt and the turn would simply run
-    # on less context than the operator asked for.
-    Field(
-        "min_similarity",
-        read_number,
-        check=bound(
-            lambda score: 0 <= score <= 1,
-            "{value} is not a similarity (0-1)",
-        ),
-    ),
-    Field(
-        "keyword_weight",
-        read_number,
-        check=bound(lambda weight: weight >= 0, "{value} is negative"),
-    ),
-    Field(
-        "rerank_min_score",
-        read_number,
-        check=bound(
-            lambda score: 0 <= score <= 1,
-            "{value} is not a score (0-1)",
-        ),
     ),
 )
 
@@ -5104,7 +5066,7 @@ __all__ = [
     "CliToolSettings",
     "Config",
     "ConfigError",
-    "ContextSettings",
+    "ContextSelection",
     "EmbeddingProviderSettings",
     "EmbeddingsSettings",
     "MediaModelSettings",
@@ -5124,6 +5086,5 @@ __all__ = [
     "for_the_call",
     "load",
     "load_cached",
-    "parse_context_settings",
     "resolve_secret",
 ]

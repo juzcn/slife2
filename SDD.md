@@ -1347,25 +1347,32 @@ the target on 9. The meaning leg found the target in 32 of 32 recall queries,
 first in 25. The sentence is therefore a shape the model may use, not one it
 must use.
 
-The context parameters are in `context:`:
+**The context settings are two files.** `slife2.yaml` selects one policy with
+`context.policy: <name>`; `context.yaml` beside it defines the named policies —
+each a `kind` (the implementation registered in `slife2.libs.turn.policy`) plus
+that policy's parameters. `context.yaml` is delivered like `slife2.yaml`: the
+installer seeds it (a changed shipped copy follows the release, the replaced
+one is kept as `context-deprecated.yaml`), the sdist ships it, and `load`
+refuses a home without one or a selection no definition carries. `load_cached`
+stamps it, so editing a definition or the selection reaches the next call.
 
-| Key | Meaning |
+| Key (in a policy definition) | Meaning |
 |---|---|
-| `policy` | The rebuild's mechanical policy (`slife2.libs.turn.policy`): a turn's estimated cost, the recall budget, the fit, and the render. `whole_turn` is shipped — a turn is one unit of cost, membership and rendering; the name resolves against the registered policies and an unknown one fails the rebuild. |
+| `kind` | The policy implementation (`slife2.libs.turn.policy`); shipped: `whole_turn` — a turn is one unit of cost, membership and rendering. |
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
-| `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. |
+| `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
 
-**A policy owns the mechanical half of a rebuild.** `context.policy` names the
-`ContextPolicy` that prices a turn, computes the recall budget, fits the
-candidates and renders the selected turns (`slife2.libs.turn.policy`). The
-decision model's `keep`/`recall` and the screen are the judgement half; the
-policy is the arithmetic, selected by configuration so the live path and an
-offline replay run one object. `whole_turn` is the shipped policy and the
-behaviour the rules above describe; a research policy is added to the registry
-and selected in a development checkout only (§13.5).
+**A policy owns the mechanical half of a rebuild.** A definition's kind prices
+a turn, computes the recall budget, fits the candidates and renders the
+selected turns (`slife2.libs.turn.policy`); the decision model's `keep`/`recall`
+and the screen are the judgement half. The same kind defined twice under
+different names (for example `whole_turn_tight` with a lower ceiling) gives two
+selectable, comparable policies — an experiment is a definition and a one-line
+selection, not a code change. `whole_turn` is the shipped definition and the
+behaviour the rules above describe; a new kind is registered in `POLICY_KINDS`.
 
 **One budget, and it is the ceiling's.** The kept turns are the conversation's
 in-hand context and stand as the decision chose them — the harness never cuts
@@ -3475,24 +3482,25 @@ assertion that the interpreter can load SQLite extensions, lint and format
 checks, type checking, the fast lane, and the e2e lane. The suite is the gate;
 both lanes pass before a change is done (Appendix A, invariant 13).
 
-### 13.5 The development lab (research only)
+### 13.5 The context lab
 
-Production is the general agent; a development checkout is a context-engineering
-research platform. The gate is the existing development detection
-(`checkout_root(home())`): only a call whose home is this project's checkout
-reads its `context.yaml` (`slife2.lab.context_config`), never an installed home.
-The gate is the call's home and not the daemon's working directory, because a
-checkout and an installation on one machine share one set of servers. Present,
-the file replaces the home's `context:` settings wholesale (including `policy`)
-and turns on the rebuild trace: one JSONL event per rebuild under
-`runtime/context-trace/`, outside `turns.db`, carrying the decision, the ranked
-candidates with similarity and rerank scores, per-turn costs, the budget
-arithmetic, the selection and the rendered estimate. `python -m
-slife2.lab.replay` replays the trace offline — the recorded decision and
-candidate pool, the policy and ceiling under test — through named policies and
-ceiling sweeps and writes the metrics report. Nothing here is seeded by the
-installer, included in the sdist, or registered as a plugin; without a checkout
-home the path is production behaviour, unchanged.
+Production is the general agent, and the context lab shares its config surface
+rather than a separate mode. `context.yaml` holds the policy definitions
+(§5.5) and two optional research sections, inert unless written:
+
+- `trace:` — off in the shipped file (`enabled: false`). `enabled: true` writes
+  one JSONL event per rebuild under `trace.path` (default
+  `runtime/context-trace/`), outside `turns.db`: the policy name and kind, the
+  decision, the ranked candidates with similarity and rerank scores, per-turn
+  costs, the budget arithmetic, the selection, the rendered estimate.
+- `eval:` — defaults for `python -m slife2.lab.replay`: `policies`,
+  `ceiling_sweep`, `out`. Replay loads the home's `context.yaml`, reads its
+  trace, re-runs each event's recorded decision and candidate pool through the
+  named definitions and ceiling settings, and writes the metrics report —
+  decision counts, the turn-corpus profile and composition, and per-policy
+  overflow, token, turn, over-budget, headroom and match counts.
+
+Replay never re-runs the decision model or the screen: they are inputs.
 
 ## 14. Open issues and deferred capabilities
 

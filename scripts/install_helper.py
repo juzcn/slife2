@@ -39,6 +39,9 @@ import sys
 from pathlib import Path
 
 CONFIG_NAME = "slife2.yaml"
+#: The context-policy definitions, delivered beside `slife2.yaml` and selected
+#: by its `context.policy` (`slife2.libs.host.context_config`).
+CONTEXT_NAME = "context.yaml"
 #: The machine-level configuration: one file for every home on the machine.
 #: A home's `slife2.yaml` must not carry its sections, so the installer seeds it
 #: beside the machine's own root rather than into the (possibly separate) home.
@@ -52,6 +55,8 @@ MACHINE_ENV_VAR = "SLIFE2_MACHINE_CONFIG"
 #: Where the live configuration is kept when the shipped one replaces it.  A
 #: name slife2 never reads: `find_config_path` looks for `slife2.yaml` only.
 DEPRECATED_NAME = "slife2-deprecated.yaml"
+#: Where the live context policies are kept when the shipped copy replaces them.
+CONTEXT_DEPRECATED_NAME = "context-deprecated.yaml"
 
 #: The model's guide to its tools, delivered beside the configuration.  The
 #: name is `slife2.libs.host.paths.AGENTS_DOC`, repeated because `seed` is
@@ -315,12 +320,12 @@ def seed(source: Path, home: Path, dry_run: bool) -> int:
     """Place the shipped documents, the machine config, and the bundled trees.
 
     One step, the same source root, and **three update rules in it**:
-    `slife2.yaml` follows the release — the shipped copy replaces a differing
-    live one, which is renamed to `slife2-deprecated.yaml` — `machine.yaml`
-    follows it the same way, with the previous copy kept as
-    `machine-deprecated.yaml`, while `AGENTS.md`, `skills/` and `jobs/` are the
-    system's delivery and are copied over the home with files of the same name
-    replaced.  A checkout whose home is the checkout itself is a no-op for the
+    `slife2.yaml` and its `context.yaml` follow the release — the shipped copy
+    replaces a differing live one, which is renamed to `slife2-deprecated.yaml`
+    or `context-deprecated.yaml` — `machine.yaml` follows the same way, with
+    the previous copy kept as `machine-deprecated.yaml`, while `AGENTS.md`,
+    `skills/` and `jobs/` are the system's delivery and are copied over the
+    home with files of the same name replaced.  A checkout whose home is the checkout itself is a no-op for the
     home's files; the machine file is still seeded beside `~/.slife2`.
     """
     code = _seed_file(
@@ -329,6 +334,16 @@ def seed(source: Path, home: Path, dry_run: bool) -> int:
         name=CONFIG_NAME,
         deprecated_name=DEPRECATED_NAME,
         label="config",
+        dry_run=dry_run,
+    )
+    if code:
+        return code
+    code = _seed_file(
+        source.parent / CONTEXT_NAME,
+        home,
+        name=CONTEXT_NAME,
+        deprecated_name=CONTEXT_DEPRECATED_NAME,
+        label=CONTEXT_NAME,
         dry_run=dry_run,
     )
     if code:

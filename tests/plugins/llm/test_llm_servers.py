@@ -102,6 +102,21 @@ pytestmark = pytest.mark.unit
 # --- OpenAI adapter ----------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _home_context(tmp_path) -> None:
+    """Give every test's home the `context.yaml` a shipped home has.
+
+    These modules build `slife2.yaml` files by hand in `tmp_path`; a home
+    without `context.yaml` is refused at load, and a test about something else
+    is not meant to be a test about that refusal.
+    """
+    from tests.fakes import A_HOME_CONTEXT
+
+    context = tmp_path / "context.yaml"
+    if not context.exists():
+        context.write_text(A_HOME_CONTEXT, encoding="utf-8")
+
+
 def _oa(**chunk: Any) -> ChatCompletionChunk:
     return ChatCompletionChunk.model_validate(
         {

@@ -377,13 +377,10 @@ a2ui:
   catalog: terminal
   max_bytes: 32768
 
-# Limits for the context decision.
+# The context policy this home runs, by name.  The policy definitions and their
+# parameters live in context.yaml beside this file.
 context:
-  ceiling: 0.8
-  recall_page_limit: 80
-  min_similarity: 0.52
-  keyword_weight: 1.0
-  rerank_min_score: 0.3
+  policy: whole_turn
 
 # Background tasks running at once per agent.
 agent-task:
