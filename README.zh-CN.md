@@ -2,7 +2,9 @@
 
 [English](README.md) · [更新日志](CHANGELOG.md)
 
-**slife2 是一个终端 AI agent。** 它与语言模型进行对话，通过模型上下文协议（MCP）向模型提供工具，并通过本地插件进程连接外部世界。终端窗口只是一个客户端：agent 主循环、工具 hub、模型后端、记忆以及每一项能力，都是 slife2 启动并共享的 MCP server。
+**slife2 是一个终端里的通用 AI agent。** 它与语言模型进行对话，通过模型上下文协议（MCP）向模型提供工具，并通过本地插件进程连接外部世界。终端窗口只是一个客户端：agent 主循环、工具 hub、模型后端、记忆以及每一项能力，都是 slife2 启动并共享的 MCP server。
+
+它同时是一个 **context engineering 的科研与实验平台**。agent 的上下文流水线由策略驱动（`context.yaml` 定义策略，`slife2.yaml` 选中其中一个），`slife2.lab.*` 让它可观测、可度量：rebuild trace、离线反事实 replay、带相关性标注的 recall 指标、配对统计，以及在真实 turn 流水线上跨具名策略运行的 live eval 矩阵。实验平台就是同一个通用 agent，而不是独立模式：实验使用同一套配置界面和线上运行的同一套 turn 流水线。
 
 本文件是用户手册。设计见 [SDD.md](SDD.md)。这里每一条都是读者可以照着做的事；不改变读者做法的解释属于设计文档。
 
@@ -15,6 +17,7 @@
 - [使用终端界面](#使用终端界面)
 - [交互式界面（A2UI）](#交互式界面a2ui)
 - [配置](#配置)
+- [Context engineering 实验室](#context-engineering-实验室)
 - [能力](#能力)
 - [数据位置](#数据位置)
 - [开发](#开发)
@@ -455,9 +458,9 @@ eval:
 
 随附的 `slife2.yaml`、`context.yaml` 和 `machine.yaml` 就地带有注解，是每个 key 的参考。
 
-### 上下文实验室
+### Context engineering 实验室
 
-`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife2 版本、policy 名与 kind、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `turns.db`。
+`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。线上运行的是通用 agent，实验平台共享它的配置界面而不是另起一套模式，因此在这里度量的 policy 定义就是 agent 实际运行的策略。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife2 版本、policy 名与 kind、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `turns.db`。
 
 `python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render）重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
@@ -477,7 +480,7 @@ cases:
     relevant: [1]            # 期望上下文包含的 history turn
 ```
 
-随附的 `context.yaml` 默认关闭 trace。
+随附的 `context.yaml` 默认关闭 trace。可运行的示例 case 文件见 `context-eval/eval-cases.yaml`。
 
 ### 编辑配置
 

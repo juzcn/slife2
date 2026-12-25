@@ -128,10 +128,16 @@ fallback register.
 
 ### 2.1 Purpose
 
-slife2 is a terminal-based AI agent. It runs a conversation with a language
-model, exposes tools to that model, and reaches the outside world through local
-processes. The terminal window is a client; the agent loop, tool hub, model
-backends, memory, and every capability are MCP servers.
+slife2 is a terminal-based general-purpose AI agent. It runs a conversation with
+a language model, exposes tools to that model, and reaches the outside world
+through local processes. The terminal window is a client; the agent loop, tool
+hub, model backends, memory, and every capability are MCP servers.
+
+The same agent is a context-engineering research and experimentation platform:
+its context pipeline is driven by named policies (`context.yaml`), and it
+exposes rebuild traces, offline counterfactual replay, relevance-labeled recall
+metrics, paired statistics, and a live eval lane over those policies running
+through the real turn pipeline (§5.5, §13.5).
 
 ### 2.2 Operating context
 
@@ -3490,10 +3496,11 @@ assertion that the interpreter can load SQLite extensions, lint and format
 checks, type checking, the fast lane, and the e2e lane. The suite is the gate;
 both lanes pass before a change is done (Appendix A, invariant 13).
 
-### 13.5 The context lab
+### 13.5 The context engineering lab
 
-Production is the general agent, and the context lab shares its config surface
-rather than a separate mode. `context.yaml` holds the policy definitions
+Production is the general agent, and the context engineering lab is an
+instrument of it rather than a separate mode: it shares the config surface and
+runs the real turn pipeline. `context.yaml` holds the policy definitions
 (§5.5) and two optional research sections, inert unless written:
 
 - `trace:` — off in the shipped file (`enabled: false`). `enabled: true` writes

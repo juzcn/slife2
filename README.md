@@ -2,11 +2,21 @@
 
 [中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
-**slife2 is a terminal-based AI agent.** It runs a conversation with a language
-model, exposes tools to that model over the Model Context Protocol (MCP), and
-reaches the outside world through local plugin processes. The terminal window is
-only a client: the agent loop, the tool hub, the model backends, memory, and
-every capability are MCP servers that slife2 starts and shares.
+**slife2 is a terminal-based general-purpose AI agent.** It runs a conversation
+with a language model, exposes tools to that model over the Model Context
+Protocol (MCP), and reaches the outside world through local plugin processes.
+The terminal window is only a client: the agent loop, the tool hub, the model
+backends, memory, and every capability are MCP servers that slife2 starts and
+shares.
+
+It doubles as a **context-engineering research and experimentation platform**.
+The agent's context pipeline is policy-driven (`context.yaml` names the policy
+`slife2.yaml` selects), and the `slife2.lab.*` tools make it observable and
+measurable: rebuild traces, offline counterfactual replay, relevance-labeled
+recall metrics, paired statistics, and a live eval matrix over named policies
+running through the real turn pipeline. The lab is the same agent, not a
+separate mode: experiments use the same config surface and the same turn
+pipeline production runs.
 
 This file is the user manual. The design is in [SDD.md](SDD.md). Every statement
 here is something a reader can act on; an explanation that does not change what
@@ -21,6 +31,7 @@ a reader does belongs in the design document.
 - [Using the terminal UI](#using-the-terminal-ui)
 - [Interactive surfaces (A2UI)](#interactive-surfaces-a2ui)
 - [Configuration](#configuration)
+- [Context engineering lab](#context-engineering-lab)
 - [Capabilities](#capabilities)
 - [Data locations](#data-locations)
 - [Development](#development)
@@ -665,14 +676,16 @@ eval:
 The shipped `slife2.yaml`, `context.yaml` and `machine.yaml` are annotated in
 place and are the reference for every key.
 
-### Context lab
+### Context engineering lab
 
 `context.yaml` is also where context experiments are configured; nothing runs
-unless you turn it on. With `trace.enabled: true`, the context plugin writes one
-JSONL event per rebuild under the trace path — event id, slife2 version, policy
-name and kind, the decision, embedding and reranker model facts, ranked
-candidates with similarity and rerank scores, per-turn costs, budget
-arithmetic, selection and rendered estimate — outside `turns.db`.
+unless you turn it on. Production is the general agent and the lab shares its
+config surface rather than a separate mode, so a policy definition measured
+here is the one the agent runs. With `trace.enabled: true`, the context plugin
+writes one JSONL event per rebuild under the trace path — event id, slife2
+version, policy name and kind, the decision, embedding and reranker model
+facts, ranked candidates with similarity and rerank scores, per-turn costs,
+budget arithmetic, selection and rendered estimate — outside `turns.db`.
 
 `python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
 [--labels FILE]` replays those events offline through the named definitions —
@@ -703,7 +716,8 @@ cases:
     relevant: [1]            # history turns the context should hold
 ```
 
-The shipped `context.yaml` leaves tracing off.
+The shipped `context.yaml` leaves tracing off. A runnable example case suite is
+`context-eval/eval-cases.yaml`.
 
 ### Editing the configuration
 

@@ -1,6 +1,6 @@
 # 通用 Agent SLIFE2 的设计特色
 
-SLIFE2 是一个终端里的通用 Agent：它和语言模型对话，通过 MCP 把工具交给模型，并经由本机的插件进程触达外部世界。它的设计不追求堆叠框架，而是围绕一个判断收敛——**智能属于模型，系统只守边界**。下面十六项特色，是这个判断在不同层面的展开。
+SLIFE2 是一个终端里的通用 Agent：它和语言模型对话，通过 MCP 把工具交给模型，并经由本机的插件进程触达外部世界。它同时是一个 context engineering 的科研与实验平台：策略是 `context.yaml` 里的具名定义，`slife2.lab.*` 提供 rebuild trace、离线 replay 和真实流水线上的 live eval lane。它的设计不追求堆叠框架，而是围绕一个判断收敛——**智能属于模型，系统只守边界**。下面十七项特色，是这个判断在不同层面的展开。
 
 ## 一、插件化架构：一套能力，多个 Agent
 
@@ -157,6 +157,17 @@ SLIFE2 的"计划模式"几乎没有模式：没有开关、没有状态机，�
 - **回读有界。** `file_read` 和 `dump_read` 按行号或字符偏移分页，返回下一个窗口的位置；`file_grep` 和 `dump_grep` 在单行内做字面匹配，同时给出行号和字符偏移。PDF、图片或压缩包按有界转义渲染，所有回答都不超过 `tool_result.bytes`。
 - **保存是复制，不是移动。** `file_save` 复制本地文件或抓取 `http(s)` URL；本地文件保持原位，抓取拒绝 URL 里的凭据、`localhost` 和不可全局路由的地址，并检查每一次重定向。一次调用里的多个来源各自独立，成功的落盘、失败的列出原因。
 
+## 十七、Context Engineering 科研与实验：同一套流水线
+
+SLIFE2 的科研能力不是外挂的模拟器，而是通用 Agent 的上下文流水线对外开放的实验界面：策略可定义、过程可观测、结果可离线重放、在真实流水线上可度量。
+
+- **策略即定义。** `context.yaml` 里每个具名 policy 是一个 `kind` 加一组参数（`ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`）；`slife2.yaml` 的 `context.policy` 选中一个。同一 kind 可以用不同名字定义多份做对比——一个实验是“定义 + 一行选择”，不是改代码；`slife2.lab.eval` 还能直接把这组定义作为 live 矩阵的条件。
+- **观测即数据。** `trace.enabled: true` 时，context 插件每次 rebuild 在 `turns.db` 之外写一条 JSONL 事件：事件 id、slife2 版本、policy 名与 kind、决策、embedding/rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算。
+- **离线 replay。** `slife2.lab.replay` 从记录的决策与候选漏斗重算 ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render，报告溢出、token、利用率、headroom、超预算和匹配情况，附带 bootstrap 置信区间和策略间配对检验。无法离线重跑的检索参数（`keyword_weight`、`recall_page_limit`）显式继承并标记；记录时 `no_headroom` 的事件在被放大 ceiling 重放时报告 `pool_missing`，不伪装成空 recall。
+- **带 ground truth 的召回评估。** `slife2.lab.labels` 读取 JSONL 相关性标注；replay 据此计算漏斗各阶段的 Recall@k、MRR、nDCG@k 以及每个 policy 的 context recall/precision/hit rate，并列出未匹配的标注键。
+- **live eval lane。** `slife2.lab.eval` 读取 YAML case 文件（可选 `history`、初始 `context`、任务 `turns`、确定性 `expect` 判据与 `relevant` 轮次），让每个 case 在真实 agent/context/toolhub 流水线上按每个具名 policy 运行；`RecordingBackend` 录制模型调用，自动保存 rebuild trace 和供 replay 使用的 labels，报告每次运行的 success、context recall、token 成本、迭代数、上下文大小、rebuild 次数与耗时，以及 policy 间配对比较。示例见 `context-eval/eval-cases.yaml`。
+- **统计与复现。** 连续指标用 percentile bootstrap 区间和 sign-flip 排列检验，二值指标用精确 McNemar 检验；seed、slife2 版本、策略定义、cases/trace digest 与重采样参数写入报告，CSV 导出汇总表和逐事件/逐运行表。
+
 ---
 
-**一句话概括**：SLIFE2 把智能留给模型，把边界留给系统——插件划定进程与凭据的边界，job 让模型把确定的步骤固化为工具，异步工具与 Agent Task 把等待移出当前这一轮，工具加载与 dump 划定上下文的边界，定时任务用账本把触发与执行分开，文件柜把一份份文件当作文档和地址，A2A 划定 Agent 之间的边界，组织模式把这条 peer 关系变成岗位、值守和可签名的授权边界，harness 只守住那些对每一种选择都成立的少数不变量。
+**一句话概括**：SLIFE2 把智能留给模型，把边界留给系统——插件划定进程与凭据的边界，job 让模型把确定的步骤固化为工具，异步工具与 Agent Task 把等待移出当前这一轮，工具加载与 dump 划定上下文的边界，定时任务用账本把触发与执行分开，文件柜把一份份文件当作文档和地址，A2A 划定 Agent 之间的边界，组织模式把这条 peer 关系变成岗位、值守和可签名的授权边界，harness 只守住那些对每一种选择都成立的少数不变量，context engineering 则以具名策略、可重放 trace 与 live eval lane 成为同一流水线上可测量、可复现的实验能力。
