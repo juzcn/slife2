@@ -123,9 +123,10 @@ moves it to a newer patch. The installer seeds the bundled `skills/` and `jobs/`
 into the data directory, **overwriting files of the same name**; a skill or job
 you added under another name stays untouched. `AGENTS.md` is overwritten too —
 it is the system's guide to the model's tools, not a file to edit. `slife2.yaml`
-follows the release: when the shipped copy changes, your current file is renamed
-to `slife2-deprecated.yaml` and the shipped one takes its place. What the
-installer installs is read from the **shipped** `slife2.yaml` and `machine.yaml`,
+and `context.yaml` follow the release: when the shipped copy changes, your
+current file is renamed to `slife2-deprecated.yaml` or `context-deprecated.yaml`
+and the shipped one takes its place. What the installer installs is read from
+the **shipped** `slife2.yaml` (with its `context.yaml`) and `machine.yaml`,
 never your home's file: an upgrade does not depend on your edits. The machine
 config follows the release too: when the shipped copy changes, your current
 file is renamed to `machine-deprecated.yaml` and the shipped one takes its
@@ -180,10 +181,10 @@ uv run credstore set DEEPSEEK_API_KEY
 export DEEPSEEK_API_KEY=...
 ```
 
-`slife2.yaml` is required — there is no built-in configuration. The installer
-seeds the shipped file into a new home; a checkout uses the `slife2.yaml` beside
-its code. `AGENTS.md` is required too; the installer writes it, and a reinstall
-replaces it. The machine-level file `machine.yaml` is seeded beside the default
+`slife2.yaml` and `context.yaml` beside it are required — there is no built-in
+configuration. The installer seeds both shipped files into a new home; a
+checkout uses the `slife2.yaml` and `context.yaml` beside its code. `AGENTS.md`
+is required too; the installer writes it, and a reinstall replaces it. The machine-level file `machine.yaml` is seeded beside the default
 home (`~/.slife2/machine.yaml`) only when absent.
 
 ### Docker
@@ -524,6 +525,16 @@ and one embedding provider under `embeddings:`. A missing file stops the start
 with a one-line error naming the directory searched; a file that cannot be loaded
 stops it naming the file and the mistake.
 
+**`context.yaml` sits beside it** and defines the named context policies:
+`slife2.yaml`'s `context.policy` selects one by name. Each definition is a
+`kind` (the implementation registered in `slife2.libs.turn.policy`) plus that
+policy's parameters — `ceiling`, `recall_page_limit`, `min_similarity`,
+`keyword_weight`, `rerank_min_score` — and the same kind may be defined twice
+under different names to compare two settings. `context.yaml` is required too,
+seeded by the installer, and loaded with `slife2.yaml`; a selection that names
+no definition is refused at load. Its optional `trace:` (off by default) and
+`eval:` sections configure the context lab described below.
+
 **A machine has one more configuration file**: `machine.yaml` at
 `~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names). It holds
 `servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` — one set
@@ -533,9 +544,10 @@ those keys is refused by name. The file is optional; its absent sections are the
 built-in defaults.
 
 When an upgrade brings a changed `slife2.yaml`, the installer renames the old
-one to `slife2-deprecated.yaml` and installs the shipped one. slife2 reads only
-`slife2.yaml`. `machine.yaml` follows the release the same way: a changed
-shipped copy replaces the live one, which is kept as `machine-deprecated.yaml`.
+one to `slife2-deprecated.yaml` and installs the shipped one; `context.yaml`
+follows the same rule, the replaced file kept as `context-deprecated.yaml`.
+`machine.yaml` follows the release the same way: a changed shipped copy replaces
+the live one, which is kept as `machine-deprecated.yaml`.
 
 `AGENTS.md` sits beside the configuration and is required as well. It is the
 model's guide to its tools, included in the system prompt every conversation
@@ -558,7 +570,7 @@ is a `${VAR}` reference resolved at runtime.
 | `cli:` | Commands already installed on the machine. |
 | `skills:` | Environment for playbooks under `skills/`. |
 | `agent:` | The iteration cap and the system-prompt template. |
-| `context:` | Limits for the context decision. |
+| `context:` | Selects the context policy this home runs (`policy: <name>`), defined in `context.yaml`. |
 | `tui:` | The window's display mode (`display: classic` or `live`). |
 | `agent-task:` | `max_running`, the number of background tasks per agent. |
 | `subagent:` | `max_running` and the `org` for the local subagent network; its broker and provider are the machine config's. |
@@ -606,11 +618,7 @@ tui:
   display: classic           # classic | live (Ctrl+L toggles and saves)
 
 context:
-  ceiling: 0.8               # of the same budget
-  recall_page_limit: 80
-  min_similarity: 0.52
-  keyword_weight: 1.0
-  rerank_min_score: 0.3
+  policy: whole_turn         # a definition in context.yaml
 
 mcp:
   serper:
@@ -632,8 +640,44 @@ cli:
     install: uv pip install yt-dlp
 ```
 
-The shipped `slife2.yaml` and `machine.yaml` are annotated in place and are the
-reference for every key.
+`context.yaml` holds the policy definitions, one name per definition; the
+shipped one defines `whole_turn` with those defaults:
+
+```yaml
+version: 1
+policies:
+  whole_turn:
+    kind: whole_turn
+    ceiling: 0.8             # of the prompt budget (window - max_tokens)
+    recall_page_limit: 80
+    min_similarity: 0.52
+    keyword_weight: 1.0
+    rerank_min_score: 0.3
+trace:
+  enabled: false             # true writes one JSONL event per rebuild
+  path: runtime/context-trace
+eval:
+  policies: [whole_turn]     # defaults for python -m slife2.lab.replay
+  ceiling_sweep: []
+  out: runtime/eval-report.json
+```
+
+The shipped `slife2.yaml`, `context.yaml` and `machine.yaml` are annotated in
+place and are the reference for every key.
+
+### Context lab
+
+`context.yaml` is also where context experiments are configured; nothing runs
+unless you turn it on. With `trace.enabled: true`, the context plugin writes one
+JSONL event per rebuild under the trace path — policy name and kind, the
+decision, the ranked candidates with similarity and rerank scores, per-turn
+costs, the budget arithmetic, the selection and the rendered estimate — outside
+`turns.db`. `python -m slife2.lab.replay --home <data> [--policy NAME ...]
+[--ceiling F ...]` replays those events offline through the named definitions
+and ceiling settings and writes the metrics report named by `eval.out`:
+decision counts, the turn-corpus profile and composition, and per-policy
+overflow, token, turn, over-budget, headroom and match counts. The shipped
+`context.yaml` leaves tracing off.
 
 ### Editing the configuration
 
@@ -670,7 +714,8 @@ and which to recall from the log (`keep`/`recall`), then runs the turn on those
 selections plus the turn itself. The model can call `_context_rebuild` itself.
 The budget is the prompt budget (the window minus `max_tokens`); the kept turns
 are the conversation's in-hand context and run as chosen, and the recall may
-spend what they leave below `context.ceiling` — when they already use it, no
+spend what they leave below the selected policy's `ceiling` (`context.yaml`,
+selected by `context.policy` in `slife2.yaml`) — when they already use it, no
 recall runs and the report says so.
 
 A turn over `agent.compact_at` (default 0.9) of that budget hides what it no
@@ -1178,6 +1223,7 @@ directory (a **home**) contains:
 ```text
 <data>/
   slife2.yaml                  configuration; required
+  context.yaml                 context policy definitions; required
   AGENTS.md                    the model's guide to its tools; required
   skills/                      <name>/SKILL.md playbooks
   jobs/                        <name>.py code-defined tools

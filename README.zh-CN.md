@@ -97,7 +97,7 @@ powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.c
 
 已经打开的 shell 会保留它启动时的 `PATH`；安装器最后几行会打印需要执行的 `source` 行，或者请打开一个新终端。
 
-只有当机器上没有 Python 3.13 时才会安装它；`uv python upgrade 3.13` 可将其升级到更新的补丁版本。安装器会把随附的 `skills/` 和 `jobs/` 放入数据目录，**覆盖同名文件**；你用其他名字添加的 skill 或 job 不受影响。`AGENTS.md` 同样会被覆盖——它是系统给模型的工具指南，不是供你编辑的文件。`slife2.yaml` 随版本更新：随附版本有变化时，你原来的文件会被更名为 `slife2-deprecated.yaml`，随附版本成为新的 `slife2.yaml`。安装器要安装什么，读取的是**随附**的 `slife2.yaml` 和 `machine.yaml`，绝不是你 home 里的文件：升级不依赖你的修改。机器级配置文件也随版本更新：随附版本有变化时，你原来的文件会被更名为 `machine-deprecated.yaml`，随附版本就位。
+只有当机器上没有 Python 3.13 时才会安装它；`uv python upgrade 3.13` 可将其升级到更新的补丁版本。安装器会把随附的 `skills/` 和 `jobs/` 放入数据目录，**覆盖同名文件**；你用其他名字添加的 skill 或 job 不受影响。`AGENTS.md` 同样会被覆盖——它是系统给模型的工具指南，不是供你编辑的文件。`slife2.yaml` 和 `context.yaml` 随版本更新：随附版本有变化时，你原来的文件会被更名为 `slife2-deprecated.yaml` 或 `context-deprecated.yaml`，随附版本就位。安装器要安装什么，读取的是**随附**的 `slife2.yaml`（连同其 `context.yaml`）和 `machine.yaml`，绝不是你 home 里的文件：升级不依赖你的修改。机器级配置文件也随版本更新：随附版本有变化时，你原来的文件会被更名为 `machine-deprecated.yaml`，随附版本就位。
 
 从源码检出目录运行时，就在那里运行安装器：
 
@@ -144,7 +144,7 @@ uv run credstore set DEEPSEEK_API_KEY
 export DEEPSEEK_API_KEY=...
 ```
 
-`slife2.yaml` 是必需的——没有内置配置。安装器把随附文件放入新的 home；源码检出使用代码旁的 `slife2.yaml`。`AGENTS.md` 同样必需；它由安装器写入，重装会替换它。机器级文件 `machine.yaml` 由安装器播种到默认 home 旁（`~/.slife2/machine.yaml`），并随版本更新：旧的保留为 `machine-deprecated.yaml`。
+`slife2.yaml` 和它旁边的 `context.yaml` 是必需的——没有内置配置。安装器把这两个随附文件放入新的 home；源码检出使用代码旁的 `slife2.yaml` 和 `context.yaml`。`AGENTS.md` 同样必需；它由安装器写入，重装会替换它。机器级文件 `machine.yaml` 由安装器播种到默认 home 旁（`~/.slife2/machine.yaml`），并随版本更新：旧的保留为 `machine-deprecated.yaml`。
 
 ### Docker
 
@@ -356,9 +356,11 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 文件是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录；文件无法加载时，启动会停止，并指出文件与错误。
 
+**与它并列的 `context.yaml`** 定义该 home 可选的上下文 policy：`slife2.yaml` 的 `context.policy` 按名字选中其中一个。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 policy 的参数组成——`ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；选中了不存在的定义会在加载时被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
+
 **一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）。它持有 `servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:`——一台机器一套插件 endpoint、一条隧道、一个 broker，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
-升级带来变化的 `slife2.yaml` 时，安装器会把旧的更名为 `slife2-deprecated.yaml`，并装入随附的版本。slife2 只读 `slife2.yaml`。`machine.yaml` 与 `slife2.yaml` 一样随版本更新：旧文件更名为 `machine-deprecated.yaml`，随附版本就位。
+升级带来变化的 `slife2.yaml` 时，安装器会把旧的更名为 `slife2-deprecated.yaml`，并装入随附的版本；`context.yaml` 遵循同一规则，被替换的文件保留为 `context-deprecated.yaml`。`machine.yaml` 与 `slife2.yaml` 一样随版本更新：旧文件更名为 `machine-deprecated.yaml`，随附版本就位。
 
 `AGENTS.md` 与配置并列，同样必需。它是模型对其工具的指南，包含在每个对话开头的 system prompt 中。它是系统的交付物，不是供人编辑的文件：重装会替换它，也不存在 `AGENTS-default.md`。你自己要追加的 prompt 内容，应放在 `agent.system_prompt` 点名的模板中。
 
@@ -376,7 +378,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `cli:` | 机器上已经安装的命令。 |
 | `skills:` | `skills/` 下 playbook 的环境。 |
 | `agent:` | 迭代上限和 system-prompt 模板。 |
-| `context:` | 上下文决策的限额。 |
+| `context:` | 选择该 home 运行的上下文 policy（`policy: <名字>`），定义在 `context.yaml` 中。 |
 | `tui:` | 窗口的显示模式（`display: classic` 或 `live`）。 |
 | `agent-task:` | `max_running`，每个 agent 的后台任务数。 |
 | `subagent:` | `max_running` 和本地 subagent 网络的 `org`；broker 和 provider 属于机器配置。 |
@@ -408,11 +410,7 @@ tui:
   display: classic           # classic | live（Ctrl+L 切换并保存）
 
 context:
-  ceiling: 0.8               # of the same budget
-  recall_page_limit: 80
-  min_similarity: 0.52
-  keyword_weight: 1.0
-  rerank_min_score: 0.3
+  policy: whole_turn         # a definition in context.yaml
 
 mcp:
   serper:
@@ -434,7 +432,32 @@ cli:
     install: uv pip install yt-dlp
 ```
 
-随附的 `slife2.yaml` 和 `machine.yaml` 就地带有注解，是每个 key 的参考。
+`context.yaml` 保存 policy 定义，每个定义一个名字；随附版本定义了带上述默认值的 `whole_turn`：
+
+```yaml
+version: 1
+policies:
+  whole_turn:
+    kind: whole_turn
+    ceiling: 0.8             # of the prompt budget (window - max_tokens)
+    recall_page_limit: 80
+    min_similarity: 0.52
+    keyword_weight: 1.0
+    rerank_min_score: 0.3
+trace:
+  enabled: false             # true 时每次 rebuild 写一条 JSONL 事件
+  path: runtime/context-trace
+eval:
+  policies: [whole_turn]     # python -m slife2.lab.replay 的默认值
+  ceiling_sweep: []
+  out: runtime/eval-report.json
+```
+
+随附的 `slife2.yaml`、`context.yaml` 和 `machine.yaml` 就地带有注解，是每个 key 的参考。
+
+### 上下文实验室
+
+`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——policy 名与 kind、决策、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `turns.db`。`python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]` 会离线把这些事件按具名定义和 ceiling 设置重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成，以及每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数。随附的 `context.yaml` 默认关闭 trace。
 
 ### 编辑配置
 
@@ -457,7 +480,7 @@ cli:
 
 ### 对话与记忆
 
-对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；keep 保留的轮次是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在 `context.ceiling` 之下的余量——被保留的轮次已占满预算时不做 recall，报告里会说明。
+对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；keep 保留的轮次是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在选中 policy 的 `ceiling`（定义在 `context.yaml`，由 `slife2.yaml` 的 `context.policy` 选中）之下的余量——被保留的轮次已占满预算时不做 recall，报告里会说明。
 
 一轮超过该预算的 `agent.compact_at`（默认 0.9）时，会用 `_context_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 
@@ -734,6 +757,7 @@ subagent:
 ```text
 <data>/
   slife2.yaml                  configuration; required
+  context.yaml                 context policy definitions; required
   AGENTS.md                    the model's guide to its tools; required
   skills/                      <name>/SKILL.md playbooks
   jobs/                        <name>.py code-defined tools
