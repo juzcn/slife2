@@ -83,6 +83,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
@@ -92,6 +93,7 @@ from typing import Any, Protocol
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 
+from slife2 import __version__
 from slife2.clients.embedder import EmbedderConnection
 from slife2.helpers.clock import now
 from slife2.helpers.threads import off_loop
@@ -620,6 +622,10 @@ class RecallStage:
     costs: dict[int, int] = field(default_factory=dict)
     base_cost: int = 0
     budget: int = 0
+    #: The embedding model's identity, when the recall opened one.
+    embedder: str = ""
+    #: The cross-encoder model the endpoint serves, or `""`.
+    rerank_model: str = ""
 
 
 def build_server(
@@ -1800,7 +1806,9 @@ def build_server(
             """What every rebuild event carries, traced or not."""
             return {
                 "v": TRACE_VERSION,
+                "id": uuid.uuid4().hex,
                 "at": now(),
+                "slife2_version": __version__,
                 "agent": agent,
                 "subagent": subagent,
                 "model": model,
@@ -1858,6 +1866,8 @@ def build_server(
                 "status": stage_now.status,
                 "question": stage_now.question,
                 "ask": stage_now.ask,
+                "embedder": stage_now.embedder,
+                "rerank_model": stage_now.rerank_model,
                 "ranked": [[int(tid), sim] for tid, sim in stage_now.ranked],
                 "gated": [int(tid) for tid in stage_now.gated],
                 "reranked": [[int(tid), score] for tid, score in stage_now.scored],
@@ -2257,6 +2267,12 @@ def build_server(
         settings = policy.settings
         connection = embedding_for()
         asker = await connection.get() if question else None
+        if asker is not None:
+            stage = replace(
+                stage,
+                embedder=str(getattr(asker, "identity", "") or ""),
+                rerank_model=str(getattr(asker, "rerank_model", "") or ""),
+            )
 
         # The settings are the caller's home's, like the prompt budget: this
         # daemon serves every home, and `context:` is a section of the caller's

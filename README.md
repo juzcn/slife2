@@ -657,7 +657,7 @@ trace:
   enabled: false             # true writes one JSONL event per rebuild
   path: runtime/context-trace
 eval:
-  policies: [whole_turn]     # defaults for python -m slife2.lab.replay
+  policies: [whole_turn]     # defaults for slife2.lab.replay and the eval lane
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
@@ -669,15 +669,41 @@ place and are the reference for every key.
 
 `context.yaml` is also where context experiments are configured; nothing runs
 unless you turn it on. With `trace.enabled: true`, the context plugin writes one
-JSONL event per rebuild under the trace path — policy name and kind, the
-decision, the ranked candidates with similarity and rerank scores, per-turn
-costs, the budget arithmetic, the selection and the rendered estimate — outside
-`turns.db`. `python -m slife2.lab.replay --home <data> [--policy NAME ...]
-[--ceiling F ...]` replays those events offline through the named definitions
-and ceiling settings and writes the metrics report named by `eval.out`:
-decision counts, the turn-corpus profile and composition, and per-policy
-overflow, token, turn, over-budget, headroom and match counts. The shipped
-`context.yaml` leaves tracing off.
+JSONL event per rebuild under the trace path — event id, slife2 version, policy
+name and kind, the decision, embedding and reranker model facts, ranked
+candidates with similarity and rerank scores, per-turn costs, budget
+arithmetic, selection and rendered estimate — outside `turns.db`.
+
+`python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
+[--labels FILE]` replays those events offline through the named definitions —
+ceiling, `min_similarity`, `rerank_min_score`, cost, fit and render — and writes
+the report named by `eval.out`: decision counts, the turn-corpus profile and
+composition, per-policy overflow, token, turn, over-budget, headroom and match
+counts with bootstrap intervals, and paired comparisons across policies.
+`keyword_weight` and `recall_page_limit` come from the recorded retrieval and a
+definition that changes them is flagged. `--labels` adds relevance-labeled
+recall metrics, `--csv` and `--outcomes` export summary and per-event tables.
+
+`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...]
+[--repeat N]` runs the eval lane: every case goes through the real turn
+pipeline under each named policy, with recorded model calls, rebuild traces and
+per-policy success, context recall and cost metrics. A case file is YAML:
+
+```yaml
+version: 1
+cases:
+  - id: recall-the-code
+    history:
+      - user: "the code is 4417"
+        assistant: "noted"
+    context: []              # omitted keeps every history turn in hand
+    turns: ["what was the code?"]
+    expect:
+      contains: ["4417"]
+    relevant: [1]            # history turns the context should hold
+```
+
+The shipped `context.yaml` leaves tracing off.
 
 ### Editing the configuration
 

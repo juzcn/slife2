@@ -448,7 +448,7 @@ trace:
   enabled: false             # true 时每次 rebuild 写一条 JSONL 事件
   path: runtime/context-trace
 eval:
-  policies: [whole_turn]     # python -m slife2.lab.replay 的默认值
+  policies: [whole_turn]     # slife2.lab.replay 与 eval lane 的默认值
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
@@ -457,7 +457,27 @@ eval:
 
 ### 上下文实验室
 
-`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——policy 名与 kind、决策、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `turns.db`。`python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]` 会离线把这些事件按具名定义和 ceiling 设置重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成，以及每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数。随附的 `context.yaml` 默认关闭 trace。
+`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife2 版本、policy 名与 kind、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `turns.db`。
+
+`python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render）重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
+
+`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N]` 运行 eval lane：每个 case 在真实 turn 流水线上按每个具名 policy 执行，记录模型调用与 rebuild trace，并给出每个 policy 的成功率、上下文 recall 与成本指标。case 文件是 YAML：
+
+```yaml
+version: 1
+cases:
+  - id: recall-the-code
+    history:
+      - user: "the code is 4417"
+        assistant: "noted"
+    context: []              # 省略则全部 history turn 都在手边
+    turns: ["what was the code?"]
+    expect:
+      contains: ["4417"]
+    relevant: [1]            # 期望上下文包含的 history turn
+```
+
+随附的 `context.yaml` 默认关闭 trace。
 
 ### 编辑配置
 

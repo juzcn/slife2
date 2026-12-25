@@ -27,9 +27,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   rendered estimate, policy name and kind); `python -m slife2.lab.replay`
   replays recorded events through the named definitions and ceiling sweeps and
   writes a metrics report. Trace is off in the shipped file.
+- The eval lane (`slife2.lab.cases`, `slife2.lab.eval`): a YAML case format
+  with optional stored history, starting live context, task turns, a
+  deterministic `expect` check and `relevant` history turns; `python -m
+  slife2.lab.eval` runs the suite through the real agent/context/toolhub
+  pipeline under each named policy, recording agent model calls through
+  `RecordingBackend` and enabling rebuild traces per run, and reports per-run
+  and per-policy success, context recall and cost (tokens, iterations, context
+  size, rebuilds, wall time) plus paired comparisons and CSV exports. The CLI
+  brings the machine's servers up unless `--no-start` is given.
+- Relevance labels (`slife2.lab.labels`): a JSONL file maps an event id (or
+  `database@at`) to the relevant turn ids; `slife2.lab.replay --labels` scores
+  the recorded funnel stages (Recall@k, MRR, nDCG@k) and every replayed policy
+  (context recall, precision, hit rate) and names unmatched label keys.
+- Bootstrap intervals and paired comparisons in both reports
+  (`slife2.lab.analysis`): `--confidence`, `--resamples`, `--seed`; continuous
+  differences use a percentile bootstrap interval and a sign-flip permutation
+  test, binary ones an exact McNemar test. Replay also writes `--csv` summary
+  and `--outcomes` per-event tables.
+- Reproducibility provenance: trace events carry an `id`, `slife2_version` and
+  the recall's `embedder`/`rerank_model` facts; the replay report (version 2)
+  records policy definitions/settings, trace digests and statistics settings.
 
 ### Changed
 
+- Context replay reapplies the policy's score floors (`min_similarity`,
+  `rerank_min_score`) from the recorded funnel instead of reusing the recorded
+  order, and recomputes candidates it admits; `keyword_weight` and
+  `recall_page_limit` shaped the live retrieval and are inherited from the
+  event, with a definition that changes them flagged in `inherited_differences`.
+  An event recorded under `no_headroom` (no candidate pool) replayed under a
+  larger ceiling is counted as `pool_missing` rather than read as an empty
+  recall.
 - `slife2.yaml`'s `context:` section now reads only `policy`; the five context
   parameters moved into the selected policy definition in `context.yaml`, and
   the old keys are refused at load.
@@ -83,6 +112,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and SSE ceiling.
 
 ### Fixed
+
+- Context replay on a home that never enabled tracing reports zero events
+  instead of failing to open the missing `runtime/context-trace` path as a file;
+  an explicit missing `--trace` and a `--ceiling` outside `(0, 1]` are clean CLI
+  refusals. A replay now mirrors the live recall when its budget is non-positive
+  (`headroom: none`, no candidates over budget), refuses a damaged turn body,
+  and counts overflow/utilization only over events with a prompt window.
+- `context.yaml`'s omitted `eval.policies` defaults to the defined policy names
+  (sorted), so a home whose only definition is not named `whole_turn` loads
+  without writing an `eval:` section.
 
 - MCP protocol compliance in the shared plugin layer: tool errors keep their
   kind through masking — `-32021` MissingRequiredClientCapability stays a

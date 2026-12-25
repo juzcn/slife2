@@ -27,7 +27,7 @@ copy) and `eval:` (defaults for `python -m slife2.lab.replay`).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -86,7 +86,9 @@ class TraceSettings:
 class EvalSettings:
     """What `python -m slife2.lab.replay` compares by default for this home."""
 
-    #: Policy definition names to replay each event through.
+    #: Policy definition names to replay each event through.  Left out of the
+    #: file, load uses `whole_turn` when defined, otherwise every defined name;
+    #: an explicit list is validated against the definitions.
     policies: tuple[str, ...] = ("whole_turn",)
     #: Ceiling fractions to sweep in addition to the recorded one; empty means
     #: only the recorded settings are replayed.
@@ -260,7 +262,17 @@ def _layout(
         )
     policies = _policies(raw.get("policies"))
     trace = parse_section(raw.get("trace"), "trace", TraceSettings(), _TRACE_FIELDS)
-    settings = parse_section(raw.get("eval"), "eval", EvalSettings(), _EVAL_FIELDS)
+    raw_eval = raw.get("eval")
+    settings = parse_section(raw_eval, "eval", EvalSettings(), _EVAL_FIELDS)
+    # **An absent `eval.policies` follows the definitions when whole_turn is
+    # not one of them.**  The default stays `whole_turn` when the home defines
+    # it; a home that names its definitions otherwise must load without writing
+    # an `eval:` section it never asked for.
+    if not (isinstance(raw_eval, dict) and "policies" in raw_eval):
+        if WHOLE_TURN.name in policies:
+            settings = replace(settings, policies=(WHOLE_TURN.name,))
+        else:
+            settings = replace(settings, policies=tuple(sorted(policies)))
     defined = ", ".join(sorted(policies))
     for name in settings.policies:
         if name not in policies:

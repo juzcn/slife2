@@ -31,6 +31,18 @@ from slife2.libs.store.db import safe_agent_name
 TRACE_VERSION = 1
 
 
+def event_key(event: Mapping[str, Any]) -> str:
+    """The stable name a label refers to one recorded event by.
+
+    New events carry their own `id`; an event written before ids existed is
+    named by its database and timestamp, the two fields it always carried.
+    """
+    found = event.get("id")
+    if isinstance(found, str) and found:
+        return found
+    return f"{event.get('database') or ''}@{event.get('at') or ''}"
+
+
 def trace_file(root: Path, agent: str, subagent: str = "") -> Path:
     """One conversation's trace file under *root*."""
     name = safe_agent_name(agent)
@@ -52,10 +64,17 @@ def write_event(
 
 
 def trace_files(path: Path) -> list[Path]:
-    """The trace file(s) *path* names: itself, or every `*.jsonl` under a directory."""
+    """The trace file(s) *path* names: itself, or every `*.jsonl` under a directory.
+
+    A path that does not exist names no file: a home that never enabled tracing
+    has no trace directory, and replay reads that as no recorded events rather
+    than failing to open the directory as a file.
+    """
     if path.is_dir():
         return sorted(path.glob("*.jsonl"))
-    return [path]
+    if path.is_file():
+        return [path]
+    return []
 
 
 def read_events(path: Path) -> list[dict[str, Any]]:

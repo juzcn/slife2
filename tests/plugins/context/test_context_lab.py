@@ -82,6 +82,8 @@ class Screen:
 class RerankingEmbedder(StubEmbedder):
     """Stub embeddings plus a cross-encoder scoring a document by a marker."""
 
+    rerank_model = "stub-rerank"
+
     async def rerank(
         self, query: str, documents: list[str], top_n: int | None = None
     ) -> list[tuple[int, float]] | None:
@@ -231,6 +233,8 @@ async def test_a_traced_rebuild_writes_one_event(isolated_runtime: Path) -> None
     assert len(events) == 1
     event = events[0]
     assert event["v"] == 1
+    assert isinstance(event["id"], str) and event["id"]
+    assert event["slife2_version"]
     assert event["agent"] == "jack"
     assert event["policy"] == "whole_turn"
     assert event["policy_kind"] == "whole_turn"
@@ -242,6 +246,8 @@ async def test_a_traced_rebuild_writes_one_event(isolated_runtime: Path) -> None
     recall = event["recall"]
     assert recall["status"] == "asked"
     assert recall["question"] is True
+    assert recall["embedder"] == "stub:one"
+    assert recall["rerank_model"] == ""
     assert recall["order"] == [2]
     assert recall["kept"] == [2]
     assert recall["costs"]["2"] > 0
@@ -396,6 +402,8 @@ async def test_the_reranker_scores_are_recorded(isolated_runtime: Path) -> None:
         await _rebuild(client)
     recall = _trace_events(isolated_runtime)[0]["recall"]
     assert recall["rerank"] == ""
+    assert recall["embedder"] == "stub:one"
+    assert recall["rerank_model"] == "stub-rerank"
     assert dict(recall["reranked"]) == {2: 0.1, 3: 1.0}
     assert set(recall["gated"]) == {2, 3}
     assert recall["order"] == [3]

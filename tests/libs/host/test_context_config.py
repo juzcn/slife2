@@ -74,6 +74,22 @@ def test_the_defaults_are_trace_off_and_one_whole_turn(tmp_path: Path) -> None:
     assert loaded.eval.ceiling_sweep == ()
 
 
+def test_an_absent_eval_follows_the_defined_policy_names(tmp_path: Path) -> None:
+    """A home naming its only definition something else loads without `eval:`.
+
+    `eval:` is inert unless written; an omitted `eval.policies` falls back to
+    the defined names, not a literal `whole_turn` a renamed policy cannot carry.
+    """
+    path = tmp_path / CONTEXT_CONFIG_NAME
+    path.write_text(
+        "policies:\n  tight:\n    kind: whole_turn\n    ceiling: 0.6\n",
+        encoding="utf-8",
+    )
+    loaded = load_context_config(path)
+    assert loaded.eval.policies == ("tight",)
+    assert loaded.policy_named("tight").settings.ceiling == 0.6
+
+
 def test_a_missing_file_names_the_path(tmp_path: Path) -> None:
     path = tmp_path / CONTEXT_CONFIG_NAME
     with pytest.raises(ContextConfigError, match="no context.yaml") as caught:

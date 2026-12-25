@@ -1373,6 +1373,14 @@ different names (for example `whole_turn_tight` with a lower ceiling) gives two
 selectable, comparable policies — an experiment is a definition and a one-line
 selection, not a code change. `whole_turn` is the shipped definition and the
 behaviour the rules above describe; a new kind is registered in `POLICY_KINDS`.
+Offline replay (`slife2.lab.replay`) recomputes the definition's mechanical
+half — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and render —
+from the recorded funnel; `keyword_weight` and `recall_page_limit` shaped the
+live retrieval, so they are inherited from the recorded event and a definition
+that changes them is flagged in its row rather than silently presented as
+replayed. An event recorded under `no_headroom` has no candidate pool, so a
+larger ceiling is reported as `pool_missing` rather than read as an empty
+recall.
 
 **One budget, and it is the ceiling's.** The kept turns are the conversation's
 in-hand context and stand as the decision chose them — the harness never cuts
@@ -3490,17 +3498,46 @@ rather than a separate mode. `context.yaml` holds the policy definitions
 
 - `trace:` — off in the shipped file (`enabled: false`). `enabled: true` writes
   one JSONL event per rebuild under `trace.path` (default
-  `runtime/context-trace/`), outside `turns.db`: the policy name and kind, the
-  decision, the ranked candidates with similarity and rerank scores, per-turn
-  costs, the budget arithmetic, the selection, the rendered estimate.
-- `eval:` — defaults for `python -m slife2.lab.replay`: `policies`,
-  `ceiling_sweep`, `out`. Replay loads the home's `context.yaml`, reads its
-  trace, re-runs each event's recorded decision and candidate pool through the
-  named definitions and ceiling settings, and writes the metrics report —
-  decision counts, the turn-corpus profile and composition, and per-policy
-  overflow, token, turn, over-budget, headroom and match counts.
+  `runtime/context-trace/`), outside `turns.db`: an event id, the slife2
+  version, the policy name and kind, the decision, the embedding and reranker
+  model facts, the ranked candidates with similarity and rerank scores,
+  per-turn costs, the budget arithmetic, the selection, the rendered estimate.
+- `eval:` — defaults for `python -m slife2.lab.replay` and the eval lane's
+  default policy list: `policies`, `ceiling_sweep`, `out`. Replay loads the
+  home's `context.yaml`, reads its trace, re-runs each event's recorded
+  decision and candidate funnel through the named definitions, score floors
+  and ceiling settings, and writes the metrics report — decision counts, the
+  turn-corpus profile and composition, and per-policy overflow, token, turn,
+  over-budget, headroom, match and interval counts. Replay never re-runs the
+  decision model, the retrieval or the screen: they are inputs.
 
-Replay never re-runs the decision model or the screen: they are inputs.
+**The eval lane** (`slife2.lab.cases`, `slife2.lab.eval`) runs a case suite
+through the real turn pipeline — agent server, context plugin, tool hub — under
+each named policy definition, with an isolated conversation per case and
+repeat. A case names an optional stored history, the starting live context
+(`context`: omitted keeps every history turn; `[]` leaves the history archived
+for recall), the task turns, a deterministic `expect` check over the final
+answer, and optional `relevant` history turn ids. The runner records every
+agent model call through `RecordingBackend`, enables the rebuild trace under a
+run-specific directory, and writes a JSON matrix with per-run rows and per
+policy aggregates for success, context recall and cost (measured token usage,
+iterations, context size, rebuilds, wall time), plus paired comparisons. Cost is
+the turn loop's measured usage as §5.3 records it; the context decision and
+screen calls are logged under their own kinds and are not in a turn's usage.
+An errored run is an error row and counts as not successful.
+Single-turn cases with `relevant` turns also write a labels file for replay.
+The CLI brings the machine's servers up through the launcher unless
+`--no-start` is given.
+
+**Labels, statistics and exports.** `slife2.lab.labels` reads a JSONL relevance
+file (`{"event": "<event id or database@at>", "relevant": [turn ids]}`); replay
+scores the recorded funnel stages and every replayed policy's selection
+(context recall, precision, hit rate, Recall@k, MRR, nDCG@k) against it and
+names unmatched label keys. Both reports carry bootstrap intervals and paired
+tests over their rows (`slife2.lab.analysis`), record provenance (slife2
+version, policy definitions, trace digests, cases digest, seed and resampling
+settings), and export summary and per-event CSVs (`--csv`, `--outcomes` or
+`--rows`).
 
 ## 14. Open issues and deferred capabilities
 
@@ -3570,7 +3607,6 @@ existing capabilities that can be merged or removed.
 | Branch from a turn | Start a new conversation from any stored turn id, leaving the original intact. | Checkpoints are the standard undo an agent user expects; exploration and retry become possible without resetting the conversation. |
 | Threads under one agent | More than one conversation per agent identity, each with its own live context and turn log, named and resumable. | Today an agent name owns one permanent conversation because the conversation key is `(home, agent, subagent)` with no thread component (§3.2, §8.1): two subjects share one history, a new subject relies on `_context_rebuild` to clear the live context (§5.5), and an isolated task needs a subagent. Threads change the key every server uses, so they are a deliberate revision of the one-conversation-per-agent design rather than a tool addition. |
 | Workspace checkpoints | A per-conversation working directory and a snapshot taken at a turn boundary or before a mutating call, with a restore that reports what it changed. | File writes are delegated to external MCP servers and leave no undo trail; branch-from-turn restores the conversation, not the files it edited, so a wrong edit cannot be rolled back with the agent's own tools. |
-| An eval lane | A case format, a recording backend over the real turn pipeline, a replay mode for mechanics, and a live matrix over named context policies with success, recall and cost metrics. | A stub model cannot catch a regression in what a real model chooses, so a prompt or tool-surface change is read rather than measured today. Replay is the cheap gate for the harness; only the live mode measures the change. |
 | A structured final answer | A per-turn response schema the final answer is validated against, with the validated object returned to a caller such as `probe` or a job instead of prose. | Only the internal decision calls force a tool choice (§5.3); an ordinary turn is always free prose (§5.1), so a caller that needs a machine-readable result parses text or writes a job that asks the model for JSON itself. |
 | MCP beyond tools | Resources, prompts and structured content: list and read a server's resources, surface its prompts, and read a structured result as data; tool annotations feed permission and display classification. | The gateway reads only a call's content blocks and flattens non-text ones to a description; it carries no resource, prompt or annotation surface, so a server's non-tool capabilities are invisible and neither the window nor a permission policy can tell a search tool from a delete tool. |
 

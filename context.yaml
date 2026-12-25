@@ -32,7 +32,7 @@ trace:
   enabled: false
   path: runtime/context-trace
 
-# Defaults for `python -m slife2.lab.replay`.
+# Defaults for `python -m slife2.lab.replay` and the eval lane's policy list.
 eval:
   policies: [whole_turn]
   ceiling_sweep: []
