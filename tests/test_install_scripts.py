@@ -1312,8 +1312,8 @@ def test_both_installers_name_a_terminal_that_predates_them() -> None:
 CONTEXT_YAML = """\
 version: 1
 policies:
-  whole_turn:
-    kind: whole_turn
+  dual_granularity:
+    kind: dual_granularity
 """
 
 

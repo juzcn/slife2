@@ -136,7 +136,6 @@ from slife2.libs.host.section import (
     read_int,
     read_list,
     read_mapping,
-    read_number,
     read_scalar,
     read_section,
     read_switch,
@@ -166,7 +165,7 @@ def _default_context_config() -> ContextConfig:
     """The in-memory `context.yaml` base for a config that names no file.
 
     `default_config()` carries it so a test that injects a `Config` has a
-    working `whole_turn` definition without writing a home; `load` always
+    working `dual_granularity` definition without writing a home; `load` always
     replaces it with the home's file.  Lazy import because the policy seam
     reaches back to this module.
     """
@@ -1428,16 +1427,6 @@ class AgentSettings:
     #: bound nobody chose.  `AgentLoop` reads the same rule off the number it is
     #: handed, so "is there a cap" is decided in exactly one place.
     max_iterations: int = 0
-    #: The fraction of the **prompt budget** (`ModelSettings.prompt_window` —
-    #: the window minus the completion the request asks for) at which a turn
-    #: compacts its own live context, or **0 for a manual-only
-    #: `_context_compact`**.  Read by the agent server when the conversation
-    #: starts — the same moment as `max_iterations` — which is why it is here
-    #: rather than in `context:`: the section a key lives in is the plugin that
-    #: reads it, and `context:`'s numbers are the context plugin's.  The budget
-    #: is the conversation's own, resolved when it started, so a `model_switch`
-    #: moves both together.
-    compact_at: float = 0.9
     #: A Jinja2 template for the system prompt — an absolute path by the time
     #: this is built, or "" for the one the distribution ships.  A template
     #: rather than a string because the prompt has a hole in it where the agent
@@ -1565,7 +1554,7 @@ class ContextSelection:
     """
 
     #: The name of a policy defined in `context.yaml` beside `slife2.yaml`.
-    policy: str = "whole_turn"
+    policy: str = "dual_granularity"
 
 
 @dataclass(frozen=True)
@@ -2478,7 +2467,8 @@ class Config:
     #: The home's parsed `context.yaml`: its policy definitions, trace and
     #: replay defaults (`slife2.libs.host.context_config`).  `load` requires
     #: the file and checks `context.policy` against these definitions;
-    #: `default_config()` carries an in-memory `whole_turn` for injected tests.
+    #: `default_config()` carries an in-memory `dual_granularity` for injected
+    #: tests.
     context_config: ContextConfig = field(default_factory=_default_context_config)
 
     @property
@@ -3794,11 +3784,13 @@ def _assemble(
 
 
 def _agent_fields(config_dir: Path | None) -> tuple[Field, ...]:
-    """The `agent:` section's three keys.
+    """The `agent:` section's two keys.
 
     A function rather than a tuple because `system_prompt` is a path resolved
     against the file that named it.  `server` is not a key here: it comes from
-    `servers:`, where every process's address lives.
+    `servers:`, where every process's address lives.  The context compaction
+    threshold is not here either: it is `compact_at` in the selected policy's
+    definition in `context.yaml`, beside the rest of the policy.
     """
     return (
         Field(
@@ -3808,14 +3800,6 @@ def _agent_fields(config_dir: Path | None) -> tuple[Field, ...]:
                 lambda count: count >= 0,
                 "{value} is not an iteration count — leave the key out or "
                 "write 0 for no cap",
-            ),
-        ),
-        Field(
-            "compact_at",
-            read_number,
-            check=bound(
-                lambda fraction: 0 <= fraction <= 1,
-                "{value} is not a window fraction (0 <= compact_at <= 1)",
             ),
         ),
         Field(

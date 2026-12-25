@@ -4,11 +4,14 @@
 conversation histories, success checks and relevant turns.  This module runs the
 whole suite under each named context policy from the home's `context.yaml`,
 through the real agent server, the real context plugin and the real tool hub —
-so the decision model's keep/recall, the recall funnel, the screen and the
-tools are the ones production runs.  Only the two external edges may be
+so the decision model's keep/recall, the recall funnel, the screen, the live
+selector's compaction and the tools are the ones production runs.  Each
+condition runs the selected policy's whole dual-granularity contract — its
+rebuild arithmetic and its `compact_at` compaction threshold — and the report's
+provenance records the kind and settings.  Only the two external edges may be
 substituted: an injectable embedding model, decision/screen seams and the
 agent's model backend are for tests; the CLI opens the configured model and
-embeddings servers exactly as a live turn does.
+embeddings server exactly as a live turn does.
 
 **Three metrics, one row per run.**
 

@@ -125,16 +125,18 @@ def _exchange(question: str, answer: str) -> list[dict]:
 
 
 def _policy_settings(config, **changes):
-    """*config* with its `whole_turn` definition's parameters replaced.
+    """*config* with its `dual_granularity` definition's parameters replaced.
 
     The parameters belong to the policy definition in `context.yaml`, not to
     `slife2.yaml`; a test that varies one replaces the definition's settings.
     """
-    current = config.context_config.policy_named("whole_turn")
+    current = config.context_config.policy_named("dual_granularity")
     policy = replace(current, settings=replace(current.settings, **changes))
     return replace(
         config,
-        context_config=replace(config.context_config, policies={"whole_turn": policy}),
+        context_config=replace(
+            config.context_config, policies={"dual_granularity": policy}
+        ),
     )
 
 

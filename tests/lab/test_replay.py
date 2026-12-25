@@ -27,21 +27,22 @@ SYSTEM = {"role": "system", "content": "You are jack."}
 LAB_CONFIG = """\
 version: 1
 policies:
-  whole_turn:
-    kind: whole_turn
+  dual_granularity:
+    kind: dual_granularity
     ceiling: 0.8
     recall_page_limit: 80
     min_similarity: 0.52
     keyword_weight: 1.0
     rerank_min_score: 0.3
-  whole_turn_tiny:
-    kind: whole_turn
+    compact_at: 0.9
+  dual_granularity_tiny:
+    kind: dual_granularity
     ceiling: 0.0001
 trace:
   enabled: true
   path: runtime/context-trace
 eval:
-  policies: [whole_turn]
+  policies: [dual_granularity]
   ceiling_sweep: []
   out: runtime/eval-report.json
 """
@@ -161,7 +162,7 @@ async def test_replaying_the_recorded_policy_reproduces_the_selection(
 
     assert len(report["policies"]) == 1
     row = report["policies"][0]
-    assert row["policy"] == "whole_turn"
+    assert row["policy"] == "dual_granularity"
     assert row["ceiling"] == "policy"
     assert row["replayed"] == 1 and row["unreplayable"] == 0
     assert row["matches_recorded"] == 1
@@ -333,11 +334,13 @@ async def test_two_named_definitions_are_compared_by_name(
     home = _home(isolated_runtime)
     await _traced(home)
     report = replay.run(
-        home, policies=["whole_turn", "whole_turn_tiny"], out=tmp_path / "report.json"
+        home,
+        policies=["dual_granularity", "dual_granularity_tiny"],
+        out=tmp_path / "report.json",
     )
     assert [row["policy"] for row in report["policies"]] == [
-        "whole_turn",
-        "whole_turn_tiny",
+        "dual_granularity",
+        "dual_granularity_tiny",
     ]
     assert report["policies"][0]["matches_recorded"] == 1
     assert report["policies"][1]["headroom_none"] == 1
@@ -455,7 +458,7 @@ async def test_the_cli_writes_the_report(
             "--home",
             str(home),
             "--policy",
-            "whole_turn",
+            "dual_granularity",
             "--ceiling",
             "0.8",
             "--out",
@@ -466,7 +469,7 @@ async def test_the_cli_writes_the_report(
     assert out.is_file()
     printed = capsys.readouterr().out
     assert "events=1" in printed
-    assert "policy=whole_turn ceiling=0.8" in printed
+    assert "policy=dual_granularity ceiling=0.8" in printed
     assert "report:" in printed
 
 
@@ -485,26 +488,27 @@ class RerankingEmbedder(StubEmbedder):
 FLOOR_CONFIG = """\
 version: 1
 policies:
-  whole_turn:
-    kind: whole_turn
+  dual_granularity:
+    kind: dual_granularity
     ceiling: 0.8
     recall_page_limit: 80
     min_similarity: 0.52
     keyword_weight: 1.0
     rerank_min_score: 0.3
+    compact_at: 0.9
   low_floor:
-    kind: whole_turn
+    kind: dual_granularity
     ceiling: 0.8
     rerank_min_score: 0.0
   different_weight:
-    kind: whole_turn
+    kind: dual_granularity
     ceiling: 0.8
     keyword_weight: 0.5
 trace:
   enabled: true
   path: runtime/context-trace
 eval:
-  policies: [whole_turn]
+  policies: [dual_granularity]
   ceiling_sweep: []
   out: runtime/eval-report.json
 """
@@ -570,7 +574,9 @@ async def test_replay_reapplies_the_recorded_score_floors(
     store = TurnStore(Path(event["database"]))
     loaded = load_context_config(home / "context.yaml")
 
-    recorded = replay.replay_event(event, store, loaded.policy_named("whole_turn"))
+    recorded = replay.replay_event(
+        event, store, loaded.policy_named("dual_granularity")
+    )
     loosened = replay.replay_event(event, store, loaded.policy_named("low_floor"))
     assert recorded.target == [2] and recorded.matches_recorded
     assert loosened.target == [1, 2, 3]
@@ -578,20 +584,20 @@ async def test_replay_reapplies_the_recorded_score_floors(
 
     report = replay.run(
         home,
-        policies=["whole_turn", "low_floor", "different_weight"],
+        policies=["dual_granularity", "low_floor", "different_weight"],
         out=tmp_path / "report.json",
     )
     rows = {row["policy"]: row for row in report["policies"]}
-    assert rows["whole_turn"]["matches_recorded"] == 1
-    assert rows["whole_turn"]["inherited_differences"] == []
-    assert rows["whole_turn"]["inherited_settings"] == [
+    assert rows["dual_granularity"]["matches_recorded"] == 1
+    assert rows["dual_granularity"]["inherited_differences"] == []
+    assert rows["dual_granularity"]["inherited_settings"] == [
         "keyword_weight",
         "recall_page_limit",
     ]
     assert rows["low_floor"]["matches_recorded"] == 0
     assert rows["different_weight"]["matches_recorded"] == 1
     assert rows["different_weight"]["inherited_differences"] == ["keyword_weight"]
-    assert rows["whole_turn"]["replayed_settings"] == [
+    assert rows["dual_granularity"]["replayed_settings"] == [
         "ceiling",
         "min_similarity",
         "rerank_min_score",
@@ -616,7 +622,7 @@ async def test_labels_score_the_funnel_and_each_policy(
     )
     report = replay.run(
         home,
-        policies=["whole_turn", "low_floor"],
+        policies=["dual_granularity", "low_floor"],
         labels=labels,
         out=tmp_path / "report.json",
     )
@@ -633,13 +639,13 @@ async def test_labels_score_the_funnel_and_each_policy(
     assert recall["selection"]["final_precision"] == 1.0
 
     rows = {row["policy"]: row for row in report["policies"]}
-    assert rows["whole_turn"]["labeled_events"] == 1
-    assert rows["whole_turn"]["context_recall"] == 1.0
-    assert rows["whole_turn"]["context_precision"] == 1.0
-    assert rows["whole_turn"]["hit_rate"] == 1.0
+    assert rows["dual_granularity"]["labeled_events"] == 1
+    assert rows["dual_granularity"]["context_recall"] == 1.0
+    assert rows["dual_granularity"]["context_precision"] == 1.0
+    assert rows["dual_granularity"]["hit_rate"] == 1.0
     assert rows["low_floor"]["context_recall"] == 1.0
     assert rows["low_floor"]["context_precision"] == 0.3333
-    assert "context_recall" in rows["whole_turn"]["intervals"]
+    assert "context_recall" in rows["dual_granularity"]["intervals"]
     comparison = report["comparisons"][0]
     assert comparison["context_recall"]["events"] == 1
     assert comparison["context_recall"]["mean_diff"] == 0.0
@@ -664,9 +670,9 @@ async def test_a_labels_file_and_csv_exports_are_validated_and_written(
             "--home",
             str(home),
             "--policy",
-            "whole_turn",
+            "dual_granularity",
             "--policy",
-            "whole_turn_tiny",
+            "dual_granularity_tiny",
             "--labels",
             str(labels),
             "--csv",
@@ -725,8 +731,8 @@ async def test_the_report_records_provenance_intervals_and_comparisons(
     provenance = report["provenance"]
     assert provenance["slife2_version"]
     assert provenance["trace_version"] == 1
-    assert provenance["policies"]["whole_turn"]["kind"] == "whole_turn"
-    assert provenance["policies"]["whole_turn"]["settings"]["ceiling"] == 0.8
+    assert provenance["policies"]["dual_granularity"]["kind"] == "dual_granularity"
+    assert provenance["policies"]["dual_granularity"]["settings"]["ceiling"] == 0.8
     assert len(next(iter(provenance["trace_digests"].values()))) == 64
     assert report["statistics"] == {
         "confidence": 0.95,
@@ -751,7 +757,7 @@ async def test_a_no_headroom_event_reports_the_pool_a_higher_ceiling_cannot_inve
     home = _home(isolated_runtime)
     config = replace(
         _config_with_window(1000),
-        context=ContextSelection(policy="whole_turn_tiny"),
+        context=ContextSelection(policy="dual_granularity_tiny"),
         context_config=load_context_config(home / "context.yaml"),
     )
     server = build_server(
@@ -780,13 +786,15 @@ async def test_a_no_headroom_event_reports_the_pool_a_higher_ceiling_cannot_inve
             },
         )
     report = replay.run(
-        home, policies=["whole_turn_tiny", "whole_turn"], out=tmp_path / "r.json"
+        home,
+        policies=["dual_granularity_tiny", "dual_granularity"],
+        out=tmp_path / "r.json",
     )
     rows = {row["policy"]: row for row in report["policies"]}
-    assert rows["whole_turn_tiny"]["headroom_none"] == 1
-    assert rows["whole_turn_tiny"]["pool_missing"] == 0
-    assert rows["whole_turn"]["headroom_none"] == 0
-    assert rows["whole_turn"]["pool_missing"] == 1
-    assert rows["whole_turn"]["matches_recorded"] == 0
-    assert rows["whole_turn"]["recalled"]["n"] == 1
-    assert rows["whole_turn"]["recalled"]["max"] == 0
+    assert rows["dual_granularity_tiny"]["headroom_none"] == 1
+    assert rows["dual_granularity_tiny"]["pool_missing"] == 0
+    assert rows["dual_granularity"]["headroom_none"] == 0
+    assert rows["dual_granularity"]["pool_missing"] == 1
+    assert rows["dual_granularity"]["matches_recorded"] == 0
+    assert rows["dual_granularity"]["recalled"]["n"] == 1
+    assert rows["dual_granularity"]["recalled"]["max"] == 0

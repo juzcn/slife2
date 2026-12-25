@@ -29,21 +29,22 @@ EMBEDDER = StubEmbedder()
 LAB_CONFIG = """\
 version: 1
 policies:
-  whole_turn:
-    kind: whole_turn
+  dual_granularity:
+    kind: dual_granularity
     ceiling: 0.8
     recall_page_limit: 80
     min_similarity: 0.52
     keyword_weight: 1.0
     rerank_min_score: 0.3
-  whole_turn_tiny:
-    kind: whole_turn
+    compact_at: 0.9
+  dual_granularity_tiny:
+    kind: dual_granularity
     ceiling: 0.0001
 trace:
   enabled: false
   path: runtime/context-trace
 eval:
-  policies: [whole_turn]
+  policies: [dual_granularity]
   ceiling_sweep: []
   out: runtime/eval-report.json
 """
@@ -162,7 +163,7 @@ async def test_the_matrix_measures_success_recall_and_cost(
     report = await lab_eval.run(
         home,
         cases_path,
-        policies=["whole_turn", "whole_turn_tiny"],
+        policies=["dual_granularity", "dual_granularity_tiny"],
         config=config,
         embedder=EMBEDDER,
         ask=_decide,
@@ -180,20 +181,27 @@ async def test_the_matrix_measures_success_recall_and_cost(
     assert report["statistics"]["seed"] == 7
     assert report["provenance"]["cases_file"] == str(cases_path)
     assert len(report["provenance"]["cases_digest"]) == 64
+    assert report["provenance"]["policies"]["dual_granularity"]["kind"] == (
+        "dual_granularity"
+    )
+    assert (
+        report["provenance"]["policies"]["dual_granularity"]["settings"]["compact_at"]
+        == 0.9
+    )
     assert [row["policy"] for row in report["aggregates"]] == [
-        "whole_turn",
-        "whole_turn_tiny",
+        "dual_granularity",
+        "dual_granularity_tiny",
     ]
     by_case_policy = {(row["case"], row["policy"]): row for row in report["rows"]}
     assert len(by_case_policy) == 4
-    recall_ok = by_case_policy[("recall-trump", "whole_turn")]
-    recall_none = by_case_policy[("recall-trump", "whole_turn_tiny")]
+    recall_ok = by_case_policy[("recall-trump", "dual_granularity")]
+    recall_none = by_case_policy[("recall-trump", "dual_granularity_tiny")]
     assert recall_ok["status"] == "ok" and recall_ok["success"] is True
     assert recall_ok["context_recall"] == 1.0
     assert recall_none["context_recall"] == 0.0
     assert recall_ok["usage"]["total_tokens"] == 12
     assert recall_ok["iterations"] == 1
-    plain = by_case_policy[("plain", "whole_turn")]
+    plain = by_case_policy[("plain", "dual_granularity")]
     assert plain["success"] is True and plain["context_recall"] is None
 
     whole, tiny = report["aggregates"]
@@ -217,7 +225,7 @@ async def test_the_matrix_measures_success_recall_and_cost(
     assert len(rows_out.read_text(encoding="utf-8").splitlines()) == 5
 
     run_dir = Path(report["provenance"]["run_dir"])
-    recording = Path(report["provenance"]["recordings"]["whole_turn"])
+    recording = Path(report["provenance"]["recordings"]["dual_granularity"])
     calls = [
         json.loads(line) for line in recording.read_text(encoding="utf-8").splitlines()
     ]
@@ -372,7 +380,7 @@ cases:
     report = await lab_eval.run(
         home,
         path,
-        policies=["whole_turn"],
+        policies=["dual_granularity"],
         config=config,
         embedder=EMBEDDER,
         ask=keep_history,

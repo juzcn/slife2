@@ -26,6 +26,7 @@ from slife2.libs.turn.compact import report
 from slife2.libs.turn.compact import view as compact_view
 from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.messages import Message, ToolCall, Usage
+from slife2.libs.turn.policy import DUAL_GRANULARITY
 from slife2.libs.turn.runtime import (
     HelperArguments,
     ModelRef,
@@ -647,7 +648,7 @@ class View:
         self.covered = 0
         self.hidden: set[str] = set()
         self.compact_hold = False
-        self.compact_at = 0.9
+        self.policy = DUAL_GRANULARITY
         self.rebuilt = False
 
 

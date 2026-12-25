@@ -96,13 +96,14 @@ embeddings:
 A_MINIMAL_CONTEXT = """\
 version: 1
 policies:
-  whole_turn:
-    kind: whole_turn
+  dual_granularity:
+    kind: dual_granularity
     ceiling: 0.8
     recall_page_limit: 80
     min_similarity: 0.52
     keyword_weight: 1.0
     rerank_min_score: 0.3
+    compact_at: 0.9
 """
 
 
@@ -876,15 +877,21 @@ def test_context_selects_a_policy_by_name(tmp_path) -> None:
     definition's value ran.  A selection no definition carries is refused with
     the defined names, at load.
     """
-    config = load(write(tmp_path, "context:\n  policy: whole_turn\n"))
-    assert config.context.policy == "whole_turn"
-    assert config.context_policy.name == "whole_turn"
+    config = load(write(tmp_path, "context:\n  policy: dual_granularity\n"))
+    assert config.context.policy == "dual_granularity"
+    assert config.context_policy.name == "dual_granularity"
     assert config.context_policy.settings.ceiling == 0.8
+    assert config.context_policy.settings.compact_at == 0.9
 
     with pytest.raises(ConfigError, match="unknown key"):
         load(write(tmp_path, "context:\n  ceiling: 0.6\n"))
     with pytest.raises(ConfigError, match="not a defined policy"):
         load(write(tmp_path, "context:\n  policy: nope\n"))
+    # The compaction threshold moved into the policy definition beside the
+    # rebuild's parameters; a leftover `agent.compact_at` is refused, not
+    # ignored.
+    with pytest.raises(ConfigError, match="unknown key.*compact_at"):
+        load(write(tmp_path, "agent:\n  compact_at: 0.9\n"))
 
 
 def test_an_embedding_provider_may_name_a_rerank_model(tmp_path) -> None:
@@ -2776,7 +2783,7 @@ def test_a_hand_written_section_refuses_a_key_it_does_not_read(tmp_path) -> None
         "agent-task:\n  max_runnin: 5\n": "max_running",
         "subagent:\n  max_runnin: 5\n": "max_running",
         "peer_agent:\n  brker: {}\n": "broker",
-        "context:\n  polcy: whole_turn\n": "policy",
+        "context:\n  polcy: dual_granularity\n": "policy",
         "tool_load:\n  threshhold: 5\n": "threshold",
         "tool_result:\n  bytse: 32768\n": "bytes",
         "media:\n  provider: {}\n": "providers",

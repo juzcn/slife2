@@ -17,6 +17,7 @@ from typing import Any
 
 from slife2.libs.turn.loop import AgentLoop, TurnResult
 from slife2.libs.turn.messages import Message, Usage
+from slife2.libs.turn.policy import ContextPolicy
 
 
 @dataclass(eq=False)
@@ -223,12 +224,13 @@ class Loop:
     #: `AgentCore.loop_for` runs on every turn, so taking it from the live config
     #: would let an operator's edit change the terms of a turn already in flight.
     max_iterations: int
-    #: The fraction of the **prompt budget** at which this conversation's turns
-    #: compact themselves, or 0 for manual-only.  Read when the conversation
-    #: starts — the same moment and the same reason as `max_iterations`: an
-    #: operator's edit must not change the terms of a conversation already
-    #: running.
-    compact_at: float
+    #: The context policy this conversation started on.  Its compaction half
+    #: renders the live view, decides whether the pass is due (its
+    #: `settings.compact_at`), applies the selection and prices the view left.
+    #: Read when the conversation starts — the same moment and the same reason
+    #: as `max_iterations`: an edit must not change the terms of a conversation
+    #: already running.
+    policy: ContextPolicy
     messages: list[Message]
     lock: asyncio.Lock
     last_used: float
@@ -251,7 +253,8 @@ class Loop:
     #: The live ids this turn's compaction has hidden from its own later model
     #: calls.  **Turn-scoped, and never part of the record**: the loop's list,
     #: the saved row and the store's `covered` are the full conversation; this
-    #: is only the projection the model runs on (`slife2.libs.turn.compact`).
+    #: is only the projection the model runs on, rendered by the selected
+    #: policy (`slife2.libs.turn.compact`).
     #: Ids rather than message objects, so hiding one does not renumber the rest
     #: and a rebuilt list addresses the same messages.  Cleared when a turn
     #: starts, so a hidden message cannot outlive the turn that hid it.

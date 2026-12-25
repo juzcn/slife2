@@ -1,14 +1,17 @@
 """`context.yaml` — a home's context-policy definitions, beside `slife2.yaml`.
 
 **Two files, two jobs.**  `slife2.yaml` selects a policy (`context.policy:
-whole_turn`); `context.yaml` defines what the named policies are — each one a
-`kind` (the implementation, `slife2.libs.turn.policy`) plus that policy's
-parameters (`ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`,
-`rerank_min_score`).  No parameter is written twice: a definition carries its
-own, and the selection is one name.  The same kind may be defined more than
-once under different names, so `whole_turn` and `whole_turn_tight` are two
-selectable policies the replay can compare — an experiment is a definition and
-a one-line selection, not a code change.
+dual_granularity`); `context.yaml` defines what the named policies are — each
+one a `kind` (the implementation, `slife2.libs.turn.policy`) plus that
+policy's parameters (`ceiling`, `recall_page_limit`, `min_similarity`,
+`keyword_weight`, `rerank_min_score`, `compact_at`).  A policy is a
+dual-granularity contract: a turn-granularity rebuild and a message-granularity
+compaction, so the threshold of the compaction belongs to the same definition
+as the rebuild's recall arithmetic.  No parameter is written twice: a
+definition carries its own, and the selection is one name.  The same kind may
+be defined more than once under different names, so `dual_granularity` and
+`dual_granularity_tight` are two selectable policies the replay can compare —
+an experiment is a definition and a one-line selection, not a code change.
 
 **Delivered like `slife2.yaml`.**  The installer seeds it into every home (the
 shipped copy follows the release; the replaced one is kept as
@@ -48,7 +51,7 @@ from slife2.libs.host.section import (
     refuse_unknown,
 )
 from slife2.libs.turn.policy import (
-    WHOLE_TURN,
+    DUAL_GRANULARITY,
     ContextPolicy,
     PolicySettings,
     build_policy,
@@ -87,9 +90,9 @@ class EvalSettings:
     """What `python -m slife2.lab.replay` compares by default for this home."""
 
     #: Policy definition names to replay each event through.  Left out of the
-    #: file, load uses `whole_turn` when defined, otherwise every defined name;
-    #: an explicit list is validated against the definitions.
-    policies: tuple[str, ...] = ("whole_turn",)
+    #: file, load uses `dual_granularity` when defined, otherwise every defined
+    #: name; an explicit list is validated against the definitions.
+    policies: tuple[str, ...] = ("dual_granularity",)
     #: Ceiling fractions to sweep in addition to the recorded one; empty means
     #: only the recorded settings are replayed.
     ceiling_sweep: tuple[float, ...] = ()
@@ -178,6 +181,14 @@ _POLICY_FIELDS: tuple[Field, ...] = (
             "{value} is not a score (0-1)",
         ),
     ),
+    Field(
+        "compact_at",
+        read_number,
+        check=bound(
+            lambda fraction: 0 <= fraction <= 1,
+            "{value} is not a window fraction (0 <= compact_at <= 1)",
+        ),
+    ),
 )
 
 _TRACE_FIELDS: tuple[Field, ...] = (
@@ -264,13 +275,14 @@ def _layout(
     trace = parse_section(raw.get("trace"), "trace", TraceSettings(), _TRACE_FIELDS)
     raw_eval = raw.get("eval")
     settings = parse_section(raw_eval, "eval", EvalSettings(), _EVAL_FIELDS)
-    # **An absent `eval.policies` follows the definitions when whole_turn is
-    # not one of them.**  The default stays `whole_turn` when the home defines
-    # it; a home that names its definitions otherwise must load without writing
-    # an `eval:` section it never asked for.
+    # **An absent `eval.policies` follows the definitions when
+    # `dual_granularity` is not one of them.**  The default stays
+    # `dual_granularity` when the home defines it; a home that names its
+    # definitions otherwise must load without writing an `eval:` section it
+    # never asked for.
     if not (isinstance(raw_eval, dict) and "policies" in raw_eval):
-        if WHOLE_TURN.name in policies:
-            settings = replace(settings, policies=(WHOLE_TURN.name,))
+        if DUAL_GRANULARITY.name in policies:
+            settings = replace(settings, policies=(DUAL_GRANULARITY.name,))
         else:
             settings = replace(settings, policies=tuple(sorted(policies)))
     defined = ", ".join(sorted(policies))
@@ -309,12 +321,12 @@ def builtin_context_config() -> ContextConfig:
     """The in-memory base for a config that names no file.
 
     `default_config()` carries this so a test that injects a `Config` has a
-    working `whole_turn` without writing a home.  A home file is always loaded
-    from disk; no real home falls back to this.
+    working `dual_granularity` without writing a home.  A home file is always
+    loaded from disk; no real home falls back to this.
     """
     return ContextConfig(
         path=None,
-        policies={WHOLE_TURN.name: WHOLE_TURN},
+        policies={DUAL_GRANULARITY.name: DUAL_GRANULARITY},
         trace=TraceSettings(enabled=False),
         eval=EvalSettings(),
     )

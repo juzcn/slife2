@@ -2,11 +2,11 @@
 #
 #   uv run --no-sync python -m slife2.lab.eval \
 #     --home . --cases context-eval/eval-cases.yaml \
-#     --policy whole_turn \
+#     --policy dual_granularity \
 #     --repeat 1 --out runtime/eval-matrix.json
 #
 # 要比较多个策略，先在 context.yaml 的 policies: 下定义多个名字（例如把注释里的
-# whole_turn_tight 取消注释），再重复 --policy NAME。
+# dual_granularity_tight 取消注释），再重复 --policy NAME。
 #
 # 字段说明：
 #   id        case 唯一标识

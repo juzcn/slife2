@@ -1,5 +1,10 @@
 """The live view a turn's model sees, and the selection that shrinks it.
 
+**The message-granularity half of the shipped context policy.**  The rules here
+are pure and are what `slife2.libs.turn.policy.DualGranularityPolicy` delegates
+its `compact_*` methods to; the two servers and the runtime reach them through
+the selected policy, so a different kind can compact differently.
+
 **A compaction never touches the conversation.**  The live list is the record's
 source and the store's accounting (`covered`, `turn_ids`, `carried`): a message
 removed from it would be a message the next rebuild puts back, and on a failed
@@ -265,11 +270,11 @@ def due(
     """The view a due compaction asks over, or `None` when none is due.
 
     **One rule for the agent, its subagents and an agent task.**  The
-    measurement is the last completed call's own, and the fraction is
-    `agent.compact_at` of the prompt budget the conversation started on.  A turn
-    that began near its ceiling crosses it after one large batch; the
-    just-appended batch is not in the measurement yet, and the fraction is below
-    the window by enough to cover one.
+    measurement is the last completed call's own, and the fraction is the
+    selected policy's `compact_at` of the prompt budget the conversation started
+    on.  A turn that began near its ceiling crosses it after one large batch;
+    the just-appended batch is not in the measurement yet, and the fraction is
+    below the window by enough to cover one.
 
     **Re-asked whenever the threshold is crossed again.**  A compaction that
     dropped something leaves the pass live, so a turn that grows back over the

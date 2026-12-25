@@ -1,47 +1,60 @@
-"""The mechanical half of a context rebuild, as one injectable policy.
+"""The mechanical half of context engineering, as one injectable policy.
 
-**The rebuild has two halves.**  The decision model judges what the current work
-needs — keep these turns, recall those; that half is an LLM call already reached
-through a seam (`DecisionModel`, `Selector`, `Screener`).  What is left is
-arithmetic: how large a recall budget the kept turns leave, which candidates fit
-it, and how a selected turn is rendered into messages.  That half used to live
-inline in `slife2.plugins.context.server`, reachable only by editing the
-plugin.  It is a value here so the live path and the offline replay
+**A policy is a dual-granularity contract: a turn-granularity rebuild and a
+message-granularity compaction, used together.**  The rebuild decides what the
+conversation brings from the log — a turn is the unit of cost, membership and
+rendering — and the compaction decides what the running turn's model is sent —
+a message is the unit of the live view.  Each half has an LLM judgement on one
+side and arithmetic on the other.  The rebuild's judgement is the decision
+model (`DecisionModel`, `Selector`, `Screener`); its mechanical half is how
+large a recall budget the kept turns leave, which candidates fit it, and how a
+selected turn is rendered into messages — that used to live inline in
+`slife2.plugins.context.server`, reachable only by editing the plugin.  The
+compaction's judgement is the live selector; its mechanical half is when the
+pass is due, how the view is rendered with its live ids, which selected
+messages the turn hides, and what the view it leaves is estimated to cost.
+Both halves are values here so the live path and the offline replay
 (`slife2.lab.replay`) run the *same* code instead of two copies.
 
 **A policy definition is a kind plus its parameters, and `context.policy`
 selects one by name.**  `context.yaml` (a home file beside `slife2.yaml`,
 `slife2.libs.host.context_config`) holds the named definitions; `slife2.yaml`'s
 `context.policy` says which one this home runs.  The same kind may be defined
-more than once with different parameters — `whole_turn` and `whole_turn_tight`
-are two selectable, comparable policies — and a new kind is registered here
-with `POLICY_KINDS`.  The shipped definition of `whole_turn` reproduces the
-behaviour the rebuild had before the seam existed: a turn is one unit of cost,
-membership and rendering — its whole stored row is estimated, the recall buys
-whole turns in rank order, and the messages are the row rendered with its
-footnote.
+more than once with different parameters — `dual_granularity` and
+`dual_granularity_tight` are two selectable, comparable policies — and a new
+kind is registered here with `POLICY_KINDS`.  The shipped definition of
+`dual_granularity` reproduces the behaviour both halves had before the seam
+existed: a turn is one unit of cost, membership and rendering — its whole
+stored row is estimated, the recall buys whole turns in rank order, and the
+messages are the row rendered with its footnote — while the live view is the
+conversation minus what a compaction hid, asked for when the last measured call
+crosses `compact_at`, dropping whole tool exchanges only, and priced as the
+view left after the hiding.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from slife2.libs.turn import compact
 from slife2.libs.turn import context as decisions
+from slife2.libs.turn.messages import Message
 from slife2.libs.turn.tokens import estimate_turn_tokens
 
 
 @dataclass(frozen=True)
 class PolicySettings:
-    """The rebuild parameters one policy definition carries.
+    """The parameters one policy definition carries.
 
-    The five knobs a definition in `context.yaml` writes under its policy
-    name.  They are the definition's, not the home's: two definitions of the
-    same kind with different settings are two policies the home may select
-    between (`context.policy`) and the replay may compare.  `keyword_weight` is
-    also what `turn_search` fuses on, so the model's own search and the
-    rebuild's recall read one weight.
+    The six knobs a definition in `context.yaml` writes under its policy
+    name — the rebuild's and the compaction's together.  They are the
+    definition's, not the home's: two definitions of the same kind with
+    different settings are two policies the home may select between
+    (`context.policy`) and the replay may compare.  `keyword_weight` is also
+    what `turn_search` fuses on, so the model's own search and the rebuild's
+    recall read one weight.
     """
 
     #: The fraction of the model's **prompt budget** (`prompt_window` — the
@@ -84,13 +97,25 @@ class PolicySettings:
     #: candidate in the fused recall pool (each leg's `recall_page_limit`, 80 by
     #: default) is reranked, so a hit RRF put low is still judged.
     rerank_min_score: float = 0.3
+    #: The fraction of the **prompt budget** (`prompt_window` — the window minus
+    #: the completion request) at which a turn compacts its own live view, or
+    #: **0 for a manual-only `_context_compact`**.  The compaction half's
+    #: threshold, so it belongs with the rest of the policy: the conversation
+    #: snapshots it when it starts, the same moment and the same reason as
+    #: `AgentSettings.max_iterations`, and hands that figure to the policy on
+    #: every due check (the policy definition's value is where the snapshot
+    #: comes from).
+    compact_at: float = 0.9
 
 
 class ContextPolicy(Protocol):
-    """What a policy decides: a turn's cost, the recall budget, the fit, the render.
+    """What a policy decides: the turn-granularity rebuild and the message-granularity compaction.
 
-    The methods are pure: nothing here reads the store, calls a model or knows
-    the clock.  A policy that is not that is a policy a replay cannot reproduce.
+    The two halves are one contract because they govern the same context at two
+    units: the rebuild chooses whole turns of the log, the compaction chooses
+    whole messages of the live view.  The methods are pure: nothing here reads
+    the store, calls a model or knows the clock.  A policy that is not that is a
+    policy a replay cannot reproduce.
     """
 
     @property
@@ -138,23 +163,80 @@ class ContextPolicy(Protocol):
         """The messages the selected turns contribute to the context."""
         ...
 
+    def compact_view(
+        self,
+        messages: Sequence[Message],
+        hidden: Collection[str],
+        *,
+        annotate_assistant: bool = False,
+    ) -> list[Message]:
+        """The messages the model is sent: the conversation minus what was hidden."""
+        ...
+
+    def compact_due(
+        self,
+        messages: Sequence[Message],
+        hidden: Collection[str],
+        *,
+        last_tokens: int,
+        prompt_window: int,
+        compact_at: float,
+        held: bool,
+    ) -> tuple[list[Message], list[str]] | None:
+        """The view and candidate ids to ask the selector about, or None when not due.
+
+        `compact_at` is the conversation's threshold — the definition's
+        `settings.compact_at` snapshotted when it started — so the policy
+        decides whether the last measured call crosses it, and which messages
+        the selector is shown and may name.
+        """
+        ...
+
+    def compact_apply(
+        self,
+        view: Sequence[Message],
+        hidden: Collection[str],
+        ids: Sequence[str],
+    ) -> tuple[list[str], list[list[str]]]:
+        """The selected ids this policy hides, and the exchange groups kept whole.
+
+        `ids` are the selection's ids after the shape and view checks; the
+        answer is the ids that newly leave the view (an id already hidden asks
+        for the same view and is not counted again) and the tool-exchange
+        groups the policy kept whole.
+        """
+        ...
+
+    def compact_usage(
+        self,
+        messages: Sequence[Message],
+        hidden: Collection[str],
+        prompt_window: int,
+    ) -> str:
+        """The estimated size of the view after the hiding, as `context_usage` formats it."""
+        ...
+
 
 @dataclass(frozen=True)
-class WholeTurnPolicy:
-    """The shipped kind: one stored turn, bought and rendered whole.
+class DualGranularityPolicy:
+    """The shipped kind: turns are rebuilt whole, messages are compacted from the view.
 
-    Every method is the expression the rebuild used before the seam existed —
+    The rebuild half is the expression the rebuild used before the seam existed —
     `int(prompt_window * ceiling) - base_cost`, `fit_budget` for a question and
-    `fit_window` for a period, `consistent(messages_from_turns(...))` — so a
-    definition selecting it changes nothing an agent or an operator can observe.
+    `fit_window` for a period, `consistent(messages_from_turns(...))` — and the
+    compaction half is the expression the live view used: the conversation minus
+    the hidden ids (`compact.view`), the due check and projection
+    (`compact.due`), the whole-exchange rule (`split_exchanges` over the
+    selection), and the estimate of the view left (`view_usage`).  A definition
+    selecting it changes nothing an agent or an operator can observe.
     """
 
-    name: str = "whole_turn"
+    name: str = "dual_granularity"
     settings: PolicySettings = field(default_factory=PolicySettings)
 
     @property
     def kind(self) -> str:
-        return "whole_turn"
+        return "dual_granularity"
 
     def turn_cost(self, messages: Sequence[Mapping[str, Any]]) -> int:
         return estimate_turn_tokens(messages)
@@ -183,14 +265,65 @@ class WholeTurnPolicy:
     ) -> list[dict[str, Any]]:
         return decisions.consistent(decisions.messages_from_turns(rows, head=head))
 
+    def compact_view(
+        self,
+        messages: Sequence[Message],
+        hidden: Collection[str],
+        *,
+        annotate_assistant: bool = False,
+    ) -> list[Message]:
+        return compact.view(messages, hidden, annotate_assistant=annotate_assistant)
+
+    def compact_due(
+        self,
+        messages: Sequence[Message],
+        hidden: Collection[str],
+        *,
+        last_tokens: int,
+        prompt_window: int,
+        compact_at: float,
+        held: bool,
+    ) -> tuple[list[Message], list[str]] | None:
+        return compact.due(
+            messages,
+            hidden,
+            last_tokens=last_tokens,
+            prompt_window=prompt_window,
+            compact_at=compact_at,
+            held=held,
+        )
+
+    def compact_apply(
+        self,
+        view: Sequence[Message],
+        hidden: Collection[str],
+        ids: Sequence[str],
+    ) -> tuple[list[str], list[list[str]]]:
+        held = compact.split_exchanges(view, ids)
+        if held:
+            kept = {mid for group in held for mid in group}
+            drop = [mid for mid in ids if mid not in kept]
+        else:
+            drop = list(ids)
+        applied = [mid for mid in drop if mid not in hidden]
+        return applied, held
+
+    def compact_usage(
+        self,
+        messages: Sequence[Message],
+        hidden: Collection[str],
+        prompt_window: int,
+    ) -> str:
+        return compact.view_usage(messages, hidden, prompt_window)
+
 
 #: Production's shipped definition, for a config that names no file (the
-#: loader's test base) and for the built-in `whole_turn` definition.
-WHOLE_TURN = WholeTurnPolicy()
+#: loader's test base) and for the built-in `dual_granularity` definition.
+DUAL_GRANULARITY = DualGranularityPolicy()
 
 #: Every policy kind a `context.yaml` definition may name, by its `kind:`.
 POLICY_KINDS: dict[str, Callable[[str, PolicySettings], ContextPolicy]] = {
-    WHOLE_TURN.kind: WholeTurnPolicy,
+    DUAL_GRANULARITY.kind: DualGranularityPolicy,
 }
 
 

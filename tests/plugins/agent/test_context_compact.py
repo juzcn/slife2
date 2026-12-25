@@ -33,6 +33,7 @@ from slife2.libs.turn.events import (
     decode,
 )
 from slife2.libs.turn.messages import ToolCall, Usage
+from slife2.libs.turn.policy import DUAL_GRANULARITY
 from slife2.libs.turn.tools import CONTEXT_COMPACT, CONTEXT_REBUILD, CONTEXT_USAGE
 from slife2.plugins.agent.server import build_server
 from slife2.plugins.context.server import build_server as build_context
@@ -142,9 +143,16 @@ async def no_drop(*_args: Any, **_kwargs: Any) -> str:
 
 def config_over(*, compact_at: float = 0.9):
     base = default_config()
+    policy = replace(
+        DUAL_GRANULARITY,
+        settings=replace(DUAL_GRANULARITY.settings, compact_at=compact_at),
+    )
     return replace(
         base,
-        agent=replace(base.agent, compact_at=compact_at),
+        context_config=replace(
+            base.context_config,
+            policies={**base.context_config.policies, policy.name: policy},
+        ),
         tool_load=replace(
             base.tool_load,
             autoload=(*base.tool_load.autoload, "fake__echo"),
@@ -694,7 +702,7 @@ async def test_an_automatic_selection_names_both_members_of_the_exchange(
 async def test_the_harness_asks_at_the_measured_threshold(
     tmp_path, monkeypatch
 ) -> None:
-    """**The automatic half**: the measured bill crosses `agent.compact_at`.
+    """**The automatic half**: the measured bill crosses the policy's `compact_at`.
 
     The model never asks; the harness writes the pair at the iteration boundary,
     and the selector is told the same figure the status bar is showing.

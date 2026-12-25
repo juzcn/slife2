@@ -844,9 +844,12 @@ harness's `auto` callback, which names a tool the harness wants called mid-turn.
 
 The loop is a pure function over a message list. It owns no conversation,
 socket, or clock. The iteration cap is `agent.max_iterations` and the compaction
-threshold `agent.compact_at`, both read when the conversation starts — the same
-moment its model and system prompt are read — so an edit reaches the next
-conversation, not the one already capped by the old value. `max_iterations: 0`
+threshold is the selected context policy's `compact_at`; both are read when the
+conversation starts — the same moment its model and system prompt are read — so
+an edit reaches the next conversation, not the one already capped by the old
+value. The context policy owns both granularities of its contract: a
+turn-granularity rebuild and a message-granularity compaction, used together
+(§5.5). `max_iterations: 0`
 or an absent key means no cap: a number nobody wrote is a bound nobody chose. A
 turn that reaches a stated cap ends normally with
 `stop_reason: "max_iterations"`, not with an exception, and its record ends with
@@ -867,11 +870,11 @@ stored body with the same damage fails at the row instead (§8.1).
 **The context compaction is a view, not an edit.** The loop is handed a `present`
 callback with the list it advances; the model is sent `present(messages)` and
 the record is `messages`. `_context_compact` (§5.3) is called by the harness when
-the last call's `total_tokens` crosses `agent.compact_at` of the conversation's
-**prompt budget** — the model's window minus the completion request it carries
-(`max_tokens`), because a provider counts both against one window — or by the
-model itself. A compaction that dropped something leaves the automated pass
-live; one that kept everything or failed stops it for that turn
+the last call's `total_tokens` crosses the selected policy's `compact_at` of the
+conversation's **prompt budget** — the model's window minus the completion
+request it carries (`max_tokens`), because a provider counts both against one
+window — or by the model itself. A compaction that dropped something leaves the
+automated pass live; one that kept everything or failed stops it for that turn
 (`Loop.compact_hold`), and a later successful call resumes it. The turn's row,
 `covered` and the store never see the view; the next turn starts from the full
 list (§5.5).
@@ -1325,7 +1328,8 @@ list are the conversation, and the next turn starts from the full list. The
 system message and the turn's opening message are the fixed two; the annotated
 messages — and, for a tool exchange, its assistant message — are the model's to
 drop. The exchange rule is the schema's, and the harness **keeps a half-named
-exchange and applies the rest** (`split_exchanges`), so one unnamed member does
+exchange and applies the rest** (`policy.compact_apply`; the shipped kind uses
+`split_exchanges`), so one unnamed member does
 not discard the ids the model did name. **A selection naming an id the view does
 not offer is refused whole** rather than filtered; an id an earlier compaction
 already hid is already applied. A decision that fails or cannot be read compacts
@@ -1364,29 +1368,40 @@ stamps it, so editing a definition or the selection reaches the next call.
 
 | Key (in a policy definition) | Meaning |
 |---|---|
-| `kind` | The policy implementation (`slife2.libs.turn.policy`); shipped: `whole_turn` — a turn is one unit of cost, membership and rendering. |
+| `kind` | The policy implementation (`slife2.libs.turn.policy`); shipped: `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together. |
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
+| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots it when it starts, like `agent.max_iterations`. |
 
-**A policy owns the mechanical half of a rebuild.** A definition's kind prices
-a turn, computes the recall budget, fits the candidates and renders the
-selected turns (`slife2.libs.turn.policy`); the decision model's `keep`/`recall`
-and the screen are the judgement half. The same kind defined twice under
-different names (for example `whole_turn_tight` with a lower ceiling) gives two
-selectable, comparable policies — an experiment is a definition and a one-line
-selection, not a code change. `whole_turn` is the shipped definition and the
-behaviour the rules above describe; a new kind is registered in `POLICY_KINDS`.
-Offline replay (`slife2.lab.replay`) recomputes the definition's mechanical
-half — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and render —
-from the recorded funnel; `keyword_weight` and `recall_page_limit` shaped the
-live retrieval, so they are inherited from the recorded event and a definition
-that changes them is flagged in its row rather than silently presented as
-replayed. An event recorded under `no_headroom` has no candidate pool, so a
-larger ceiling is reported as `pool_missing` rather than read as an empty
-recall.
+**A policy owns the mechanical half of both granularities.** A definition's
+kind is the contract between a turn-granularity rebuild and a
+message-granularity compaction: rebuild methods price a turn, compute the
+recall budget, fit the candidates and render the selected turns; compaction
+methods render the live view (`compact_view`), decide whether the threshold is
+due and project the selector's view and candidates (`compact_due`), hide the
+selected messages under the policy's exchange rule (`compact_apply`), and price
+the view left (`compact_usage`) (`slife2.libs.turn.policy`). The decision
+model's `keep`/`recall`, the screen and the live selector are the judgement
+halves; the harness still checks selections against the view. The same kind
+defined twice under different names (for example `dual_granularity_tight` with
+a lower ceiling or a different `compact_at`) gives two selectable, comparable
+policies — an experiment is a definition and a one-line selection, not a code
+change. `dual_granularity` is the shipped definition and the behaviour the
+rules above describe; a new kind is registered in `POLICY_KINDS`, and the live
+agent, its subagents, agent tasks and the eval lane all read the selected
+definition's `compact_at`. Offline replay (`slife2.lab.replay`) recomputes the
+definition's rebuild half — ceiling, `min_similarity`, `rerank_min_score`, cost,
+fit and render — from the recorded funnel; `keyword_weight` and
+`recall_page_limit` shaped the live retrieval, so they are inherited from the
+recorded event and a definition that changes them is flagged in its row rather
+than silently presented as replayed. The compaction threshold belongs to the
+live run: replay records the full definition's settings in provenance and does
+not replay a turn's compaction. An event recorded under `no_headroom` has no
+candidate pool, so a larger ceiling is reported as `pool_missing` rather than
+read as an empty recall.
 
 **One budget, and it is the ceiling's.** The kept turns are the conversation's
 in-hand context and stand as the decision chose them — the harness never cuts
@@ -2543,10 +2558,10 @@ task's own single user message, `_context_compact` compacts the task's own view 
 never the agent server's loop, `_context_rebuild` edits the task's clone with
 `publish=False`, and `context_usage` answers the task's own estimate and
 threshold. The task runs the same automatic passes as an agent server
-turn — the rebuild at its first boundary, and its own `compact.due` against
-`turn.live.last_usage` and the task's window — because a task is one turn and
-records nothing: a turn that overflows has no next turn to recover on. Both
-servers reach the same rule and failure sentences through
+turn — the rebuild at its first boundary, and the selected policy's
+`compact_due` against `turn.live.last_usage` and the task's window — because a
+task is one turn and records nothing: a turn that overflows has no next turn to
+recover on. Both servers reach the same rule and failure sentences through
 `TurnRuntime.rebuild_arguments` / `compact_arguments`; only the state they adopt
 the answer into is theirs. The agent server refuses a call that names a turn
 other than the loop's running one, and the hub forwards the caller's turn token
@@ -3521,7 +3536,11 @@ runs the real turn pipeline. `context.yaml` holds the policy definitions
 **The eval lane** (`slife2.lab.cases`, `slife2.lab.eval`) runs a case suite
 through the real turn pipeline — agent server, context plugin, tool hub — under
 each named policy definition, with an isolated conversation per case and
-repeat. A case names an optional stored history, the starting live context
+repeat. Each condition runs the selected definition's whole contract: the
+rebuild arithmetic and its `compact_at` compaction threshold, so two policies
+may differ in either granularity; the report's provenance records the
+definition's kind and settings. A case names an optional stored history, the
+starting live context
 (`context`: omitted keeps every history turn; `[]` leaves the history archived
 for recall), the task turns, a deterministic `expect` check over the final
 answer, and optional `relevant` history turn ids. The runner records every

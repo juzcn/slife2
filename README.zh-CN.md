@@ -4,7 +4,7 @@
 
 **slife2 是一个终端里的通用 AI agent。** 它与语言模型进行对话，通过模型上下文协议（MCP）向模型提供工具，并通过本地插件进程连接外部世界。终端窗口只是一个客户端：agent 主循环、工具 hub、模型后端、记忆以及每一项能力，都是 slife2 启动并共享的 MCP server。
 
-它同时是一个 **context engineering 的科研与实验平台**。agent 的上下文流水线由策略驱动（`context.yaml` 定义策略，`slife2.yaml` 选中其中一个），`slife2.lab.*` 让它可观测、可度量：rebuild trace、离线反事实 replay、带相关性标注的 recall 指标、配对统计，以及在真实 turn 流水线上跨具名策略运行的 live eval 矩阵。实验平台就是同一个通用 agent，而不是独立模式：实验使用同一套配置界面和线上运行的同一套 turn 流水线。
+它同时是一个 **context engineering 的科研与实验平台**。agent 的上下文流水线由策略驱动（`context.yaml` 定义策略，`slife2.yaml` 选中其中一个；一个策略是双粒度契约——turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略），`slife2.lab.*` 让它可观测、可度量：rebuild trace、离线反事实 replay、带相关性标注的 recall 指标、配对统计，以及在真实 turn 流水线上跨具名策略运行的 live eval 矩阵。实验平台就是同一个通用 agent，而不是独立模式：实验使用同一套配置界面和线上运行的同一套 turn 流水线。
 
 本文件是用户手册。设计见 [SDD.md](SDD.md)。这里每一条都是读者可以照着做的事；不改变读者做法的解释属于设计文档。
 
@@ -359,7 +359,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 文件是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录；文件无法加载时，启动会停止，并指出文件与错误。
 
-**与它并列的 `context.yaml`** 定义该 home 可选的上下文 policy：`slife2.yaml` 的 `context.policy` 按名字选中其中一个。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 policy 的参数组成——`ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；选中了不存在的定义会在加载时被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
+**与它并列的 `context.yaml`** 定义该 home 可选的上下文 policy：`slife2.yaml` 的 `context.policy` 按名字选中其中一个。一个 policy 是双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 policy 的参数组成——`ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`、`compact_at`；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；选中了不存在的定义会在加载时被拒绝。残留的 `agent.compact_at` 同样会被拒绝：压缩阈值属于选中的策略定义。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
 
 **一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）。它持有 `servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:`——一台机器一套插件 endpoint、一条隧道、一个 broker，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
@@ -407,13 +407,12 @@ What is wrong with this layout? D:\shots\screenshot.png
 ```yaml
 agent:
   max_iterations: 0          # 0 or absent means no cap
-  compact_at: 0.9            # of the prompt budget (window - max_tokens); 0 disables
 
 tui:
   display: classic           # classic | live（Ctrl+L 切换并保存）
 
 context:
-  policy: whole_turn         # a definition in context.yaml
+  policy: dual_granularity   # a definition in context.yaml
 
 mcp:
   serper:
@@ -435,23 +434,24 @@ cli:
     install: uv pip install yt-dlp
 ```
 
-`context.yaml` 保存 policy 定义，每个定义一个名字；随附版本定义了带上述默认值的 `whole_turn`：
+`context.yaml` 保存 policy 定义，每个定义一个名字；随附版本定义了带上述默认值的 `dual_granularity`：
 
 ```yaml
 version: 1
 policies:
-  whole_turn:
-    kind: whole_turn
+  dual_granularity:
+    kind: dual_granularity
     ceiling: 0.8             # of the prompt budget (window - max_tokens)
     recall_page_limit: 80
     min_similarity: 0.52
     keyword_weight: 1.0
     rerank_min_score: 0.3
+    compact_at: 0.9          # of the prompt budget; 0 关闭自动压缩
 trace:
   enabled: false             # true 时每次 rebuild 写一条 JSONL 事件
   path: runtime/context-trace
 eval:
-  policies: [whole_turn]     # slife2.lab.replay 与 eval lane 的默认值
+  policies: [dual_granularity] # slife2.lab.replay 与 eval lane 的默认值
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
@@ -464,7 +464,7 @@ eval:
 
 `python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render）重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
-`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N]` 运行 eval lane：每个 case 在真实 turn 流水线上按每个具名 policy 执行，记录模型调用与 rebuild trace，并给出每个 policy 的成功率、上下文 recall 与成本指标。case 文件是 YAML：
+`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N]` 运行 eval lane：每个 case 在真实 turn 流水线上按每个具名 policy 执行，记录模型调用与 rebuild trace，并给出每个 policy 的成功率、上下文 recall 与成本指标。每个条件运行的是选中策略的完整定义——重建算术及其 `compact_at` 压缩阈值——报告 provenance 会记录该定义的设置。case 文件是 YAML：
 
 ```yaml
 version: 1
@@ -505,7 +505,7 @@ cases:
 
 对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；keep 保留的轮次是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在选中 policy 的 `ceiling`（定义在 `context.yaml`，由 `slife2.yaml` 的 `context.policy` 选中）之下的余量——被保留的轮次已占满预算时不做 recall，报告里会说明。
 
-一轮超过该预算的 `agent.compact_at`（默认 0.9）时，会用 `_context_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
+一轮超过该预算的选中策略 `compact_at`（默认 0.9）时，会用 `_context_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 
 `turn_list`、`turn_search`、`turn_read` 和 `turn_summarize` 用于浏览模型自己的历史。`turn_search`、`cabinet_search` 和 `tool_search` 共用一种回答形式：输入 `keywords` 和 `sentences`，输出 `results`、`best`、`confidence`、`browsed` 和 `limit`。
 

@@ -686,25 +686,26 @@ embeddings:
 A_HOME_AGENTS = "# Using your tools\n\nThe stub guide to this home's tools.\n"
 
 
-#: The `context.yaml` every test home starts with: the shipped `whole_turn`
+#: The `context.yaml` every test home starts with: the shipped `dual_granularity`
 #: definition, in the same shape the installer seeds.  A home without one is
 #: refused at load (`slife2.libs.host.context_config`), so a test that is about
 #: that refusal removes the file.
 A_HOME_CONTEXT = """\
 version: 1
 policies:
-  whole_turn:
-    kind: whole_turn
+  dual_granularity:
+    kind: dual_granularity
     ceiling: 0.8
     recall_page_limit: 80
     min_similarity: 0.52
     keyword_weight: 1.0
     rerank_min_score: 0.3
+    compact_at: 0.9
 trace:
   enabled: false
   path: runtime/context-trace
 eval:
-  policies: [whole_turn]
+  policies: [dual_granularity]
   ceiling_sweep: []
   out: runtime/eval-report.json
 """

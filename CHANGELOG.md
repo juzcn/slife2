@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A context policy is a dual-granularity contract: a turn-granularity rebuild
+  and a message-granularity compaction, used together. The context policy
+  interface (`slife2.libs.turn.policy.ContextPolicy`) now covers the
+  compaction's mechanical half as well as the rebuild's: `compact_view` renders
+  the live view, `compact_due` decides when the selector is asked and projects
+  its view and candidates, `compact_apply` hides the selection under the
+  exchange rule, and `compact_usage` prices the view left. The shipped kind is
+  renamed `dual_granularity` (was `whole_turn`) with `DualGranularityPolicy`;
+  its rebuild and compaction behaviour are unchanged.
+- `compact_at` moved from `slife2.yaml`'s `agent:` into the selected policy
+  definition in `context.yaml`, beside the rebuild parameters, so policies may
+  differ in their compaction threshold and the eval lane runs each definition's
+  whole contract. A leftover `agent.compact_at` is refused at load; the shipped
+  `dual_granularity` definition carries `compact_at: 0.9`.
+- `context.yaml`'s `eval:` defaults, the context lab, replay provenance and the
+  eval report now name the policy `dual_granularity` and record `compact_at` in
+  their settings.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added

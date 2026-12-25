@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -16,10 +16,11 @@ from fastmcp.exceptions import ToolError
 from slife2.lab.trace import read_events, trace_file
 from slife2.libs.host.config import ContextSelection, default_config
 from slife2.libs.host.context_config import ContextConfig, TraceSettings
+from slife2.libs.turn.messages import Message
 from slife2.libs.turn.policy import (
-    WHOLE_TURN,
+    DUAL_GRANULARITY,
+    DualGranularityPolicy,
     PolicySettings,
-    WholeTurnPolicy,
 )
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.plugins.context.server import build_server
@@ -128,11 +129,57 @@ class NoRecallPolicy:
         *,
         head: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        return WHOLE_TURN.render(rows, head=head)
+        return DUAL_GRANULARITY.render(rows, head=head)
+
+    def compact_view(
+        self,
+        messages: Sequence[Message],
+        hidden: Collection[str],
+        *,
+        annotate_assistant: bool = False,
+    ) -> list[Message]:
+        return DUAL_GRANULARITY.compact_view(
+            messages, hidden, annotate_assistant=annotate_assistant
+        )
+
+    def compact_due(
+        self,
+        messages: Sequence[Message],
+        hidden: Collection[str],
+        *,
+        last_tokens: int,
+        prompt_window: int,
+        compact_at: float,
+        held: bool,
+    ) -> tuple[list[Message], list[str]] | None:
+        return DUAL_GRANULARITY.compact_due(
+            messages,
+            hidden,
+            last_tokens=last_tokens,
+            prompt_window=prompt_window,
+            compact_at=compact_at,
+            held=held,
+        )
+
+    def compact_apply(
+        self,
+        view: Sequence[Message],
+        hidden: Collection[str],
+        ids: Sequence[str],
+    ) -> tuple[list[str], list[list[str]]]:
+        return DUAL_GRANULARITY.compact_apply(view, hidden, ids)
+
+    def compact_usage(
+        self,
+        messages: Sequence[Message],
+        hidden: Collection[str],
+        prompt_window: int,
+    ) -> str:
+        return DUAL_GRANULARITY.compact_usage(messages, hidden, prompt_window)
 
 
 @dataclass(frozen=True)
-class MarkingPolicy(WholeTurnPolicy):
+class MarkingPolicy(DualGranularityPolicy):
     """A whole-turn policy whose render adds one marker message."""
 
     name: str = "marking"
@@ -144,7 +191,7 @@ class MarkingPolicy(WholeTurnPolicy):
         head: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         return [
-            *WHOLE_TURN.render(rows, head=head),
+            *DUAL_GRANULARITY.render(rows, head=head),
             {"role": "assistant", "content": "MARK"},
         ]
 
@@ -172,10 +219,14 @@ def _config(
     window: int = 1000,
     *,
     policies: Mapping[str, Any] | None = None,
-    selected: str = "whole_turn",
+    selected: str = "dual_granularity",
     trace: TraceSettings | None = None,
 ):
-    definitions = dict(policies) if policies is not None else {"whole_turn": WHOLE_TURN}
+    definitions = (
+        dict(policies)
+        if policies is not None
+        else {"dual_granularity": DUAL_GRANULARITY}
+    )
     return replace(
         _config_with_window(window),
         context=ContextSelection(policy=selected),
@@ -236,8 +287,8 @@ async def test_a_traced_rebuild_writes_one_event(isolated_runtime: Path) -> None
     assert isinstance(event["id"], str) and event["id"]
     assert event["slife2_version"]
     assert event["agent"] == "jack"
-    assert event["policy"] == "whole_turn"
-    assert event["policy_kind"] == "whole_turn"
+    assert event["policy"] == "dual_granularity"
+    assert event["policy_kind"] == "dual_granularity"
     assert event["prompt_window"] == 1000
     assert event["decision"]["keep"] == [1]
     assert event["decision"]["recall"]["query"] == "trump"
@@ -304,7 +355,7 @@ async def test_a_policy_definition_carries_its_own_parameters(
     isolated_runtime: Path,
 ) -> None:
     """A named definition with the whole-turn kind and a tight ceiling."""
-    tight = WholeTurnPolicy(name="tight", settings=PolicySettings(ceiling=0.01))
+    tight = DualGranularityPolicy(name="tight", settings=PolicySettings(ceiling=0.01))
     server = build_server(
         _config(policies={"tight": tight}, selected="tight", trace=TRACE),
         embedder=EMBEDDER,
@@ -323,7 +374,7 @@ async def test_a_policy_definition_carries_its_own_parameters(
     assert answer.data["over_budget"] == [2]
     events = _trace_events(isolated_runtime)
     assert events[0]["policy"] == "tight"
-    assert events[0]["policy_kind"] == "whole_turn"
+    assert events[0]["policy_kind"] == "dual_granularity"
     assert events[0]["settings"]["ceiling"] == 0.01
     assert (
         events[0]["recall"]["budget"]
@@ -337,7 +388,10 @@ async def test_a_plain_policy_object_is_run_when_selected(
 ) -> None:
     server = build_server(
         _config(
-            policies={"whole_turn": WHOLE_TURN, "no_recall": NoRecallPolicy()},
+            policies={
+                "dual_granularity": DUAL_GRANULARITY,
+                "no_recall": NoRecallPolicy(),
+            },
             selected="no_recall",
             trace=TRACE,
         ),

@@ -11,12 +11,13 @@ shares.
 
 It doubles as a **context-engineering research and experimentation platform**.
 The agent's context pipeline is policy-driven (`context.yaml` names the policy
-`slife2.yaml` selects), and the `slife2.lab.*` tools make it observable and
-measurable: rebuild traces, offline counterfactual replay, relevance-labeled
-recall metrics, paired statistics, and a live eval matrix over named policies
-running through the real turn pipeline. The lab is the same agent, not a
-separate mode: experiments use the same config surface and the same turn
-pipeline production runs.
+`slife2.yaml` selects; a policy is a dual-granularity contract — a
+turn-granularity rebuild and a message-granularity compaction, used together),
+and the `slife2.lab.*` tools make it observable and measurable: rebuild traces,
+offline counterfactual replay, relevance-labeled recall metrics, paired
+statistics, and a live eval matrix over named policies running through the real
+turn pipeline. The lab is the same agent, not a separate mode: experiments use
+the same config surface and the same turn pipeline production runs.
 
 This file is the user manual. The design is in [SDD.md](SDD.md). Every statement
 here is something a reader can act on; an explanation that does not change what
@@ -537,14 +538,18 @@ with a one-line error naming the directory searched; a file that cannot be loade
 stops it naming the file and the mistake.
 
 **`context.yaml` sits beside it** and defines the named context policies:
-`slife2.yaml`'s `context.policy` selects one by name. Each definition is a
-`kind` (the implementation registered in `slife2.libs.turn.policy`) plus that
-policy's parameters — `ceiling`, `recall_page_limit`, `min_similarity`,
-`keyword_weight`, `rerank_min_score` — and the same kind may be defined twice
-under different names to compare two settings. `context.yaml` is required too,
-seeded by the installer, and loaded with `slife2.yaml`; a selection that names
-no definition is refused at load. Its optional `trace:` (off by default) and
-`eval:` sections configure the context lab described below.
+`slife2.yaml`'s `context.policy` selects one by name. A policy is a
+dual-granularity contract: a turn-granularity rebuild and a message-granularity
+compaction, used together. Each definition is a `kind` (the implementation
+registered in `slife2.libs.turn.policy`) plus that policy's parameters —
+`ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`,
+`rerank_min_score`, `compact_at` — and the same kind may be defined twice under
+different names to compare two settings. `context.yaml` is required too, seeded
+by the installer, and loaded with `slife2.yaml`; a selection that names no
+definition is refused at load. A leftover `agent.compact_at` is refused too:
+the compaction threshold lives in the selected policy definition. Its optional
+`trace:` (off by default) and `eval:` sections configure the context lab
+described below.
 
 **A machine has one more configuration file**: `machine.yaml` at
 `~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names). It holds
@@ -623,13 +628,12 @@ policy decides: some servers run keyless, others refuse in their own words.
 ```yaml
 agent:
   max_iterations: 0          # 0 or absent means no cap
-  compact_at: 0.9            # of the prompt budget (window - max_tokens); 0 disables
 
 tui:
   display: classic           # classic | live (Ctrl+L toggles and saves)
 
 context:
-  policy: whole_turn         # a definition in context.yaml
+  policy: dual_granularity   # a definition in context.yaml
 
 mcp:
   serper:
@@ -652,23 +656,24 @@ cli:
 ```
 
 `context.yaml` holds the policy definitions, one name per definition; the
-shipped one defines `whole_turn` with those defaults:
+shipped one defines `dual_granularity` with those defaults:
 
 ```yaml
 version: 1
 policies:
-  whole_turn:
-    kind: whole_turn
+  dual_granularity:
+    kind: dual_granularity
     ceiling: 0.8             # of the prompt budget (window - max_tokens)
     recall_page_limit: 80
     min_similarity: 0.52
     keyword_weight: 1.0
     rerank_min_score: 0.3
+    compact_at: 0.9          # of the prompt budget; 0 disables automatic compaction
 trace:
   enabled: false             # true writes one JSONL event per rebuild
   path: runtime/context-trace
 eval:
-  policies: [whole_turn]     # defaults for slife2.lab.replay and the eval lane
+  policies: [dual_granularity] # defaults for slife2.lab.replay and the eval lane
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
@@ -700,7 +705,10 @@ recall metrics, `--csv` and `--outcomes` export summary and per-event tables.
 `python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...]
 [--repeat N]` runs the eval lane: every case goes through the real turn
 pipeline under each named policy, with recorded model calls, rebuild traces and
-per-policy success, context recall and cost metrics. A case file is YAML:
+per-policy success, context recall and cost metrics. Each condition runs the
+selected policy's whole definition — the rebuild arithmetic and its
+`compact_at` compaction threshold — and the report's provenance records the
+definition's settings. A case file is YAML:
 
 ```yaml
 version: 1
@@ -758,12 +766,13 @@ spend what they leave below the selected policy's `ceiling` (`context.yaml`,
 selected by `context.policy` in `slife2.yaml`) — when they already use it, no
 recall runs and the report says so.
 
-A turn over `agent.compact_at` (default 0.9) of that budget hides what it no
-longer needs from its own view with `_context_compact`; the answer reports the
-view's remaining size as `estimated message tokens ~N (P%)`, the log keeps
-everything, and the next turn starts from the full conversation. The model can
-ask `context_usage` at any point for the last model call's measured token usage
-and the automatic threshold, instead of carrying a figure in every request.
+A turn over the selected policy's `compact_at` (default 0.9) of that budget
+hides what it no longer needs from its own view with `_context_compact`; the
+answer reports the view's remaining size as `estimated message tokens ~N (P%)`,
+the log keeps everything, and the next turn starts from the full conversation.
+The model can ask `context_usage` at any point for the last model call's
+measured token usage and the automatic threshold, instead of carrying a figure
+in every request.
 
 `turn_list`, `turn_search`, `turn_read` and `turn_summarize` browse the model's
 own history. `turn_search`, `cabinet_search` and `tool_search` share one answer

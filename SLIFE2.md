@@ -161,7 +161,7 @@ SLIFE2 的"计划模式"几乎没有模式：没有开关、没有状态机，�
 
 SLIFE2 的科研能力不是外挂的模拟器，而是通用 Agent 的上下文流水线对外开放的实验界面：策略可定义、过程可观测、结果可离线重放、在真实流水线上可度量。
 
-- **策略即定义。** `context.yaml` 里每个具名 policy 是一个 `kind` 加一组参数（`ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`）；`slife2.yaml` 的 `context.policy` 选中一个。同一 kind 可以用不同名字定义多份做对比——一个实验是“定义 + 一行选择”，不是改代码；`slife2.lab.eval` 还能直接把这组定义作为 live 矩阵的条件。
+- **策略即定义。** `context.yaml` 里每个具名 policy 是一个 `kind` 加一组参数（`ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`、`compact_at`）；一个策略是双粒度契约——turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略。`slife2.yaml` 的 `context.policy` 选中一个。同一 kind 可以用不同名字定义多份做对比——一个实验是“定义 + 一行选择”，不是改代码；`slife2.lab.eval` 还能直接把这组定义作为 live 矩阵的条件，每个条件运行选中定义的完整契约（重建算术及其 `compact_at` 压缩阈值）。
 - **观测即数据。** `trace.enabled: true` 时，context 插件每次 rebuild 在 `turns.db` 之外写一条 JSONL 事件：事件 id、slife2 版本、policy 名与 kind、决策、embedding/rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算。
 - **离线 replay。** `slife2.lab.replay` 从记录的决策与候选漏斗重算 ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render，报告溢出、token、利用率、headroom、超预算和匹配情况，附带 bootstrap 置信区间和策略间配对检验。无法离线重跑的检索参数（`keyword_weight`、`recall_page_limit`）显式继承并标记；记录时 `no_headroom` 的事件在被放大 ceiling 重放时报告 `pool_missing`，不伪装成空 recall。
 - **带 ground truth 的召回评估。** `slife2.lab.labels` 读取 JSONL 相关性标注；replay 据此计算漏斗各阶段的 Recall@k、MRR、nDCG@k 以及每个 policy 的 context recall/precision/hit rate，并列出未匹配的标注键。

@@ -778,8 +778,9 @@ class AgentCore:
             media=attach_media,
             # **The projection and the state are both this loop's.**  A turn's
             # compaction hides messages from `loop.hidden`; the list the loop
-            # advances, the record and the store never see that view.
-            present=lambda messages: compact.view(messages, loop.hidden),
+            # advances, the record and the store never see that view.  The
+            # conversation's policy snapshot renders the view.
+            present=lambda messages: loop.policy.compact_view(messages, loop.hidden),
         )
 
     def reap(self) -> None:
@@ -909,9 +910,10 @@ class AgentCore:
             ),
             max_iterations=live.agent.max_iterations,
             # The compaction threshold is a term of the conversation in the same
-            # sense: an edit reaches the next conversation, not a turn already
-            # running under the old number.
-            compact_at=live.agent.compact_at,
+            # sense: the policy snapshot carries it (`settings.compact_at`), and
+            # an edit reaches the next conversation, not a turn already running
+            # under the old number.
+            policy=live.context_policy,
             # **A run is an organization run when it took a post.**  The claim
             # records the role (`--post coder.dev`), so this is the same moment
             # the prompt's charter is read and the same fact: the tool schema and
@@ -2820,8 +2822,8 @@ class AgentCore:
         (`__context_compact_helper`), and what this side owns is the live loop: the
         state a compaction hides (`Loop.hidden`), the list it must never touch,
         and the answer's voice in the transcript.  The harness calls this when a
-        turn's measured context crosses `agent.compact_at`, and the model may
-        call it itself — the call does the same thing either way.
+        turn's measured context crosses the selected policy's `compact_at`, and
+        the model may call it itself — the call does the same thing either way.
 
         **The record is untouched, and the view is the whole list.**  A
         historical turn's messages are hidden the same transient way a spent
@@ -2895,9 +2897,10 @@ class AgentCore:
         a rebuild or compaction; between them the model had no way to know how
         close it was to the automatic threshold.  It asks here instead, and the
         answer is the last completed call's own `total_tokens` — the same figure
-        the bar shows and `compact.due` compares — plus the threshold it will be
-        compacted at.  **Not an estimate**: a measurement is what the threshold
-        acts on, so the model decides on the same number the harness will.
+        the bar shows and the policy's due check compares — plus the threshold
+        it will be compacted at.  **Not an estimate**: a measurement is what the
+        threshold acts on, so the model decides on the same number the harness
+        will.
 
         **The same live-turn rule as the other live tools.**  A call from
         another turn on this conversation is not this turn's, and a missing
@@ -2916,7 +2919,7 @@ class AgentCore:
         return compact.usage_report(
             last,
             loop.turn_prompt_window,
-            compact_at=loop.compact_at,
+            compact_at=loop.policy.settings.compact_at,
         )
 
     async def check_background_call(self, task_id: str, ctx: Context) -> dict[str, Any]:

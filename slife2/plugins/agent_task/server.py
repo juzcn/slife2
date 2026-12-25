@@ -162,6 +162,7 @@ from slife2.libs.turn.events import (
 )
 from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall
+from slife2.libs.turn.policy import ContextPolicy
 from slife2.libs.turn.prompt import opening_messages, render_instruction
 from slife2.libs.turn.runtime import (
     ModelRef,
@@ -417,6 +418,14 @@ class TaskTurn:
     #: against what a request can actually carry.  Required: the config entry
     #: states a window.
     prompt_window: int
+    #: The context policy this task started on, read from the selected
+    #: definition when the task starts — the same snapshot the agent server's
+    #: conversations take.  Its compaction half renders the view, decides
+    #: whether the pass is due (its `settings.compact_at`), applies the
+    #: selection and prices the view left.  A task is one turn and records
+    #: nothing, so a turn that overflows has no next turn to recover on: the
+    #: threshold is the bound that keeps it alive.
+    policy: ContextPolicy
     #: The rest of what it declares it reads, beside images.  A tool-result
     #: media part is gated on these the same way `attach_image` is.
     accepts_documents: bool = False
@@ -432,14 +441,9 @@ class TaskTurn:
     #: The live ids this task's own compaction has hidden from its later model
     #: calls.  The same turn-scoped projection the agent server keeps: the list
     #: `run_turn` advances is the task's whole exchange, and only the view the
-    #: model is sent shrinks (`slife2.libs.turn.compact`).
+    #: model is sent shrinks; the selected policy renders that view
+    #: (`slife2.libs.turn.compact`).
     hidden: set[str] = field(default_factory=set)
-    #: The fraction at which this task's own turn compacts itself, read from the
-    #: live config when the task starts — the same `agent.compact_at` the agent
-    #: server's conversations use.  A task is one turn and records nothing, so a
-    #: turn that overflows has no next turn to recover on: this is the bound
-    #: that keeps it alive.
-    compact_at: float = 0.0
     #: Whether the automatic pass has stopped asking: a selector that kept
     #: everything or failed has made a decision about the whole context.  A
     #: later successful call — the model's own — resumes the pass.
@@ -820,7 +824,7 @@ def build_server(
             return compact.usage_report(
                 last,
                 turn.prompt_window,
-                compact_at=turn.compact_at,
+                compact_at=turn.policy.settings.compact_at,
             )
 
         async def context_rebuild(arguments: dict[str, Any]) -> str:
@@ -975,7 +979,7 @@ def build_server(
             accepts_documents=settings.accepts_documents,
             accepts_audio=settings.accepts_audio,
             prompt_window=settings.prompt_window,
-            compact_at=current.agent.compact_at,
+            policy=current.context_policy,
             turn_ids=restored.turn_ids,
             covered=restored.covered,
             context_tokens=restored.context_tokens,
@@ -1063,7 +1067,8 @@ def build_server(
             # **The task's own view.**  A `_context_compact` call hides messages
             # from `turn.hidden`; the list `run_turn` advances is the task's
             # whole exchange, and the answer the task hands back is its own.
-            present=lambda messages: compact.view(messages, turn.hidden),
+            # The task's policy snapshot renders the view.
+            present=lambda messages: turn.policy.compact_view(messages, turn.hidden),
             background=False,
         )
         # **The loop, for the one tool that reads its bill.**  The registry was
@@ -1080,8 +1085,8 @@ def build_server(
             helpers assemble the call's arguments here, before the call, so the
             pair never starts as an empty call.  The threshold rule and the two
             failure sentences are the agent server's
-            (`slife2.libs.turn.compact.due`, `TurnRuntime.compact_arguments`):
-            a task is one turn, so the same rule has to keep it alive.
+            (`policy.compact_due`, `TurnRuntime.compact_arguments`): a task is
+            one turn, so the same rule has to keep it alive.
             """
             if call := await runtime.rebuild_call(
                 task.identity,

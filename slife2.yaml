@@ -332,10 +332,9 @@ skills:
     env:
       BAIDU_API_KEY: ${BAIDU_API_KEY}
 
-# How a turn runs; 0 iterations means no cap, 0 compact_at disables it.
+# How a turn runs; 0 iterations means no cap.
 agent:
   max_iterations: 0
-  compact_at: 0.9
   # A Jinja2 template beside this file; omit for the shipped one.
   # system_prompt: prompts/jack.j2
 
@@ -378,9 +377,9 @@ a2ui:
   max_bytes: 32768
 
 # The context policy this home runs, by name.  The policy definitions and their
-# parameters live in context.yaml beside this file.
+# parameters (including `compact_at`) live in context.yaml beside this file.
 context:
-  policy: whole_turn
+  policy: dual_granularity
 
 # Background tasks running at once per agent.
 agent-task:

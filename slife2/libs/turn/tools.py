@@ -256,7 +256,8 @@ ATTACH_IMAGE = "attach_image"
 #:
 #: **One of the two harness tools whose model call is a second trigger rather
 #: than an accident.**  The agent server calls it when a turn's measured context
-#: crosses `agent.compact_at`, and the model may call it itself: the tool is
+#: crosses the selected policy's `compact_at`, and the model may call it itself:
+#: the tool is
 #: declared, a provider can hand us the call, and the call does exactly what the
 #: harness's would have done.  Spelled once for `CHECK_NEW_INPUT`'s reason — the
 #: agent server serves it, the task serves its own body, and the loop writes the

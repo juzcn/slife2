@@ -22,7 +22,7 @@ The two decision models, and where they sit in a turn
 arguments of each decision tool through its `__<tool>_helper` before the
 automatic call, and the tool executes with them: `__context_rebuild_helper` for
 `_context_rebuild` at the first boundary, `__context_compact_helper` for
-`_context_compact` when the turn crosses `agent.compact_at`:
+`_context_compact` when the turn crosses the selected policy's `compact_at`:
 
 ```
 send_message
@@ -1821,6 +1821,7 @@ def build_server(
                     "min_similarity": settings.min_similarity,
                     "keyword_weight": settings.keyword_weight,
                     "rerank_min_score": settings.rerank_min_score,
+                    "compact_at": settings.compact_at,
                 },
                 "policy": policy.name,
                 "policy_kind": policy.kind,

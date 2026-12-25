@@ -1,4 +1,4 @@
-"""The context policy seam: production's whole-turn kind and the registry."""
+"""The context policy seam: production's dual-granularity kind and the registry."""
 
 from __future__ import annotations
 
@@ -6,12 +6,14 @@ from typing import Any
 
 import pytest
 
+from slife2.libs.turn import compact
 from slife2.libs.turn import context as decisions
+from slife2.libs.turn.messages import Message, ToolCall
 from slife2.libs.turn.policy import (
+    DUAL_GRANULARITY,
     POLICY_KINDS,
-    WHOLE_TURN,
+    DualGranularityPolicy,
     PolicySettings,
-    WholeTurnPolicy,
     build_policy,
     policy_kinds,
 )
@@ -33,11 +35,12 @@ def _turn(turn_id: int, text: str) -> dict[str, Any]:
     }
 
 
-def test_the_whole_turn_policy_is_the_shipped_arithmetic() -> None:
+def test_the_dual_granularity_policy_is_the_shipped_arithmetic() -> None:
     """Every method reproduces the expression the rebuild used before the seam."""
-    policy = WholeTurnPolicy()
-    assert policy.name == "whole_turn" and policy.kind == "whole_turn"
+    policy = DualGranularityPolicy()
+    assert policy.name == "dual_granularity" and policy.kind == "dual_granularity"
     assert policy.settings.ceiling == 0.8
+    assert policy.settings.compact_at == 0.9
     assert (
         policy.recall_budget(prompt_window=1000, base_cost=300, ceiling=0.8)
         == int(1000 * 0.8) - 300
@@ -52,25 +55,89 @@ def test_the_whole_turn_policy_is_the_shipped_arithmetic() -> None:
     assert policy.fit([2, 1], costs, 40, question=False) == []
 
 
-def test_the_whole_turn_policy_renders_the_one_builder() -> None:
+def test_the_dual_granularity_policy_renders_the_one_builder() -> None:
     rows = [_turn(1, "first"), _turn(2, "second")]
     head = {"role": "system", "content": "You are jack."}
-    assert WHOLE_TURN.render(rows, head=head) == decisions.consistent(
+    assert DUAL_GRANULARITY.render(rows, head=head) == decisions.consistent(
         decisions.messages_from_turns(rows, head=head)
     )
 
 
+def test_the_dual_granularity_policy_compacts_with_the_shipped_view_rules() -> None:
+    """The compaction half is the view, the due check, the exchange rule and
+    the estimate the live turn ran on before the contract covered compaction."""
+    messages = [
+        Message(role="system", content="you are jack"),
+        Message(role="user", content="old", mid="7.0"),
+        Message(role="user", content="now"),
+        Message(
+            role="assistant",
+            content=None,
+            mid="cur.1",
+            tool_calls=[ToolCall(id="c1", name="fake__echo")],
+        ),
+        Message(role="tool", content="ok", mid="cur.2", tool_call_id="c1"),
+    ]
+    hidden = {"7.0"}
+
+    assert DUAL_GRANULARITY.compact_view(messages, hidden) == compact.view(
+        messages, hidden
+    )
+
+    asked = DUAL_GRANULARITY.compact_due(
+        messages,
+        hidden,
+        last_tokens=900,
+        prompt_window=1000,
+        compact_at=0.9,
+        held=False,
+    )
+    assert asked is not None
+    view, candidates = asked
+    assert candidates == ["cur.1", "cur.2"]
+    # Below the threshold, or after a held pass, the same view is not asked.
+    for facts in (
+        {"last_tokens": 899, "compact_at": 0.9, "held": False},
+        {"last_tokens": 900, "compact_at": 0.0, "held": False},
+        {"last_tokens": 900, "compact_at": 0.9, "held": True},
+    ):
+        assert (
+            DUAL_GRANULARITY.compact_due(messages, hidden, prompt_window=1000, **facts)
+            is None
+        ), facts
+
+    # A half-named exchange stays whole; naming both members drops both.
+    assert DUAL_GRANULARITY.compact_apply(view, hidden, ["cur.2"]) == (
+        [],
+        [["cur.1", "cur.2"]],
+    )
+    assert DUAL_GRANULARITY.compact_apply(view, hidden, ["cur.1", "cur.2"]) == (
+        ["cur.1", "cur.2"],
+        [],
+    )
+    # An id already hidden asks for the same view and is not counted again.
+    assert DUAL_GRANULARITY.compact_apply(view, {"cur.1"}, ["cur.1", "cur.2"]) == (
+        ["cur.2"],
+        [],
+    )
+    assert DUAL_GRANULARITY.compact_usage(messages, hidden, 1000) == compact.view_usage(
+        messages, hidden, 1000
+    )
+
+
 def test_a_definition_carries_a_name_kind_and_settings() -> None:
-    tight = build_policy("whole_turn_tight", "whole_turn", PolicySettings(ceiling=0.6))
-    assert tight.name == "whole_turn_tight"
-    assert tight.kind == "whole_turn"
+    tight = build_policy(
+        "dual_granularity_tight", "dual_granularity", PolicySettings(ceiling=0.6)
+    )
+    assert tight.name == "dual_granularity_tight"
+    assert tight.kind == "dual_granularity"
     assert tight.settings.ceiling == 0.6
-    assert isinstance(tight, WholeTurnPolicy)
+    assert isinstance(tight, DualGranularityPolicy)
 
 
 def test_the_registry_names_and_builds_kinds() -> None:
-    assert POLICY_KINDS == {"whole_turn": WholeTurnPolicy}
-    assert "whole_turn" in policy_kinds()
+    assert POLICY_KINDS == {"dual_granularity": DualGranularityPolicy}
+    assert "dual_granularity" in policy_kinds()
 
 
 def test_an_unknown_kind_names_the_known_ones() -> None:

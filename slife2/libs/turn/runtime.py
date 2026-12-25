@@ -67,6 +67,7 @@ from slife2.libs.turn import compact
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.loop import AgentLoop, AutoCall
 from slife2.libs.turn.messages import Message, ToolCall
+from slife2.libs.turn.policy import ContextPolicy
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
@@ -198,7 +199,11 @@ class LiveView(Protocol):
     covered: int
     hidden: set[str]
     compact_hold: bool
-    compact_at: float
+    #: The context policy this conversation started on.  The compaction half
+    #: renders the view, decides whether the pass is due, applies the
+    #: selection and prices the view left; the conversation snapshots it with
+    #: its threshold so an edit reaches the next conversation.
+    policy: ContextPolicy
     rebuilt: bool
 
 
@@ -1098,8 +1103,9 @@ class TurnRuntime:
         failure sentence the loop writes into the pair, and the tool is not
         executed.
 
-        `view` is the projection the caller built with `compact.due`, and
-        `selectable` is its candidate set — the ids the selector may name.
+        `view` is the projection the caller built with the policy's
+        `compact_due`, and `selectable` is its candidate set — the ids the
+        selector may name.
         """
         reply = await self.context_compact_helper(
             identity,
@@ -1125,6 +1131,8 @@ class TurnRuntime:
         prompt_window: int,
         context_tokens: int = 0,
         selection: Any = None,
+        *,
+        policy: ContextPolicy | None = None,
     ) -> compact.Compacted:
         """Run one live compaction over a selection, hiding what it names.
 
@@ -1133,20 +1141,23 @@ class TurnRuntime:
         failed assembly is the pair the loop writes instead, `compact_arguments`).
         A direct caller may pass `None`, and then the selector is asked here —
         the same seam the context plugin's `rebuild` keeps for a caller that has
-        no selection of its own.
+        no selection of its own.  `policy` is the conversation's snapshot
+        (`LiveView.policy`); a direct caller that has none uses the live
+        config's selected policy.
 
-        **A selection is read before it is applied, and the exchange rule after
+        **A selection is read before it is applied, and the policy's rule after
         that.**  The model's own call writes the same `compact` list the
         selector writes, so it is read by the same parser
         (`context.parse_live`); a value of another shape is a refusal the model
         can correct, not a list to guess at — a string is iterable, so `"12.3"`
         would otherwise be read as four ids.  An id the view did not offer is
         refused whole rather than filtered out, because the rest would be a
-        selection the model did not make.  **A tool exchange named in part is
-        kept whole and the rest of the selection is applied**
-        (`compact.split_exchanges`): the pair is the unit the model has to name
-        whole, and that one unstated decision does not discard the ids it did
-        state.  The kept groups are reported in `Compacted.held`.
+        selection the model did not make.  **The selected messages the policy
+        hides are its compaction rule** (`policy.compact_apply`): the shipped
+        kind keeps a tool exchange named in part whole and applies the rest of
+        the selection — the pair is the unit the model has to name whole, and
+        that one unstated decision does not discard the ids it did state.  The
+        kept groups are reported in `Compacted.held`.
 
         `hidden` is the turn's own state and is mutated here; the caller's
         `present` callback reads it, and the turn's saved row never does.
@@ -1154,7 +1165,9 @@ class TurnRuntime:
         at = compact.opening(messages)
         if at is None:
             return compact.Compacted(seen=0, dropped=0)
-        view = compact.view(messages, hidden)
+        if policy is None:
+            policy = self.current().context_policy
+        view = policy.compact_view(messages, hidden)
         at_view = compact.opening(view)
         opening_mid = view[at_view].mid if at_view is not None else ""
         candidates = compact.selectable(view, opening_mid)
@@ -1200,15 +1213,12 @@ class TurnRuntime:
                     "exchange's assistant message"
                 ),
             )
-        # **The pair is filtered, not the selection.**  A half-named exchange is
-        # the one thing the model left unstated; the ids it did name are its
-        # decision and are applied.  Refusing the whole list here would make one
-        # missed member discard every valid drop in the same answer.
-        held = compact.split_exchanges(view, drop)
-        if held:
-            kept = {mid for group in held for mid in group}
-            drop = [mid for mid in drop if mid not in kept]
-        applied = [mid for mid in drop if mid not in hidden]
+        # **The policy hides its selection; the harness owns the view.**  A
+        # half-named exchange is the one thing the model left unstated; the ids
+        # it did name are its decision and are applied.  Refusing the whole
+        # list here would make one missed member discard every valid drop in
+        # the same answer.
+        applied, held = policy.compact_apply(view, hidden, drop)
         hidden.update(applied)
         return compact.Compacted(seen=len(view), dropped=len(applied), held=held)
 
@@ -1266,12 +1276,12 @@ class TurnRuntime:
         boundary.
         """
         asked = (
-            compact.due(
+            view.policy.compact_due(
                 view.messages,
                 view.hidden,
                 last_tokens=live.last_usage.total_tokens,
                 prompt_window=prompt_window,
-                compact_at=view.compact_at,
+                compact_at=view.policy.settings.compact_at,
                 held=view.compact_hold,
             )
             if live is not None and live.declares(CONTEXT_COMPACT)
@@ -1325,7 +1335,7 @@ class TurnRuntime:
         **The returned figure is the view this leaves**, estimated after the
         hiding, not the last call's measurement: the selection changes what the
         next request carries and nothing has run yet to measure it.  The report
-        marks the figure `~` (`compact.view_usage`).
+        marks the figure `~` (`policy.compact_usage`).
         """
         if selection is None:
             raise compact.Refusal(compact.NO_SELECTION)
@@ -1340,6 +1350,7 @@ class TurnRuntime:
             context_tokens=context_tokens,
             prompt_window=prompt_window,
             selection=selection,
+            policy=view.policy,
         )
         if result.refused:
             view.compact_hold = True
@@ -1347,7 +1358,7 @@ class TurnRuntime:
         view.compact_hold = result.dropped == 0 or bool(result.decision)
         return replace(
             result,
-            tokens=compact.view_usage(view.messages, view.hidden, prompt_window),
+            tokens=view.policy.compact_usage(view.messages, view.hidden, prompt_window),
         )
 
     async def apply_rebuild(

@@ -77,6 +77,7 @@ from slife2.libs.turn.events import (
     TurnFinished,
 )
 from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
+from slife2.libs.turn.policy import DUAL_GRANULARITY
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
@@ -117,7 +118,17 @@ def config(**task_overrides: Any) -> Config:
     base = default_config()
     compact_at = task_overrides.pop("compact_at", None)
     if compact_at is not None:
-        base = replace(base, agent=replace(base.agent, compact_at=compact_at))
+        policy = replace(
+            DUAL_GRANULARITY,
+            settings=replace(DUAL_GRANULARITY.settings, compact_at=compact_at),
+        )
+        base = replace(
+            base,
+            context_config=replace(
+                base.context_config,
+                policies={**base.context_config.policies, policy.name: policy},
+            ),
+        )
     return replace(base, agent_task=AgentTaskSettings(**task_overrides))
 
 
