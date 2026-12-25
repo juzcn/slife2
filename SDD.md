@@ -75,7 +75,7 @@ reviewers checking a change against the invariants.
 | **Approval level** | `machine` or `human`, per action class; a class nobody writes takes the default, and a missing default is `human`. |
 | **Conversation id** | The pair `(agent, subagent)` identifying the conversation a call is for; the subagent component is empty for an agent's own conversation. |
 | **Conversation key** | `(home, agent, subagent)`: the identity a shared server keys per-conversation state by; unique on a machine. |
-| **Home** | A data directory holding `slife2.yaml`, `AGENTS.md`, `skills/`, `jobs/`, and `agents/`. A home may contain several agents. |
+| **Home** | A data directory holding `slife2.yaml`, `context.yaml`, `AGENTS.md`, `skills/`, `jobs/`, and `agents/`. A home may contain several agents. |
 | **Plugin** | One of slife2's own MCP servers, started and shared by the launcher. An external MCP server is not a plugin. |
 | **Family** | A plugin that owns one configuration section or folder and declares the rows it holds to the hub. |
 | **Source** | The name a plugin files rows under: an `mcp:` server, a `rest-api:` document, or the whole of a `skills`, `cli`, or `job` collection. |
@@ -99,6 +99,7 @@ reviewers checking a change against the invariants.
 | A2A-over-MQTT profile 0.1 (`emqx/mqtt-for-ai`, `specification/0.1/basic/mqtt_transport.md`, over A2A v1.0.0) | Wire protocol of the peer and subagent networks; §9.2 states the conformance claim. |
 | OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages APIs | Model wire protocols. |
 | `slife2.yaml` | Annotated configuration reference shipped with the project. |
+| `context.yaml` | Annotated reference of the named context-policy definitions, shipped beside `slife2.yaml` and installed into every home. |
 | `AGENTS.md` | The model's guide to its tools: a home file beside the configuration, shipped and installed into every home; the system's deliverable, not a document to edit. |
 
 ### 1.6 Document conventions
@@ -161,7 +162,8 @@ terminal and an MCP client of the tool hub and the model backends.
    configuration entry, not the loop. Adding a tool adds an entry or a plugin,
    not a branch in the conversation code.
 3. **One description of the machine.** `slife2.yaml` is the only statement of
-   which providers, servers, sections, and capabilities exist.
+   which providers, servers, sections and capabilities exist; `context.yaml`
+   beside it is the only statement of the named context policies.
 4. **Explicit failure.** A missing plugin fails the turn; a malformed
    configuration fails the start; a refusal is a failure, not a silently
    degraded success.
@@ -285,7 +287,7 @@ call is the approval point.
 | Context | Choose the context a turn runs on | A decision call per turn decides what to keep and what to recall — and, when a recall returns candidates, one internal authoritative second keep over the complete context; the log is the permanent record. |
 | Person work vs machine work | Conversation for model work; code for deterministic work | Scheduling is an expression code reads; delegation is a tool the model calls. |
 | Plugin vs library | A process if it holds a credential, SDK, or connection | The agent loop never holds a provider key; files are opened in-process. |
-| Configuration | One file, read per turn | An edit reaches the next turn rather than the next restart. |
+| Configuration | Two files (`slife2.yaml`, `context.yaml`), read per call | An edit reaches the next call rather than the next restart. |
 | Names | Model-facing names are semantic, never protocol names | `peer_agent_*`, `subagent_*`, `turn_read`; no `a2a` in anything the model reads. |
 | Failures | Raise or fail the turn; no silent fallbacks | A fallback heals or hard-fails, is registered, and is said. |
 
@@ -507,22 +509,25 @@ plugin upstreams use the plugin transport, so they carry no SSE ceiling either.
 
 ### 4.1 Configuration as the system description
 
-One file, `slife2.yaml`, inside a home, is read by every process. It is the only
-place that says what exists: which providers and models, which servers and
-addresses, which tool families and entries, where embeddings come from, which
-model is the default, and which networks and tunnels are enabled. The launcher's
-server list is derived from it: `Config.plugins()` answers the wire protocols
-some provider actually uses, then the local servers. A protocol no provider
-speaks is not started; a provider is a row in a backend's configuration, not a
-process.
+Two files inside a home, `slife2.yaml` and `context.yaml`, are read by every
+process. `slife2.yaml` says what exists: which providers and models, which
+servers and addresses, which tool families and entries, where embeddings come
+from, which model is the default, and which networks and tunnels are enabled.
+`context.yaml` beside it defines the named context policies and
+`slife2.yaml`'s `context.policy` selects one (§5.5). The launcher's
+server list is derived from `slife2.yaml`: `Config.plugins()` answers the wire
+protocols some provider actually uses, then the local servers. A protocol no
+provider speaks is not started; a provider is a row in a backend's
+configuration, not a process.
 
-A missing file is fatal, and so is a malformed one. There is no default machine:
-a home without `slife2.yaml` stops the start with a one-line message naming the
-directory searched, and a file that exists and cannot be read stops it naming
-the file and the mistake. The file must name at least one provider and at least
-one embedding provider: there is no built-in provider or embedder.
+A missing file is fatal, and so is a malformed one. There is no default machine
+and no built-in context policy: a home without `slife2.yaml` or `context.yaml`
+stops the start with a one-line message naming the directory or file, and a
+file that exists and cannot be read stops it naming the file and the mistake.
+`slife2.yaml` must name at least one provider and at least one embedding
+provider: there is no built-in provider or embedder.
 
-`AGENTS.md` is the second required document: the model's guide to its tools,
+`AGENTS.md` is required as well: the model's guide to its tools,
 included in the system prompt and read from the home at that moment, so a
 replacement reaches the next conversation. **It is the system's deliverable, not
 the operator's document**: a person may read it, an edit is not supported, and a
@@ -937,9 +942,10 @@ moving the home does not invalidate the marker. The size is one `stat` of the
 file the cabinet wrote; the marker counts no lines and no characters.
 
 **The bound is bytes, not tokens.** It is a size cap on one result, not a token
-accounting of the conversation; the recall's `context.ceiling` is the token
-guard. Bytes cost one expression to measure and track text volume across scripts
-better than characters do; the readers' addresses stay characters.
+accounting of the conversation; the selected policy definition's `ceiling` is
+the token guard. Bytes cost one expression to measure and track text volume
+across scripts better than characters do; the readers' addresses stay
+characters.
 
 The head is the largest prefix of the tool's own text that fits, so nothing is
 rewritten. `dump_read` reads it by line or by character and `dump_grep` finds
@@ -1315,8 +1321,10 @@ Rules:
   builders would drift into two conversations.
 
 **The context compaction is a view, not an edit.** `_context_compact` hides the
-live ids this turn no longer needs from the list the rest of the turn is sent
-(`libs/turn/compact.py`). A call with `compact` is a selection checked against
+live ids this turn no longer needs from the list the rest of the turn is sent.
+The selected policy's compaction half renders that view and decides the exchange
+rule (`libs/turn/policy.py`); the shipped kind's pure rules live in
+`libs/turn/compact.py`. A call with `compact` is a selection checked against
 the view; a call with no `compact` is refused, and the harness asks
 `__context_compact_helper` first under §5.3's contract. The annotation is on the
 person's and the tool's
@@ -1374,7 +1382,7 @@ stamps it, so editing a definition or the selection reaches the next call.
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
-| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots it when it starts, like `agent.max_iterations`. |
+| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected policy when it starts, like `agent.max_iterations`. |
 
 **A policy owns the mechanical half of both granularities.** A definition's
 kind is the contract between a turn-granularity rebuild and a
@@ -2951,8 +2959,9 @@ user message rather than an answer call.
 
 ### 11.1 Configuration file
 
-One `slife2.yaml` inside a home, and one `machine.yaml` per machine. A home's
-sections are the system's per-home vocabulary:
+One `slife2.yaml` and its sibling `context.yaml` inside a home, and one
+`machine.yaml` per machine. `slife2.yaml`'s sections are the system's per-home
+vocabulary:
 
 | Section | Reader |
 |---|---|
@@ -2961,7 +2970,7 @@ sections are the system's per-home vocabulary:
 | `agent-task:` | The agent-task server |
 | `subagent:` | The agent server and the local network plugin |
 | `embeddings:` | The context store, the cabinet, and the tool hub; `embeddings.default:` selects the provider |
-| `context:` | The context plugin |
+| `context:` | The context plugin for the rebuild half, and the agent server and agent-task server for the compaction half; the definition it selects is in `context.yaml` |
 | `tool_load:` | The tool hub |
 | `tool_result:` | The harness, the cabinet's readers and `dump_read`/`dump_grep`, and both servers' fitting of an oversized result |
 | `a2ui:` | `slife2-a2ui`, and the terminal renderer |
@@ -2998,8 +3007,11 @@ section has one owner, and that owner reads the section in full. A value another
 process also reads is a shared fact, stated rather than accidental: the plugin
 reads its own address from the machine file's `servers:`; the agent server resolves
 `provider/model` from `providers:`; the agent-task server reads `agent:` because
-a task is the agent working; the terminal holds its own `peer_agent:` mesh
-connection. No other section is read by a second process.
+a task is the agent working; the agent server, the agent-task server and the
+context plugin all read the selected policy definition in `context.yaml` — its
+two halves are the rebuild and the compaction of the same conversation; the
+terminal holds its own `peer_agent:` mesh connection. No other section is read
+by a second process.
 
 `wsl_port_offset` is a top-level number in the machine file rather than a
 section. It moves every configured server port, and only inside WSL's mirrored
@@ -3114,11 +3126,11 @@ it a maintenance burden.
 
 ### 11.3 Data directory
 
-A home is a data directory: `slife2.yaml`, `AGENTS.md`, `skills/`, `jobs/`,
-`agents/` (one directory per agent), and `agents/tools.db` (the shared
-catalogue). `--data-dir` and `SLIFE2_DATA_DIR` name the home. A child process is
-spawned with the resolved directory, so a relative path cannot be re-resolved
-underneath the working directory it is given.
+A home is a data directory: `slife2.yaml`, `context.yaml`, `AGENTS.md`,
+`skills/`, `jobs/`, `agents/` (one directory per agent), and `agents/tools.db`
+(the shared catalogue). `--data-dir` and `SLIFE2_DATA_DIR` name the home. A
+child process is spawned with the resolved directory, so a relative path cannot
+be re-resolved underneath the working directory it is given.
 
 A directory may hold several agents. They share its configuration, its skills,
 and its catalogue; the tool set is the configuration's. A name is not a property
@@ -3521,9 +3533,10 @@ runs the real turn pipeline. `context.yaml` holds the policy definitions
 - `trace:` — off in the shipped file (`enabled: false`). `enabled: true` writes
   one JSONL event per rebuild under `trace.path` (default
   `runtime/context-trace/`), outside `turns.db`: an event id, the slife2
-  version, the policy name and kind, the decision, the embedding and reranker
-  model facts, the ranked candidates with similarity and rerank scores,
-  per-turn costs, the budget arithmetic, the selection, the rendered estimate.
+  version, the policy name, kind and settings, the decision, the embedding and
+  reranker model facts, the ranked candidates with similarity and rerank
+  scores, per-turn costs, the budget arithmetic, the selection, the rendered
+  estimate.
 - `eval:` — defaults for `python -m slife2.lab.replay` and the eval lane's
   default policy list: `policies`, `ceiling_sweep`, `out`. Replay loads the
   home's `context.yaml`, reads its trace, re-runs each event's recorded
@@ -3684,9 +3697,9 @@ Each invariant is stated as an assertion. A change that violates one is a defect
    registered in Appendix C with its outlet; **a log line is not an outlet**.
 8. **One rule, one place.** A name, a path, a cap, a sentence, or a vocabulary
    that two modules need is stated once and imported, never copied.
-9. **The configuration file is the only description of what exists.** Every
-   process reads it as it is now, not as it was at boot, for everything a turn can
-   see.
+9. **The configuration files are the only description of what exists.** Every
+   process reads them as they are now, not as they were at boot, for everything
+   a turn can see.
 10. **A message that arrives becomes a turn, and the turn records where it came
     from.**
 11. **A client proves which server it reached** before believing anything that

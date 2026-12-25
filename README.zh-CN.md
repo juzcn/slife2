@@ -40,7 +40,7 @@
 | **catalogue** | 模型可以发现的所有工具、playbook、job 和命令。 |
 | **job** | `jobs/` 里的一个 Python 函数，暴露为工具 `job__<name>`。 |
 | **dump** | 因为对对话而言过大而完整保存在文件柜中的工具输出。 |
-| **home** | 一个数据目录：配置、`AGENTS.md`、skills、jobs、agents。 |
+| **home** | 一个数据目录：配置（`slife2.yaml`、`context.yaml`）、`AGENTS.md`、skills、jobs、agents。 |
 | **运行时目录** | 共享 server 在整台机器范围内的记录、锁和日志。 |
 
 ## 环境要求
@@ -147,7 +147,7 @@ uv run credstore set DEEPSEEK_API_KEY
 export DEEPSEEK_API_KEY=...
 ```
 
-`slife2.yaml` 和它旁边的 `context.yaml` 是必需的——没有内置配置。安装器把这两个随附文件放入新的 home；源码检出使用代码旁的 `slife2.yaml` 和 `context.yaml`。`AGENTS.md` 同样必需；它由安装器写入，重装会替换它。机器级文件 `machine.yaml` 由安装器播种到默认 home 旁（`~/.slife2/machine.yaml`），并随版本更新：旧的保留为 `machine-deprecated.yaml`。
+`slife2.yaml` 和它旁边的 `context.yaml` 是必需的——没有内置配置或上下文策略。安装器把这两个随附文件放入新的 home；源码检出使用代码旁的 `slife2.yaml` 和 `context.yaml`。`AGENTS.md` 同样必需；它由安装器写入，重装会替换它。机器级文件 `machine.yaml` 由安装器播种到默认 home 旁（`~/.slife2/machine.yaml`），并随版本更新：旧的保留为 `machine-deprecated.yaml`。
 
 ### Docker
 
@@ -355,9 +355,9 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 ### 位置
 
-配置文件是数据目录里的 `slife2.yaml`。当工作目录是本源码检出目录——其 `pyproject.toml` 点名了本项目——时，数据目录就是该工作目录；否则是 `~/.slife2`。用 `--data-dir DIR` 或 `SLIFE2_DATA_DIR` 覆盖它。
+配置文件是数据目录里的 `slife2.yaml` 和 `context.yaml`。当工作目录是本源码检出目录——其 `pyproject.toml` 点名了本项目——时，数据目录就是该工作目录；否则是 `~/.slife2`。用 `--data-dir DIR` 或 `SLIFE2_DATA_DIR` 覆盖它。
 
-文件是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录；文件无法加载时，启动会停止，并指出文件与错误。
+`slife2.yaml` 是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录或文件；文件无法加载时，启动会停止，并指出文件与错误。
 
 **与它并列的 `context.yaml`** 定义该 home 可选的上下文 policy：`slife2.yaml` 的 `context.policy` 按名字选中其中一个。一个 policy 是双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 policy 的参数组成——`ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`、`compact_at`；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；选中了不存在的定义会在加载时被拒绝。残留的 `agent.compact_at` 同样会被拒绝：压缩阈值属于选中的策略定义。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
 
@@ -367,7 +367,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 `AGENTS.md` 与配置并列，同样必需。它是模型对其工具的指南，包含在每个对话开头的 system prompt 中。它是系统的交付物，不是供人编辑的文件：重装会替换它，也不存在 `AGENTS-default.md`。你自己要追加的 prompt 内容，应放在 `agent.system_prompt` 点名的模板中。
 
-`slife2.yaml` 可以安全地提交到版本库。它不应包含秘密；每个凭据都是运行时解析的 `${VAR}` 引用。
+`slife2.yaml` 与 `context.yaml` 可以安全地提交到版本库。它们不应包含秘密；每个凭据都是运行时解析的 `${VAR}` 引用。
 
 ### 配置节
 
@@ -381,7 +381,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `cli:` | 机器上已经安装的命令。 |
 | `skills:` | `skills/` 下 playbook 的环境。 |
 | `agent:` | 迭代上限和 system-prompt 模板。 |
-| `context:` | 选择该 home 运行的上下文 policy（`policy: <名字>`），定义在 `context.yaml` 中。 |
+| `context:` | 选择该 home 运行的上下文 policy（`policy: <名字>`），定义在 `context.yaml` 中；其重建与压缩两半分别由 context 插件和运行 turn 的 server 读取。 |
 | `tui:` | 窗口的显示模式（`display: classic` 或 `live`）。 |
 | `agent-task:` | `max_running`，每个 agent 的后台任务数。 |
 | `subagent:` | `max_running` 和本地 subagent 网络的 `org`；broker 和 provider 属于机器配置。 |
@@ -460,7 +460,7 @@ eval:
 
 ### Context engineering 实验室
 
-`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。线上运行的是通用 agent，实验平台共享它的配置界面而不是另起一套模式，因此在这里度量的 policy 定义就是 agent 实际运行的策略。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife2 版本、policy 名与 kind、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `turns.db`。
+`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。线上运行的是通用 agent，实验平台共享它的配置界面而不是另起一套模式，因此在这里度量的 policy 定义就是 agent 实际运行的策略。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife2 版本、policy 名、kind 与 settings、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `turns.db`。
 
 `python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render）重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
@@ -819,7 +819,7 @@ subagent:
 
 ### 多个数据目录
 
-一个数据目录可以容纳多个 agent。它们共享该目录的 `slife2.yaml`、`skills/` 和 `agents/tools.db`，因此运行在同一套工具上。一个 agent 加载的工具，对另一个来说也已加载。
+一个数据目录可以容纳多个 agent。它们共享该目录的 `slife2.yaml`、`context.yaml`、`skills/` 和 `agents/tools.db`，因此运行在同一套工具上。一个 agent 加载的工具，对另一个来说也已加载。
 
 agent 身份独立于目录。`--agent jack --data-dir D` 命名 agent，并指明它的文件去哪里。名字在整台机器上只能被占用一次，因此另一个数据目录中的第二个活 `jack` 会被拒绝。系统不会记住一个名字以前用过哪个目录。
 

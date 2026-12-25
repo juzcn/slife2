@@ -55,7 +55,7 @@ a reader does belongs in the design document.
 | **Catalogue** | Every tool, playbook, job, and command the model may discover. |
 | **Job** | One Python function in `jobs/`, exposed as the tool `job__<name>`. |
 | **Dump** | A tool output stored whole in the cabinet because it was too large for the conversation. |
-| **Home** | A data directory: configuration, `AGENTS.md`, skills, jobs, agents. |
+| **Home** | A data directory: configuration (`slife2.yaml`, `context.yaml`), `AGENTS.md`, skills, jobs, agents. |
 | **Runtime directory** | The machine-wide records, locks, and logs of the shared servers. |
 
 ## Requirements
@@ -194,10 +194,11 @@ export DEEPSEEK_API_KEY=...
 ```
 
 `slife2.yaml` and `context.yaml` beside it are required — there is no built-in
-configuration. The installer seeds both shipped files into a new home; a
-checkout uses the `slife2.yaml` and `context.yaml` beside its code. `AGENTS.md`
-is required too; the installer writes it, and a reinstall replaces it. The machine-level file `machine.yaml` is seeded beside the default
-home (`~/.slife2/machine.yaml`) only when absent.
+configuration or context policy. The installer seeds both shipped files into a
+new home; a checkout uses the `slife2.yaml` and `context.yaml` beside its code.
+`AGENTS.md` is required too; the installer writes it, and a reinstall replaces
+it. The machine-level file `machine.yaml` is seeded beside the default home
+(`~/.slife2/machine.yaml`) only when absent.
 
 ### Docker
 
@@ -527,15 +528,15 @@ the model as the tool result.
 
 ### Location
 
-The configuration file is `slife2.yaml` inside the data directory. The data
-directory is the working directory when it is this checkout — its
-`pyproject.toml` names the project — otherwise `~/.slife2`. Use `--data-dir DIR`
-or `SLIFE2_DATA_DIR` to override it.
+The configuration files are `slife2.yaml` and `context.yaml` inside the data
+directory. The data directory is the working directory when it is this checkout
+— its `pyproject.toml` names the project — otherwise `~/.slife2`. Use
+`--data-dir DIR` or `SLIFE2_DATA_DIR` to override it.
 
-The file is required, and it must name at least one provider under `providers:`
-and one embedding provider under `embeddings:`. A missing file stops the start
-with a one-line error naming the directory searched; a file that cannot be loaded
-stops it naming the file and the mistake.
+`slife2.yaml` is required, and it must name at least one provider under
+`providers:` and one embedding provider under `embeddings:`. A missing file
+stops the start with a one-line error naming the directory or file; a file that
+cannot be loaded stops it naming the file and the mistake.
 
 **`context.yaml` sits beside it** and defines the named context policies:
 `slife2.yaml`'s `context.policy` selects one by name. A policy is a
@@ -571,8 +572,8 @@ opens with. It is the system's deliverable, not a file to edit: a reinstall
 replaces it, and there is no `AGENTS-default.md`. A prompt addition of your own
 belongs in a template named by `agent.system_prompt`.
 
-`slife2.yaml` is safe to check in. It should contain no secrets; every credential
-is a `${VAR}` reference resolved at runtime.
+`slife2.yaml` and `context.yaml` are safe to check in. They should contain no
+secrets; every credential is a `${VAR}` reference resolved at runtime.
 
 ### Sections
 
@@ -586,7 +587,7 @@ is a `${VAR}` reference resolved at runtime.
 | `cli:` | Commands already installed on the machine. |
 | `skills:` | Environment for playbooks under `skills/`. |
 | `agent:` | The iteration cap and the system-prompt template. |
-| `context:` | Selects the context policy this home runs (`policy: <name>`), defined in `context.yaml`. |
+| `context:` | Selects the context policy this home runs (`policy: <name>`), defined in `context.yaml`; its rebuild and compaction halves are read by the context plugin and the turn-running servers. |
 | `tui:` | The window's display mode (`display: classic` or `live`). |
 | `agent-task:` | `max_running`, the number of background tasks per agent. |
 | `subagent:` | `max_running` and the `org` for the local subagent network; its broker and provider are the machine config's. |
@@ -688,9 +689,9 @@ unless you turn it on. Production is the general agent and the lab shares its
 config surface rather than a separate mode, so a policy definition measured
 here is the one the agent runs. With `trace.enabled: true`, the context plugin
 writes one JSONL event per rebuild under the trace path — event id, slife2
-version, policy name and kind, the decision, embedding and reranker model
-facts, ranked candidates with similarity and rerank scores, per-turn costs,
-budget arithmetic, selection and rendered estimate — outside `turns.db`.
+version, policy name, kind and settings, the decision, embedding and reranker
+model facts, ranked candidates with similarity and rerank scores, per-turn
+costs, budget arithmetic, selection and rendered estimate — outside `turns.db`.
 
 `python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
 [--labels FILE]` replays those events offline through the named definitions —
@@ -1318,8 +1319,8 @@ start. An external `mcp:` entry's stdio child writes its own file under `logs/`.
 ### Multiple data directories
 
 A data directory may hold several agents. They share its `slife2.yaml`, its
-`skills/`, and its `agents/tools.db`, so they run on the same tool set. A tool
-loaded by one is loaded for the other.
+`context.yaml`, its `skills/`, and its `agents/tools.db`, so they run on the
+same tool set. A tool loaded by one is loaded for the other.
 
 Agent identity is independent of the directory. `--agent jack --data-dir D` names
 the agent and says where its files go. The name is claimed once per machine, so a
