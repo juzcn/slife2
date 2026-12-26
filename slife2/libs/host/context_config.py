@@ -1,17 +1,24 @@
-"""`context.yaml` — a home's context-policy definitions, beside `slife2.yaml`.
+"""`context.yaml` — a home's context surfaces and their policies, beside `slife2.yaml`.
 
-**Two files, two jobs.**  `slife2.yaml` selects a policy (`context.policy:
-dual_granularity`); `context.yaml` defines what the named policies are — each
-one a `kind` (the implementation, `slife2.libs.turn.policy`) plus that
-policy's parameters (`ceiling`, `recall_page_limit`, `min_similarity`,
-`keyword_weight`, `rerank_min_score`, `compact_at`).  A policy is a
-dual-granularity contract: a turn-granularity rebuild and a message-granularity
-compaction, so the threshold of the compaction belongs to the same definition
-as the rebuild's recall arithmetic.  No parameter is written twice: a
-definition carries its own, and the selection is one name.  The same kind may
-be defined more than once under different names, so `dual_granularity` and
-`dual_granularity_tight` are two selectable policies the replay can compare —
-an experiment is a definition and a one-line selection, not a code change.
+**No global context policy: context engineering is a tree of surfaces.**  Each
+surface — and, in time, each sub-surface — owns its own named policies and its
+own selection; `slife2.yaml` carries no context section.  Today the tree has
+two top-level surfaces:
+
+* `tool_schema` is a container with two sub-surfaces: `tool_load` (autoload +
+  unload/threshold, kind `autoload_unload`) and `tool_result` (the head of an
+  oversized result + its dump file, kind `keep_head_dump`).
+* `messages` is a leaf (no sub-surfaces yet): each definition is a `kind` plus
+  its parameters (`ceiling`, `recall_page_limit`, `min_similarity`,
+  `keyword_weight`, `rerank_min_score`, `compact_at`), a dual-granularity
+  contract of a turn-granularity rebuild and a message-granularity compaction.
+
+Every leaf surface node has `policy:` (the selected definition name) and
+`policies:` (named definitions, each a `kind` and that surface's parameters);
+other mapping keys are sub-surfaces.  The same kind may be defined more than
+once under different names, so `dual_granularity` and `dual_granularity_tight`
+are two selectable policies the replay can compare — an experiment is a
+definition and a one-line selection, not a code change.
 
 **Delivered like `slife2.yaml`.**  The installer seeds it into every home (the
 shipped copy follows the release; the replaced one is kept as
@@ -29,7 +36,7 @@ copy) and `eval:` (defaults for `python -m slife2.lab.replay`).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -51,18 +58,31 @@ from slife2.libs.host.section import (
     refuse_unknown,
 )
 from slife2.libs.turn.policy import (
+    AUTOLOAD_UNLOAD,
+    DEFAULT_TOOL_RESULT_BYTES,
     DUAL_GRANULARITY,
-    ContextPolicy,
-    PolicySettings,
-    build_policy,
-    policy_kinds,
+    KEEP_HEAD_DUMP,
+    MIN_TOOL_RESULT_BYTES,
+    REQUIRED_AUTOLOAD,
+    MessagesPolicy,
+    MessagesSettings,
+    ToolLoadPolicy,
+    ToolLoadSettings,
+    ToolResultPolicy,
+    ToolResultSettings,
+    build_messages_policy,
+    build_tool_load_policy,
+    build_tool_result_policy,
+    messages_policy_kinds,
+    tool_load_policy_kinds,
+    tool_result_policy_kinds,
 )
 
 #: The file's name, beside a home's `slife2.yaml`.
 CONTEXT_CONFIG_NAME = "context.yaml"
 
 #: The one format version this build reads.
-CONTEXT_CONFIG_VERSION = 1
+CONTEXT_CONFIG_VERSION = 2
 
 
 class ContextConfigError(ValueError):
@@ -89,9 +109,9 @@ class TraceSettings:
 class EvalSettings:
     """What `python -m slife2.lab.replay` compares by default for this home."""
 
-    #: Policy definition names to replay each event through.  Left out of the
-    #: file, load uses `dual_granularity` when defined, otherwise every defined
-    #: name; an explicit list is validated against the definitions.
+    #: Messages policy definition names to replay each event through.  Left out
+    #: of the file, load uses `dual_granularity` when defined, otherwise every
+    #: defined name; an explicit list is validated against the definitions.
     policies: tuple[str, ...] = ("dual_granularity",)
     #: Ceiling fractions to sweep in addition to the recorded one; empty means
     #: only the recorded settings are replayed.
@@ -101,31 +121,95 @@ class EvalSettings:
 
 
 @dataclass(frozen=True)
-class ContextConfig:
-    """One home's parsed `context.yaml`: definitions, trace and replay defaults."""
+class Surface:
+    """One leaf surface of `context.yaml`: its selection and named policies."""
 
-    #: The file it came from; `None` for the in-memory base a test injects.
-    path: Path | None = None
-    #: Named policy definitions, each a `kind` implementation with its settings.
-    policies: Mapping[str, ContextPolicy] = field(default_factory=dict)
-    trace: TraceSettings = field(default_factory=TraceSettings)
-    eval: EvalSettings = field(default_factory=EvalSettings)
+    #: The surface's dotted path, e.g. `tool_schema.tool_load` or `messages`.
+    path: str
+    #: The name of the definition this surface runs.
+    selected: str
+    #: The named definitions, each a policy of that surface's kind.
+    policies: Mapping[str, Any]
 
-    def policy_names(self) -> tuple[str, ...]:
-        """The defined names, sorted."""
-        return tuple(sorted(self.policies))
-
-    def policy_named(self, name: str) -> ContextPolicy:
-        """The definition *name* names, or a refusal naming the defined ones."""
-        found = self.policies.get(name)
+    def policy(self) -> Any:
+        """The definition `policy:` selects."""
+        found = self.policies.get(self.selected)
         if found is None:
-            known = ", ".join(self.policy_names()) or "none"
-            where = self.path if self.path is not None else CONTEXT_CONFIG_NAME
+            known = ", ".join(sorted(self.policies)) or "none"
             raise ContextConfigError(
-                f"{where}: context.policy names {name!r}, which is not a "
+                f"{self.path}.policy names {self.selected!r}, which is not a "
                 f"defined policy (defined: {known})"
             )
         return found
+
+
+@dataclass(frozen=True)
+class ContextConfig:
+    """One home's parsed `context.yaml`: surface policies, trace and replay defaults."""
+
+    #: The file it came from; `None` for the in-memory base a test injects.
+    path: Path | None = None
+    #: Leaf surface path -> its selection and named definitions.
+    surfaces: Mapping[str, Surface] = field(default_factory=dict)
+    trace: TraceSettings = field(default_factory=TraceSettings)
+    eval: EvalSettings = field(default_factory=EvalSettings)
+
+    def named(self, path: str, name: str) -> Any:
+        """The definition *name* on surface *path*, or a refusal naming the defined ones."""
+        surface = self.surfaces.get(path)
+        where = self.path if self.path is not None else CONTEXT_CONFIG_NAME
+        if surface is None:
+            raise ContextConfigError(f"{where}: surface {path!r} is not defined")
+        found = surface.policies.get(name)
+        if found is None:
+            known = ", ".join(sorted(surface.policies)) or "none"
+            raise ContextConfigError(
+                f"{where}: {path}.policy names {name!r}, which is not a "
+                f"defined policy (defined: {known})"
+            )
+        return found
+
+    def selected(self, path: str) -> Any:
+        """The policy surface *path* selects."""
+        surface = self.surfaces.get(path)
+        where = self.path if self.path is not None else CONTEXT_CONFIG_NAME
+        if surface is None:
+            raise ContextConfigError(f"{where}: surface {path!r} is not defined")
+        return surface.policy()
+
+    def tool_load_policy(self) -> ToolLoadPolicy:
+        """The selected `tool_schema.tool_load` policy."""
+        return self.selected("tool_schema.tool_load")
+
+    def tool_result_policy(self) -> ToolResultPolicy:
+        """The selected `tool_schema.tool_result` policy."""
+        return self.selected("tool_schema.tool_result")
+
+    def messages_policy(self) -> MessagesPolicy:
+        """The selected `messages` policy."""
+        return self.selected("messages")
+
+    def messages_names(self) -> tuple[str, ...]:
+        """The defined `messages` policy names, sorted."""
+        return tuple(sorted(self.surfaces["messages"].policies))
+
+    def messages_named(self, name: str) -> MessagesPolicy:
+        """The `messages` definition *name* names, or a refusal naming the defined ones."""
+        return self.named("messages", name)
+
+    def selected_policies(self) -> dict[str, Any]:
+        """The selected policy of every surface, keyed by its dotted path."""
+        return {
+            path: surface.policy() for path, surface in sorted(self.surfaces.items())
+        }
+
+    def selecting(self, path: str, name: str) -> ContextConfig:
+        """A copy with surface *path* selecting definition *name*."""
+        self.named(path, name)
+        surface = self.surfaces[path]
+        return replace(
+            self, surfaces={**self.surfaces, path: replace(surface, selected=name)}
+        )
 
     def _home(self, fallback: Path) -> Path:
         return self.path.parent if self.path is not None else fallback
@@ -141,8 +225,8 @@ class ContextConfig:
         return path if path.is_absolute() else self._home(home) / path
 
 
-#: The parameters a policy definition may write, one tuple for validation.
-_POLICY_FIELDS: tuple[Field, ...] = (
+#: The parameters a `messages` policy definition may write.
+_MESSAGES_FIELDS: tuple[Field, ...] = (
     Field(
         "ceiling",
         read_number,
@@ -223,75 +307,222 @@ _EVAL_FIELDS: tuple[Field, ...] = (
 )
 
 
-def _one_policy(name: str, raw: Any) -> ContextPolicy:
-    """One named definition: a required `kind` and its settings."""
-    where = f"policies.{name}"
+def _autoload_keeps_the_required_set(names: tuple[str, ...], where: str) -> None:
+    """**The autoload list has to keep the names the system works by.**
+
+    `REQUIRED_AUTOLOAD` is the set a request cannot run without — a harness pair
+    naming a tool the request does not declare is a 400 the model could not
+    avoid — so a config that drops one is refused here rather than at that turn.
+    Writing the policy without `autoload` keeps the default set; writing it
+    adds to the required set only by being a superset, never by replacing it.
+    """
+    if any(not name.strip() for name in names):
+        raise SectionError(f"{where}: a tool name cannot be blank")
+    missing = [name for name in REQUIRED_AUTOLOAD if name not in names]
+    if missing:
+        raise SectionError(
+            f"{where}: missing {', '.join(missing)} — the system works by "
+            f"these, so they must stay in the list"
+        )
+
+
+_TOOL_LOAD_FIELDS: tuple[Field, ...] = (
+    Field(
+        "threshold",
+        read_int,
+        # A threshold of zero is a tool list that is always empty, which is not
+        # a configuration to accept quietly: the model would have `tool_search`
+        # and no way to keep what it found.
+        check=bound(
+            lambda count: count >= 1,
+            "{value} would evict every tool the model loads, leaving it a "
+            "search it cannot keep",
+        ),
+    ),
+    Field("autoload", read_list, check=_autoload_keeps_the_required_set),
+)
+
+
+def _migrated_to_bytes(value: Any, where: str) -> Any:
+    """`tokens:` — the key's old name, with the sentence that says so."""
+    raise SectionError(
+        f"{where} is now `bytes` — the bound is a size, not a token budget; "
+        f"32 KiB is 32768, or leave the key out"
+    )
+
+
+_TOOL_RESULT_FIELDS: tuple[Field, ...] = (
+    # `tokens` first, so a definition that still says it gets the migration
+    # sentence rather than a bound about `bytes`.
+    Field("tokens", _migrated_to_bytes),
+    Field(
+        "bytes",
+        read_int,
+        # A budget below the window's own address is a reader that can return no
+        # line at all and a truncation that can keep no head.
+        check=bound(
+            lambda size: size >= MIN_TOOL_RESULT_BYTES,
+            "{value} is smaller than the window's own address — set at least "
+            f"{MIN_TOOL_RESULT_BYTES} (the default is "
+            f"{DEFAULT_TOOL_RESULT_BYTES}), or leave the key out",
+        ),
+    ),
+)
+
+
+#: The sub-surfaces each container surface accepts.
+_SURFACE_CHILDREN: dict[str, tuple[str, ...]] = {
+    "tool_schema": ("tool_load", "tool_result"),
+    "messages": (),
+    "tool_schema.tool_load": (),
+    "tool_schema.tool_result": (),
+}
+
+#: Each leaf surface's settings type, field tuple, kind list and builder.
+_LEAF_SURFACES: dict[
+    str,
+    tuple[
+        Any,
+        tuple[Field, ...],
+        Callable[[], tuple[str, ...]],
+        Callable[[str, str, Any], Any],
+    ],
+] = {
+    "tool_schema.tool_load": (
+        ToolLoadSettings(),
+        _TOOL_LOAD_FIELDS,
+        tool_load_policy_kinds,
+        build_tool_load_policy,
+    ),
+    "tool_schema.tool_result": (
+        ToolResultSettings(),
+        _TOOL_RESULT_FIELDS,
+        tool_result_policy_kinds,
+        build_tool_result_policy,
+    ),
+    "messages": (
+        MessagesSettings(),
+        _MESSAGES_FIELDS,
+        messages_policy_kinds,
+        build_messages_policy,
+    ),
+}
+
+
+def _one_policy(path: str, name: str, raw: Any) -> Any:
+    """One named definition on leaf surface *path*: `kind` plus its settings."""
+    where = f"{path}.policies.{name}"
     if not isinstance(raw, Mapping):
         raise SectionError(f"{where}: expected a mapping")
+    base, fields, kinds, build = _LEAF_SURFACES[path]
     spec = dict(raw)
     kind = read_text(spec.pop("kind", None), f"{where}.kind")
     if kind is None:
-        known = ", ".join(policy_kinds())
+        known = ", ".join(kinds())
         raise SectionError(f"{where}: kind is required — one of {known}")
-    if kind not in policy_kinds():
-        known = ", ".join(policy_kinds())
+    if kind not in kinds():
+        known = ", ".join(kinds())
         raise SectionError(
             f"{where}.kind: unknown kind {kind!r} — known kinds: {known}"
         )
-    settings = parse_section(spec, where, PolicySettings(), _POLICY_FIELDS)
-    return build_policy(name, kind, settings)
+    settings = parse_section(spec, where, base, fields)
+    return build(name, kind, settings)
 
 
-def _policies(raw: Any) -> dict[str, ContextPolicy]:
-    """The required `policies:` mapping, one definition per name."""
+def _parse_surface(path: str, raw: Any, out: dict[str, Surface]) -> None:
+    """Read one surface node: a container of sub-surfaces or a leaf with policies."""
+    children = _SURFACE_CHILDREN[path]
+    if children:
+        if raw is None:
+            raise SectionError(
+                f"{path}: is required — it holds the sub-surfaces {', '.join(children)}"
+            )
+        if not isinstance(raw, Mapping):
+            raise SectionError(f"{path}: expected a mapping of sub-surfaces")
+        refuse_unknown(raw, path, children)
+        for child in children:
+            child_path = f"{path}.{child}"
+            if child not in raw:
+                raise SectionError(f"{child_path}: is required")
+            _parse_surface(child_path, raw[child], out)
+        return
+
     if raw is None:
         raise SectionError(
-            "policies: is required — context.yaml defines at least one policy"
+            f"{path}: is required — a surface defines at least one policy and selects one"
         )
-    entries = read_mapping(raw, "policies")
+    if not isinstance(raw, Mapping):
+        raise SectionError(f"{path}: expected a mapping")
+    refuse_unknown(raw, path, ("policy", "policies"))
+    spec = dict(raw)
+    entries = read_mapping(spec.get("policies"), f"{path}.policies")
     if not entries:
         raise SectionError(
-            "policies: defines no policy — at least one named definition is required"
+            f"{path}.policies: defines no policy — at least one named definition is required"
         )
-    policies: dict[str, ContextPolicy] = {}
-    for name, spec in entries.items():
+    policies: dict[str, Any] = {}
+    for name, one in entries.items():
         if not isinstance(name, str) or not name.strip():
-            raise SectionError(f"policies: {name!r} is not a policy name")
-        policies[name] = _one_policy(name, spec)
-    return policies
+            raise SectionError(f"{path}.policies: {name!r} is not a policy name")
+        policies[name] = _one_policy(path, name, one)
+    selected = read_text(spec.get("policy"), f"{path}.policy")
+    if selected is None:
+        known = ", ".join(sorted(policies))
+        raise SectionError(
+            f"{path}.policy: names one of the defined policies ({known})"
+        )
+    if selected not in policies:
+        known = ", ".join(sorted(policies))
+        raise SectionError(
+            f"{path}.policy: {selected!r} is not a defined policy (defined: {known})"
+        )
+    out[path] = Surface(path=path, selected=selected, policies=policies)
+
+
+_TOP_SURFACES = ("tool_schema", "messages")
 
 
 def _layout(
     raw: dict[str, Any],
-) -> tuple[dict[str, ContextPolicy], TraceSettings, EvalSettings]:
-    refuse_unknown(raw, CONTEXT_CONFIG_NAME, ("version", "policies", "trace", "eval"))
+) -> tuple[dict[str, Surface], TraceSettings, EvalSettings]:
+    refuse_unknown(
+        raw,
+        CONTEXT_CONFIG_NAME,
+        ("version", "tool_schema", "messages", "trace", "eval"),
+    )
     version = raw.get("version", CONTEXT_CONFIG_VERSION)
     if isinstance(version, bool) or version != CONTEXT_CONFIG_VERSION:
         raise SectionError(
             f"version: {version!r} is not this build's format "
             f"({CONTEXT_CONFIG_VERSION})"
         )
-    policies = _policies(raw.get("policies"))
+    surfaces: dict[str, Surface] = {}
+    for name in _TOP_SURFACES:
+        if name not in raw:
+            raise SectionError(f"{name}: is required — context.yaml defines it")
+        _parse_surface(name, raw.get(name), surfaces)
     trace = parse_section(raw.get("trace"), "trace", TraceSettings(), _TRACE_FIELDS)
     raw_eval = raw.get("eval")
     settings = parse_section(raw_eval, "eval", EvalSettings(), _EVAL_FIELDS)
+    messages = surfaces["messages"].policies
     # **An absent `eval.policies` follows the definitions when
     # `dual_granularity` is not one of them.**  The default stays
     # `dual_granularity` when the home defines it; a home that names its
     # definitions otherwise must load without writing an `eval:` section it
     # never asked for.
     if not (isinstance(raw_eval, dict) and "policies" in raw_eval):
-        if DUAL_GRANULARITY.name in policies:
+        if DUAL_GRANULARITY.name in messages:
             settings = replace(settings, policies=(DUAL_GRANULARITY.name,))
         else:
-            settings = replace(settings, policies=tuple(sorted(policies)))
-    defined = ", ".join(sorted(policies))
+            settings = replace(settings, policies=tuple(sorted(messages)))
+    defined = ", ".join(sorted(messages))
     for name in settings.policies:
-        if name not in policies:
+        if name not in messages:
             raise SectionError(
-                f"eval.policies: {name!r} is not a defined policy (defined: {defined})"
+                f"eval.policies: {name!r} is not a defined messages policy "
+                f"(defined: {defined})"
             )
-    return policies, trace, settings
+    return surfaces, trace, settings
 
 
 def load_context_config(path: Path) -> ContextConfig:
@@ -299,7 +530,7 @@ def load_context_config(path: Path) -> ContextConfig:
     if not path.is_file():
         raise ContextConfigError(
             f"no {CONTEXT_CONFIG_NAME} at {path}: a home defines its context "
-            f"policies there, and slife2 has no built-in definition to stand in "
+            f"surfaces there, and slife2 has no built-in definition to stand in "
             f"for it. The installer seeds it beside slife2.yaml."
         )
     yaml = YAML(typ="safe")
@@ -311,22 +542,38 @@ def load_context_config(path: Path) -> ContextConfig:
     if not isinstance(raw, dict):
         raise ContextConfigError(f"{path}: expected a mapping at the top level")
     try:
-        policies, trace, settings = _layout(raw)
+        surfaces, trace, settings = _layout(raw)
     except SectionError as exc:
         raise ContextConfigError(f"{path}: {exc}") from exc
-    return ContextConfig(path=path, policies=policies, trace=trace, eval=settings)
+    return ContextConfig(path=path, surfaces=surfaces, trace=trace, eval=settings)
 
 
 def builtin_context_config() -> ContextConfig:
     """The in-memory base for a config that names no file.
 
     `default_config()` carries this so a test that injects a `Config` has a
-    working `dual_granularity` without writing a home.  A home file is always
+    working surface selection without writing a home.  A home file is always
     loaded from disk; no real home falls back to this.
     """
     return ContextConfig(
         path=None,
-        policies={DUAL_GRANULARITY.name: DUAL_GRANULARITY},
+        surfaces={
+            "tool_schema.tool_load": Surface(
+                path="tool_schema.tool_load",
+                selected=AUTOLOAD_UNLOAD.name,
+                policies={AUTOLOAD_UNLOAD.name: AUTOLOAD_UNLOAD},
+            ),
+            "tool_schema.tool_result": Surface(
+                path="tool_schema.tool_result",
+                selected=KEEP_HEAD_DUMP.name,
+                policies={KEEP_HEAD_DUMP.name: KEEP_HEAD_DUMP},
+            ),
+            "messages": Surface(
+                path="messages",
+                selected=DUAL_GRANULARITY.name,
+                policies={DUAL_GRANULARITY.name: DUAL_GRANULARITY},
+            ),
+        },
         trace=TraceSettings(enabled=False),
         eval=EvalSettings(),
     )

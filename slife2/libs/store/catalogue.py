@@ -280,7 +280,7 @@ _TOOL_SCHEMA = f"""
 -- needs an IS NULL arm.
 --
 -- Two stamps, and they answer two different questions.  `last_loaded` is when
--- the row entered the model's list — the operator's `tool_load.autoload`, or the
+-- the row entered the model's list — the operator's `tool_schema.tool_load.autoload`, or the
 -- model's own `func_tool_load`.  `last_used` is when the model last *called* it,
 -- written by the hub after every routed call.  The budget evicts by whichever of
 -- the two is newer (`MAX`), so a tool that is being called outlives one that was
@@ -575,12 +575,12 @@ class ToolStore:
         known: Iterable[str] | None = None,
     ) -> None:
         #: The most function tools the model may hold — see
-        #: `slife2.libs.host.config.ToolLoadSettings`.  Held here rather than passed per
+        #: `slife2.libs.turn.policy.ToolLoadSettings`.  Held here rather than passed per
         #: call because the count it bounds is a `SELECT COUNT(*)` over these
         #: rows: the budget and the rows it applies to live in one place.
         self.threshold = max(1, int(threshold))
         #: The names that start in the model's list and that neither the budget
-        #: nor the model may take back (`tool_load.autoload`).  **A set of tool
+        #: nor the model may take back (`tool_schema.tool_load.autoload`).  **A set of tool
         #: names**, not of sources: the unit of the decision is what the model
         #: calls, and one server may offer ninety tools of which two are wanted
         #: every turn.  It is the same set `_seed` loads, `evict` protects and
@@ -1144,7 +1144,7 @@ class ToolStore:
         """What a tool's load state is when it is first seen.
 
         **The operator's list decides, and nothing else does.**  A name in
-        `tool_load.autoload` starts in the model's list, and neither the budget
+        `tool_schema.tool_load.autoload` starts in the model's list, and neither the budget
         nor the model's own unload will take it back; everything else — a
         plugin's tools included — is on demand.  A plugin used to be loaded in
         full because its tools were few; they are not few any more, and one of
@@ -1357,7 +1357,7 @@ class ToolStore:
         return {"forgotten": len(names)}
 
     def seed_autoload(self) -> dict[str, int]:
-        """Load the names `tool_load.autoload` names that are not loaded yet.
+        """Load the names `tool_schema.tool_load.autoload` names that are not loaded yet.
 
         **The list is a floor, not an overwrite.**  A name on it is loaded if it
         was unloaded — including one the model unloaded in an earlier session,
@@ -1398,7 +1398,7 @@ class ToolStore:
                 )
                 loaded += int(cursor.rowcount)
         if loaded:
-            logger.info("tool_load.autoload: %d tool(s) loaded", loaded)
+            logger.info("tool_schema.tool_load.autoload: %d tool(s) loaded", loaded)
         return {"loaded": loaded}
 
     def reconfigure(
@@ -1553,7 +1553,7 @@ class ToolStore:
         The victim is chosen among the tools the model is *holding* — the same
         rows `injectable` answers with — so a server that is down, or a row the
         config switched off, cannot absorb the budget by being counted and not
-        injected.  **The names in `tool_load.autoload` are never victims**, and
+        injected.  **The names in `tool_schema.tool_load.autoload` are never victims**, and
         neither is anything else: a plugin's tools used to be exempt by
         category, which made the loaded set grow with every plugin and left the
         budget unable to meet its own cap.  The operator's list is now the whole

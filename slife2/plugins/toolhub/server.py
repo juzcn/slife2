@@ -76,7 +76,7 @@ The list the model gets is not everything
 that exist.**  Three tools find, list and load (`tool_search`, `tool_list`,
 `func_tool_load`), one reads a skill, and everything else arrives on demand: a
 server with ninety tools is a catalogue entry until one of them is wanted, and
-so is a plugin's tool the operator did not put in `tool_load.autoload` — the
+so is a plugin's tool the operator did not put in `tool_schema.tool_load.autoload` — the
 list of names that are wanted every turn, which neither the budget nor the
 model's own unload may take back.  The catalogue is where that state lives, in
 the home's own `agents/tools.db`, so a tool loaded in one conversation is
@@ -84,12 +84,12 @@ loaded for the next, and a tool loaded yesterday is still loaded after a
 restart — the two things a snapshot in this process could never do.
 
 The budget that bounds it is enforced **when a load would pass the cap**: the
-load evicts the least recently used tool(s) over `tool_load.threshold` and
+load evicts the least recently used tool(s) over `tool_schema.tool_load.threshold` and
 names what it took, so the list never grows past the budget between turns.
 `func_tool_unload` is a normal model tool for taking named tools out of the
-list; a name in `tool_load.autoload` is refused.  The machines' own pairs —
+list; a name in `tool_schema.tool_load.autoload` is refused.  The machines' own pairs —
 `_check_new_input`, `_context_compact` and `_context_rebuild` — are still written
-into conversations and declared in the model's list; `tool_load.autoload` is
+into conversations and declared in the model's list; `tool_schema.tool_load.autoload` is
 where they are kept from leaving.
 
 Why the tools are *here* and not in the agent
@@ -303,7 +303,7 @@ DECLARABLE_CATEGORIES = frozenset({SKILL, CLI, MCP, REST, JOB})
 
 #: The tools this process serves a *model* to read and manage its own tool
 #: list.  Named here because they are also what the operator's
-#: `tool_load.autoload` keeps from leaving: see `Catalogue.autoload`.
+#: `tool_schema.tool_load.autoload` keeps from leaving: see `Catalogue.autoload`.
 #:
 #: **`tool_list` is the browse, and `tool_search` is the other half.**  One
 #: ranks what matches a question; the other pages what exists, in an order the
@@ -556,10 +556,11 @@ class Catalogue:
                 return found
             if found is not None:
                 if theirs is not None:
+                    settings = theirs.tool_load_policy.settings
                     await off_loop(
                         found.reconfigure,
-                        threshold=theirs.tool_load.threshold,
-                        autoload=theirs.tool_load.autoload,
+                        threshold=settings.threshold,
+                        autoload=settings.autoload,
                         known=configured_sources(theirs),
                     )
                     self._configs[key] = theirs
@@ -587,7 +588,7 @@ class Catalogue:
         machine and takes `remember` instead.
 
         **Nothing about the operator's list travels with a merge.**  Which tools
-        start loaded is `tool_load.autoload`, read where the catalogue is opened
+        start loaded is `tool_schema.tool_load.autoload`, read where the catalogue is opened
         (`ToolStore.autoload`), and a merge only seeds a *new* row from it.  The
         old `autoload` a plugin declared here was a fact about a section; the
         list is about the model's tool names, and those are the hub's own
@@ -874,7 +875,7 @@ class Catalogue:
         return await off_loop((await self.store()).injectable, list(sources))
 
     async def autoload(self) -> frozenset[str]:
-        """The names the model may not unload: this home's `tool_load.autoload`.
+        """The names the model may not unload: this home's `tool_schema.tool_load.autoload`.
 
         **One list, three answers.**  These are the names that start loaded
         (`seed_autoload`), the names the budget may never take (`evict`), and
@@ -887,7 +888,7 @@ class Catalogue:
     async def evict(self, sources: Sequence[str]) -> list[str]:
         """Trim the loaded set to the configured budget; name what it took out.
 
-        The names the budget may never touch come from `tool_load.autoload`, read
+        The names the budget may never touch come from `tool_schema.tool_load.autoload`, read
         once where the store is opened.  Nothing about a *source* is passed here:
         which tools are protected is a fact about the names the model calls, not
         about which server happens to offer them.
@@ -2143,7 +2144,7 @@ async def load_tools(
     carries the sentence the model acts on.
 
     **Loading past the cap evicts.**  After the names are loaded, the catalogue
-    trims the loaded set to `tool_load.threshold` (least recently used first),
+    trims the loaded set to `tool_schema.tool_load.threshold` (least recently used first),
     and the names it took are returned as `unloaded` — normally one when a
     single load crosses the cap.  `sources` is the caller's because liveness is:
     a tool a server no longer offers is not part of the budget.
@@ -2183,7 +2184,7 @@ async def unload_tools(
     """Take tools out of the model's list — the model's own unload.
 
     The caller names the tools: those go, except for names in
-    `tool_load.autoload`, which the list starts with and the model may not
+    `tool_schema.tool_load.autoload`, which the list starts with and the model may not
     empty.  The budget is not enforced here — loading past the cap evicts on
     its own.
 
@@ -2191,7 +2192,7 @@ async def unload_tools(
     and *what it just lost* is a fact only this side can tell it.
 
     Returns:
-        `unloaded`, `refused` (named and in `tool_load.autoload`),
+        `unloaded`, `refused` (named and in `tool_schema.tool_load.autoload`),
         `no_load_state` (a playbook or an installed command — a row with no
         load state to take away), `unknown` (no row has that name), and
         `not_loaded` (named but already out of the list).
@@ -2381,7 +2382,7 @@ def _record(
 
     `description` is **never cut**.  It is the one thing a model chooses by, and
     `mcp-pandoc`'s is ninety lines against a catalogue median of one — a search
-    answer that outgrows `tool_result.bytes` because of it is the harness's
+    answer that outgrows `tool_schema.tool_result.bytes` because of it is the harness's
     problem (`slife2.plugins.llm`'s dump), and a truncated description would hide
     the problem rather than answer it.
     """
@@ -2878,7 +2879,7 @@ def build_server(
         or it is read as one that has gone — see `configured_sources`, which is
         where that argument is.
 
-        **`autoload` is `tool_load.autoload`**, and it is read here because this
+        **`autoload` is `tool_schema.tool_load.autoload`**, and it is read here because this
         is where one home's file is opened: the names start loaded, the budget
         may not take them, and both halves read the `ToolStore` that holds them.
         The boot pass on the same store applies the list to rows that already
@@ -2891,11 +2892,12 @@ def build_server(
         every test in this suite.
         """
         theirs = current()
+        settings = theirs.tool_load_policy.settings
         store = await asyncio.to_thread(
             ToolStore,
             catalogue_db(),
-            threshold=theirs.tool_load.threshold,
-            autoload=theirs.tool_load.autoload,
+            threshold=settings.threshold,
+            autoload=settings.autoload,
             known=configured_sources(theirs),
         )
         # **Everything the machine already holds goes in before this home is
@@ -3215,7 +3217,7 @@ def build_server(
     #: process knows which sources are answering; `refresh_declared` because a
     #: search is where a plugin's declarations have to be current.  Which tools
     #: the budget may not take, and which the model may not unload, is **not**
-    #: handed in: it is `tool_load.autoload`, read where the catalogue is
+    #: handed in: it is `tool_schema.tool_load.autoload`, read where the catalogue is
     #: opened, so the trim, the seed and the model's own unload read the same
     #: set without a second copy to keep in step.
     local: list[LocalTool] = local_tools(

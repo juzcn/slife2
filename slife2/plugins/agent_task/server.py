@@ -162,7 +162,7 @@ from slife2.libs.turn.events import (
 )
 from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.policy import ContextPolicy
+from slife2.libs.turn.policy import MessagesPolicy
 from slife2.libs.turn.prompt import opening_messages, render_instruction
 from slife2.libs.turn.runtime import (
     ModelRef,
@@ -425,7 +425,7 @@ class TaskTurn:
     #: selection and prices the view left.  A task is one turn and records
     #: nothing, so a turn that overflows has no next turn to recover on: the
     #: threshold is the bound that keeps it alive.
-    policy: ContextPolicy
+    policy: MessagesPolicy
     #: The rest of what it declares it reads, beside images.  A tool-result
     #: media part is gated on these the same way `attach_image` is.
     accepts_documents: bool = False
@@ -979,7 +979,7 @@ def build_server(
             accepts_documents=settings.accepts_documents,
             accepts_audio=settings.accepts_audio,
             prompt_window=settings.prompt_window,
-            policy=current.context_policy,
+            policy=current.messages_policy,
             turn_ids=restored.turn_ids,
             covered=restored.covered,
             context_tokens=restored.context_tokens,
@@ -1052,7 +1052,9 @@ def build_server(
             # and the size are the ones read when the task was built, because
             # the loop outlives the call (`AgentTask.home`).
             compress=runtime.compress_for(
-                task.identity, home=task.home, budget=current.tool_result.bytes
+                task.identity,
+                home=task.home,
+                budget=current.tool_result_policy.settings.bytes,
             ),
             media=attach_media,
             # **No `deliver` and no background calls.**  A task is one turn, so

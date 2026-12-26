@@ -376,11 +376,6 @@ a2ui:
   catalog: terminal
   max_bytes: 32768
 
-# The context policy this home runs, by name.  The policy definitions and their
-# parameters (including `compact_at`) live in context.yaml beside this file.
-context:
-  policy: dual_granularity
-
 # Background tasks running at once per agent.
 agent-task:
   max_running: 4
@@ -397,36 +392,3 @@ peer_agent:
   # broker: {host: localhost, port: 1883}
   org: default
   unit: default
-
-# The loaded tool set and its cap.
-tool_load:
-  threshold: 100
-  autoload:
-    - tool_search
-    - tool_list
-    - func_tool_load
-    - func_tool_unload
-    - _check_new_input
-    - _context_compact
-    - _context_rebuild
-    - context_usage
-    - skill_use
-    - check_async
-    - cancel_async
-    - turn_search
-    - turn_read
-    - turn_list
-    - cabinet_search
-    - note_write
-    - diary_write
-    - report_write
-    - plan_write
-    - attach_image
-    - ui_catalog
-    - ui_surface
-    - serper__google_search
-    - baidu-search__chatCompletions
-
-# Size budget for one tool result, in UTF-8 bytes (minimum 2048).
-tool_result:
-  bytes: 32768

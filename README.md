@@ -10,10 +10,9 @@ backends, memory, and every capability are MCP servers that slife2 starts and
 shares.
 
 It doubles as a **context-engineering research and experimentation platform**.
-The agent's context pipeline is policy-driven (`context.yaml` names the policy
-`slife2.yaml` selects; a policy is a dual-granularity contract — a
-turn-granularity rebuild and a message-granularity compaction, used together),
-and the `slife2.lab.*` tools make it observable and measurable: rebuild traces,
+Context engineering is a tree of surfaces in `context.yaml` — each surface
+defining and selecting its own policy, with no overall context policy — and
+the `slife2.lab.*` tools make it observable and measurable: rebuild traces,
 offline counterfactual replay, relevance-labeled recall metrics, paired
 statistics, and a live eval matrix over named policies running through the real
 turn pipeline. The lab is the same agent, not a separate mode: experiments use
@@ -538,17 +537,19 @@ directory. The data directory is the working directory when it is this checkout
 stops the start with a one-line error naming the directory or file; a file that
 cannot be loaded stops it naming the file and the mistake.
 
-**`context.yaml` sits beside it** and defines the named context policies:
-`slife2.yaml`'s `context.policy` selects one by name. A policy is a
-dual-granularity contract: a turn-granularity rebuild and a message-granularity
-compaction, used together. Each definition is a `kind` (the implementation
-registered in `slife2.libs.turn.policy`) plus that policy's parameters —
-`ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`,
-`rerank_min_score`, `compact_at` — and the same kind may be defined twice under
-different names to compare two settings. `context.yaml` is required too, seeded
-by the installer, and loaded with `slife2.yaml`; a selection that names no
-definition is refused at load. A leftover `agent.compact_at` is refused too:
-the compaction threshold lives in the selected policy definition. Its optional
+**`context.yaml` sits beside it** and holds the home's context engineering: a
+tree of surfaces, each surface defining its own named policies and selecting
+one. There is no overall context policy. Today `tool_schema` holds two
+sub-surfaces — `tool_load` (the autoload list and cap) and `tool_result` (how an
+oversized tool result keeps its head and is dumped to a file) — and `messages`
+is a leaf whose policy is the dual-granularity contract (a turn-granularity
+rebuild and a message-granularity compaction, used together). Each definition is
+a `kind` (the implementation registered in `slife2.libs.turn.policy`) plus that
+surface's parameters; the same kind may be defined twice under different names
+to compare two settings. `context.yaml` is required, seeded by the installer,
+and loaded with `slife2.yaml`; a surface, a selection or a parameter it cannot
+read is refused at load. A leftover `agent.compact_at`, `context:`, `tool_load:`
+or `tool_result:` in `slife2.yaml` is refused as an unknown key. Its optional
 `trace:` (off by default) and `eval:` sections configure the context lab
 described below.
 
@@ -587,14 +588,11 @@ secrets; every credential is a `${VAR}` reference resolved at runtime.
 | `cli:` | Commands already installed on the machine. |
 | `skills:` | Environment for playbooks under `skills/`. |
 | `agent:` | The iteration cap and the system-prompt template. |
-| `context:` | Selects the context policy this home runs (`policy: <name>`), defined in `context.yaml`; its rebuild and compaction halves are read by the context plugin and the turn-running servers. |
 | `tui:` | The window's display mode (`display: classic` or `live`). |
 | `agent-task:` | `max_running`, the number of background tasks per agent. |
 | `subagent:` | `max_running` and the `org` for the local subagent network; its broker and provider are the machine config's. |
 | `peer_agent:` | The remote peer-agent network; its broker is its own and may be global (absent, it defaults to the machine's local broker). |
 | `organization:` | Organizations, one per profile: its optional mesh namespace and its posts with their description, principal and approval rules. Where the profiles come from (`file` or the domain's retained document) and whether this home publishes them. |
-| `tool_load:` | The loaded-tool cap, and the tools that start loaded and are never evicted. |
-| `tool_result:` | Size budget for a single tool result, in UTF-8 bytes. |
 
 `servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` are not
 sections of this file: they are the machine config's (see
@@ -633,9 +631,6 @@ agent:
 tui:
   display: classic           # classic | live (Ctrl+L toggles and saves)
 
-context:
-  policy: dual_granularity   # a definition in context.yaml
-
 mcp:
   serper:
     command: npx
@@ -656,20 +651,37 @@ cli:
     install: uv pip install yt-dlp
 ```
 
-`context.yaml` holds the policy definitions, one name per definition; the
-shipped one defines `dual_granularity` with those defaults:
+`context.yaml` is the tree of surfaces. Each leaf surface has `policy:` (the
+selected definition) and `policies:` (named definitions, each a `kind` and that
+surface's parameters). The shipped file:
 
 ```yaml
-version: 1
-policies:
-  dual_granularity:
-    kind: dual_granularity
-    ceiling: 0.8             # of the prompt budget (window - max_tokens)
-    recall_page_limit: 80
-    min_similarity: 0.52
-    keyword_weight: 1.0
-    rerank_min_score: 0.3
-    compact_at: 0.9          # of the prompt budget; 0 disables automatic compaction
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+        threshold: 100       # loaded-tool cap; past it the LRU are evicted
+        autoload: [tool_search, tool_list, ...]  # start loaded, never evicted
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+        bytes: 32768         # keep the head, truncate, dump the whole output
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+      ceiling: 0.8           # of the prompt budget (window - max_tokens)
+      recall_page_limit: 80
+      min_similarity: 0.52
+      keyword_weight: 1.0
+      rerank_min_score: 0.3
+      compact_at: 0.9        # of the prompt budget; 0 disables automatic compaction
 trace:
   enabled: false             # true writes one JSONL event per rebuild
   path: runtime/context-trace
@@ -694,8 +706,9 @@ model facts, ranked candidates with similarity and rerank scores, per-turn
 costs, budget arithmetic, selection and rendered estimate — outside `turns.db`.
 
 `python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
-[--labels FILE]` replays those events offline through the named definitions —
-ceiling, `min_similarity`, `rerank_min_score`, cost, fit and render — and writes
+[--labels FILE]` replays those events offline through the named `messages`
+definitions — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
+render — and writes
 the report named by `eval.out`: decision counts, the turn-corpus profile and
 composition, per-policy overflow, token, turn, over-budget, headroom and match
 counts with bootstrap intervals, and paired comparisons across policies.
@@ -705,11 +718,12 @@ recall metrics, `--csv` and `--outcomes` export summary and per-event tables.
 
 `python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...]
 [--repeat N]` runs the eval lane: every case goes through the real turn
-pipeline under each named policy, with recorded model calls, rebuild traces and
-per-policy success, context recall and cost metrics. Each condition runs the
-selected policy's whole definition — the rebuild arithmetic and its
+pipeline under each named `messages` policy, with recorded model calls, rebuild
+traces and per-policy success, context recall and cost metrics. Each condition
+runs that definition's whole contract — the rebuild arithmetic and its
 `compact_at` compaction threshold — and the report's provenance records the
-definition's settings. A case file is YAML:
+definition's settings and the selected policies of every surface. A case file
+is YAML:
 
 ```yaml
 version: 1
@@ -763,11 +777,11 @@ and which to recall from the log (`keep`/`recall`), then runs the turn on those
 selections plus the turn itself. The model can call `_context_rebuild` itself.
 The budget is the prompt budget (the window minus `max_tokens`); the kept turns
 are the conversation's in-hand context and run as chosen, and the recall may
-spend what they leave below the selected policy's `ceiling` (`context.yaml`,
-selected by `context.policy` in `slife2.yaml`) — when they already use it, no
-recall runs and the report says so.
+spend what they leave below the selected `messages` policy's `ceiling` (in
+`context.yaml`) — when they already use it, no recall runs and the report says
+so.
 
-A turn over the selected policy's `compact_at` (default 0.9) of that budget
+A turn over the selected `messages` policy's `compact_at` (default 0.9) of that budget
 hides what it no longer needs from its own view with `_context_compact`; the
 answer reports the view's remaining size as `estimated message tokens ~N (P%)`,
 the log keeps everything, and the next turn starts from the full conversation.
@@ -800,19 +814,20 @@ The hub serves four set-level tools:
 - `func_tool_load` puts tools into the list shown to the model; loading past
   the cap evicts the least recently used tool(s) and names them in `unloaded`.
 - `func_tool_unload` removes the named tools; `names` is required and a name in
-  `tool_load.autoload` is refused.
+  `tool_load`'s `autoload` is refused.
 
 A model can call any catalogued name without loading it: the harness loads it
 and runs the call in the same turn, so a name it knows from its history still
 works after the budget evicts it. The catalogue row is the authority that the
 tool exists; the tool's own server judges the arguments, and its refusal is the
 answer. Loading keeps the tool — and its current declaration — in the list sent
-with every request. `tool_load.autoload` names the tools that start loaded;
-everything else is discovered on demand.
+with every request. `tool_schema.tool_load`'s `autoload` names the tools that
+start loaded; everything else is discovered on demand.
 
-The loaded set survives a restart. It is bounded by `tool_load.threshold`
-(default 100); over the limit, the least recently used or loaded are unloaded,
-and nothing in `tool_load.autoload` is ever evicted or unloadable by the model.
+The loaded set survives a restart. It is bounded by `tool_schema.tool_load`'s
+`threshold` (default 100); over the limit, the least recently used or loaded are
+unloaded, and nothing in its `autoload` is ever evicted or unloadable by the
+model.
 
 Tool names: an `mcp:` tool is `{server}__{tool}`; a plugin's own tools use bare
 names. Two tools that would present one name are refused.
@@ -969,7 +984,8 @@ A replacement is the whole document; an omitted tag or period is cleared.
 
 A dump is a tool output too large for the conversation. It is stored whole in its
 file, keyed by the tool call id; the conversation carries a marked head within
-`tool_result.bytes`. `dump_read` reads any part by line or character, and
+the selected `tool_schema.tool_result` policy's `bytes`. `dump_read` reads any
+part by line or character, and
 `dump_grep` finds a literal within one line and answers both addresses.
 
 A saved file is read and searched with the same readers (`file_read`,
@@ -1273,7 +1289,7 @@ directory (a **home**) contains:
 ```text
 <data>/
   slife2.yaml                  configuration; required
-  context.yaml                 context policy definitions; required
+  context.yaml                 context surfaces and their policies; required
   AGENTS.md                    the model's guide to its tools; required
   skills/                      <name>/SKILL.md playbooks
   jobs/                        <name>.py code-defined tools

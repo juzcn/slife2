@@ -39,8 +39,8 @@ import sys
 from pathlib import Path
 
 CONFIG_NAME = "slife2.yaml"
-#: The context-policy definitions, delivered beside `slife2.yaml` and selected
-#: by its `context.policy` (`slife2.libs.host.context_config`).
+#: The context surfaces and their policies, delivered beside `slife2.yaml`
+#: (`slife2.libs.host.context_config`).
 CONTEXT_NAME = "context.yaml"
 #: The machine-level configuration: one file for every home on the machine.
 #: A home's `slife2.yaml` must not carry its sections, so the installer seeds it

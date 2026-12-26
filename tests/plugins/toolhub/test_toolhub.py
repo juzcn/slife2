@@ -37,7 +37,6 @@ from slife2.clients.gateway import (
     sanitise,
 )
 from slife2.libs.host.config import (
-    ToolLoadSettings,
     ToolServerSettings,
     default_config,
     load_cached,
@@ -77,6 +76,7 @@ from tests.fakes import (
     plugin_transports,
     upstream_server,
     wait_until_settled,
+    with_tool_load,
 )
 
 #: The sections every file must have (SDD §4.1).  These homes are read through
@@ -153,7 +153,7 @@ def hub_for(
     search finds.  Only a name nothing here knows falls through to a blank
     plugin.
 
-    **The fake servers' tools are put in `tool_load.autoload`**, which is what a
+    **The fake servers' tools are put in `tool_schema.tool_load.autoload`**, which is what a
     test wants them to be: these are servers whose tools are in the model's
     list, so a test about naming, routing or the sanitiser is about that and not
     about having to load one first.  `load_fake_tools=False` is the opposite —
@@ -190,18 +190,13 @@ def hub_for(
     # The budget is a hundred by default, which is the right number and not a
     # testable one: a trim is how the eviction *order* is observed from outside,
     # and the order is only visible when something is over the cap.
-    config = replace(
+    base_settings = base.tool_load_policy.settings
+    config = with_tool_load(
         config,
-        tool_load=ToolLoadSettings(
-            threshold=threshold if threshold is not None else base.tool_load.threshold,
-            autoload=(
-                (
-                    *(base.tool_load.autoload if required_autoload else ()),
-                    *fake,
-                    *autoload,
-                )
-            ),
-        ),
+        *fake,
+        *autoload,
+        threshold=threshold,
+        autoload=base_settings.autoload if required_autoload else (),
     )
     wired = plugin_transports(config, connected, kwargs.get("client_factory"))
     # The embedder is the hub's own now: the catalogue is a file this process
@@ -1393,7 +1388,7 @@ async def test_a_servers_tools_are_on_demand_until_they_are_loaded() -> None:
 
     What the model is handed is the tools it has *loaded*, not everything
     installed: a server with ninety tools would otherwise cost a prompt on every
-    request.  Only `tool_load.autoload` starts a tool loaded — for a plugin's
+    request.  Only `tool_schema.tool_load.autoload` starts a tool loaded — for a plugin's
     and somebody else's alike — which is what the other tests in this file rely
     on when they put a fake server's names in it.
     """
@@ -2410,7 +2405,7 @@ async def test_servers_does_not_count_a_dead_servers_tools_as_held() -> None:
 async def test_the_harness_trims_the_list_and_says_what_it_took() -> None:
     """`func_tool_unload`, the model's two ways to take tools out.
 
-    **The answer names what went**, and the names in `tool_load.autoload` are
+    **The answer names what went**, and the names in `tool_schema.tool_load.autoload` are
     refused rather than obeyed.  The budget itself is the store's
     (`tests/libs/store/test_toolsdb.py` has the counting); what this checks is
     the hop and the two ways to call it.
@@ -2498,7 +2493,7 @@ async def test_the_four_trim_outcomes_are_four_different_words() -> None:
     one.  The fourth, `no_load_state`, is the document families' and is the
     sibling test above.
 
-    **And `refused` is `tool_load.autoload`, not a set of the hub's own.**  The
+    **And `refused` is `tool_schema.tool_load.autoload`, not a set of the hub's own.**  The
     operator's entry below (`fake__echo`) is refused beside the required
     `tool_search`: the list that starts a tool loaded is the list the model may
     not empty, which is why one name a test loaded by hand still moves.
@@ -3567,7 +3562,7 @@ async def test_a_configured_entry_becomes_a_process_that_answers(tmp_path) -> No
     )
 
     async with Client(hub) as client:
-        # The entry is not in `tool_load.autoload`, so its tool is *not* in the
+        # The entry is not in `tool_schema.tool_load.autoload`, so its tool is *not* in the
         # list yet and the model has to ask for it.  That is the whole of the
         # mechanism, end to end: no per-server flag, so the search-and-load path
         # is what puts a server's tools in front of a model.
@@ -3851,19 +3846,15 @@ async def test_an_edited_autoload_reaches_an_open_store(
     start, and an edit must not empty it behind the model's back.
     """
     monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / "home"))
-    configs = {
-        "config": replace(
-            default_config(),
-            tool_load=ToolLoadSettings(threshold=100, autoload=()),
-        )
-    }
+    configs = {"config": with_tool_load(default_config(), threshold=100, autoload=())}
 
     def make_store() -> ToolStore:
         theirs = configs["config"]
+        settings = theirs.tool_load_policy.settings
         return ToolStore(
             catalogue_db(),
-            threshold=theirs.tool_load.threshold,
-            autoload=theirs.tool_load.autoload,
+            threshold=settings.threshold,
+            autoload=settings.autoload,
             known=configured_sources(theirs),
         )
 
@@ -3890,17 +3881,13 @@ async def test_an_edited_autoload_reaches_an_open_store(
     await catalogue.merge("toolhub", PLUGIN, [row])
     assert load_status() == UNLOADED
 
-    configs["config"] = replace(
-        configs["config"],
-        tool_load=ToolLoadSettings(threshold=100, autoload=("turn_read",)),
+    configs["config"] = with_tool_load(
+        default_config(), "turn_read", threshold=100, autoload=()
     )
     await catalogue.merge("toolhub", PLUGIN, [row])
     assert load_status() == LOADED
 
-    configs["config"] = replace(
-        configs["config"],
-        tool_load=ToolLoadSettings(threshold=100, autoload=()),
-    )
+    configs["config"] = with_tool_load(default_config(), threshold=100, autoload=())
     await catalogue.store()
     assert load_status() == LOADED, "an edit does not unload; it stops protecting"
 

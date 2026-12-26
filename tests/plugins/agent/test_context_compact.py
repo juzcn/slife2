@@ -47,6 +47,7 @@ from tests.fakes import (
     plugin_transports,
     upstream_server,
     wait_until_settled,
+    with_tool_load,
 )
 
 pytestmark = pytest.mark.unit
@@ -147,24 +148,29 @@ def config_over(*, compact_at: float = 0.9):
         DUAL_GRANULARITY,
         settings=replace(DUAL_GRANULARITY.settings, compact_at=compact_at),
     )
-    return replace(
+    surface = base.context_config.surfaces["messages"]
+    config = replace(
         base,
         context_config=replace(
             base.context_config,
-            policies={**base.context_config.policies, policy.name: policy},
-        ),
-        tool_load=replace(
-            base.tool_load,
-            autoload=(*base.tool_load.autoload, "fake__echo"),
+            surfaces={
+                **base.context_config.surfaces,
+                "messages": replace(
+                    surface,
+                    selected=policy.name,
+                    policies={**surface.policies, policy.name: policy},
+                ),
+            },
         ),
         mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
     )
+    return with_tool_load(config, "fake__echo")
 
 
 def cabinet_stub() -> FastMCP:
     """A cabinet with just the write the harness makes for a fitted result.
 
-    This turn makes none — the result is well under `tool_result.bytes` — so the
+    This turn makes none — the result is well under `tool_schema.tool_result.bytes` — so the
     server is here to be a reachable peer rather than to be called.
     """
     server = FastMCP("cabinet-stub")

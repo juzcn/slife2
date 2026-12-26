@@ -43,6 +43,7 @@ from fakes import (
     keep_the_context,
     plugin_transports,
     text_turn,
+    with_tool_load,
 )
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -440,7 +441,7 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     **`check_async` and `cancel_async` are declared here even though the task
     table is this process's memory**, because the model must reach them and
     every model tool is a catalogue row: the hub asks this server for them, and
-    `tool_load.autoload` keeps them loaded like any other.
+    `tool_schema.tool_load.autoload` keeps them loaded like any other.
 
     **`context_usage` is the read half of the compaction decision**, and it is
     here because the live view it measures is here: the model asks the turn it
@@ -1301,7 +1302,7 @@ def wired(
     and the pair naming one the model was never offered.
 
     **`config` is for a test that needs a tool on the model's list**: what starts
-    loaded is `tool_load.autoload`, and a test whose scripted model calls a
+    loaded is `tool_schema.tool_load.autoload`, and a test whose scripted model calls a
     plugin's tool has to put its name there.  Left out, the default is the
     required set — which the cut-in's own pair works with.
     """
@@ -1719,7 +1720,7 @@ async def test_a_cut_in_whose_pair_never_landed_runs_its_own_turn(context) -> No
         async with hub_client:
             first = asyncio.create_task(send(server, "one"))
             await wait_for_streams(backend)
-            # Over `tool_result.bytes`, so the fit is the cabinet's call.
+            # Over `tool_schema.tool_result.bytes`, so the fit is the cabinet's call.
             second = asyncio.create_task(send(server, "two " * 20_000))
             await asyncio.wait_for(entered.wait(), 5)
             first.cancel()
@@ -3481,13 +3482,7 @@ async def test_the_models_own_attachment_is_repaired_the_same_way(context) -> No
     hub_client, server = wired(
         backend,
         context,
-        replace(
-            base,
-            tool_load=replace(
-                base.tool_load,
-                autoload=(*base.tool_load.autoload, "attach_image"),
-            ),
-        ),
+        with_tool_load(base, "attach_image"),
     )
 
     async with hub_client:
@@ -5783,7 +5778,7 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
     the loop hands it to this server's handler, the handler injects the picture
     on the last user message and the tool result keeps the note saying so.
     """
-    from slife2.libs.host.config import CLI_SERVER_NAME, ToolLoadSettings
+    from slife2.libs.host.config import CLI_SERVER_NAME
     from slife2.plugins.toolhub.server import build_server as build_hub
 
     media_server = FastMCP(CLI_SERVER_NAME)
@@ -5798,14 +5793,7 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
             ]
         )
 
-    base = default_config()
-    cfg = replace(
-        base,
-        tool_load=ToolLoadSettings(
-            threshold=base.tool_load.threshold,
-            autoload=(*base.tool_load.autoload, "shot"),
-        ),
-    )
+    cfg = with_tool_load(default_config(), "shot")
     hub_server = build_hub(
         cfg,
         transports=plugin_transports(
@@ -5826,7 +5814,7 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
 
     async with Client(hub_server) as hub_client:
         server = build_server(
-            base,
+            cfg,
             context_client=context,
             hub_client=hub_client,
             cabinet_client=cabinet,

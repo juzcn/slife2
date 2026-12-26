@@ -99,7 +99,7 @@ reviewers checking a change against the invariants.
 | A2A-over-MQTT profile 0.1 (`emqx/mqtt-for-ai`, `specification/0.1/basic/mqtt_transport.md`, over A2A v1.0.0) | Wire protocol of the peer and subagent networks; §9.2 states the conformance claim. |
 | OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages APIs | Model wire protocols. |
 | `slife2.yaml` | Annotated configuration reference shipped with the project. |
-| `context.yaml` | Annotated reference of the named context-policy definitions, shipped beside `slife2.yaml` and installed into every home. |
+| `context.yaml` | Annotated reference of the context surfaces and their policies, shipped beside `slife2.yaml` and installed into every home. |
 | `AGENTS.md` | The model's guide to its tools: a home file beside the configuration, shipped and installed into every home; the system's deliverable, not a document to edit. |
 
 ### 1.6 Document conventions
@@ -135,7 +135,7 @@ through local processes. The terminal window is a client; the agent loop, tool
 hub, model backends, memory, and every capability are MCP servers.
 
 The same agent is a context-engineering research and experimentation platform:
-its context pipeline is driven by named policies (`context.yaml`), and it
+its context pipeline is driven by per-surface policies (`context.yaml`), and it
 exposes rebuild traces, offline counterfactual replay, relevance-labeled recall
 metrics, paired statistics, and a live eval lane over those policies running
 through the real turn pipeline (§5.5, §13.5).
@@ -163,7 +163,7 @@ terminal and an MCP client of the tool hub and the model backends.
    not a branch in the conversation code.
 3. **One description of the machine.** `slife2.yaml` is the only statement of
    which providers, servers, sections and capabilities exist; `context.yaml`
-   beside it is the only statement of the named context policies.
+   beside it is the only statement of the context surfaces and their policies.
 4. **Explicit failure.** A missing plugin fails the turn; a malformed
    configuration fails the start; a refusal is a failure, not a silently
    degraded success.
@@ -513,11 +513,11 @@ Two files inside a home, `slife2.yaml` and `context.yaml`, are read by every
 process. `slife2.yaml` says what exists: which providers and models, which
 servers and addresses, which tool families and entries, where embeddings come
 from, which model is the default, and which networks and tunnels are enabled.
-`context.yaml` beside it defines the named context policies and
-`slife2.yaml`'s `context.policy` selects one (§5.5). The launcher's
-server list is derived from `slife2.yaml`: `Config.plugins()` answers the wire
-protocols some provider actually uses, then the local servers. A protocol no
-provider speaks is not started; a provider is a row in a backend's
+`context.yaml` beside it is the home's context engineering: the tree of context
+surfaces, each surface defining and selecting its own policy (§5.5). The
+launcher's server list is derived from `slife2.yaml`: `Config.plugins()` answers
+the wire protocols some provider actually uses, then the local servers. A
+protocol no provider speaks is not started; a provider is a row in a backend's
 configuration, not a process.
 
 A missing file is fatal, and so is a malformed one. There is no default machine
@@ -849,11 +849,11 @@ harness's `auto` callback, which names a tool the harness wants called mid-turn.
 
 The loop is a pure function over a message list. It owns no conversation,
 socket, or clock. The iteration cap is `agent.max_iterations` and the compaction
-threshold is the selected context policy's `compact_at`; both are read when the
-conversation starts — the same moment its model and system prompt are read — so
-an edit reaches the next conversation, not the one already capped by the old
-value. The context policy owns both granularities of its contract: a
-turn-granularity rebuild and a message-granularity compaction, used together
+threshold is the selected `messages` surface policy's `compact_at`; both are
+read when the conversation starts — the same moment its model and system prompt
+are read — so an edit reaches the next conversation, not the one already capped
+by the old value. The `messages` policy owns both granularities of its contract:
+a turn-granularity rebuild and a message-granularity compaction, used together
 (§5.5). `max_iterations: 0`
 or an absent key means no cap: a number nobody wrote is a bound nobody chose. A
 turn that reaches a stated cap ends normally with
@@ -875,7 +875,7 @@ stored body with the same damage fails at the row instead (§8.1).
 **The context compaction is a view, not an edit.** The loop is handed a `present`
 callback with the list it advances; the model is sent `present(messages)` and
 the record is `messages`. `_context_compact` (§5.3) is called by the harness when
-the last call's `total_tokens` crosses the selected policy's `compact_at` of the
+the last call's `total_tokens` crosses the selected `messages` policy's `compact_at` of the
 conversation's **prompt budget** — the model's window minus the completion
 request it carries (`max_tokens`), because a provider counts both against one
 window — or by the model itself. A compaction that dropped something leaves the
@@ -936,13 +936,13 @@ a worker — is readable by any caller.
 
 A tool result too large for the conversation is stored whole as a `dump` row in
 the cabinet, keyed by the tool call id. The conversation carries a fixed
-**head** of it within `tool_result.bytes`; the marker in front of the head names
+**head** of it within the selected `tool_schema.tool_result` policy's `bytes`; the marker in front of the head names
 the call, the file's byte size, and its path relative to the data directory, so
 moving the home does not invalidate the marker. The size is one `stat` of the
 file the cabinet wrote; the marker counts no lines and no characters.
 
 **The bound is bytes, not tokens.** It is a size cap on one result, not a token
-accounting of the conversation; the selected policy definition's `ceiling` is
+accounting of the conversation; the selected `messages` policy's `ceiling` is
 the token guard. Bytes cost one expression to measure and track text volume
 across scripts better than characters do; the readers' addresses stay
 characters.
@@ -1322,7 +1322,7 @@ Rules:
 
 **The context compaction is a view, not an edit.** `_context_compact` hides the
 live ids this turn no longer needs from the list the rest of the turn is sent.
-The selected policy's compaction half renders that view and decides the exchange
+The selected `messages` policy's compaction half renders that view and decides the exchange
 rule (`libs/turn/policy.py`); the shipped kind's pure rules live in
 `libs/turn/compact.py`. A call with `compact` is a selection checked against
 the view; a call with no `compact` is refused, and the harness asks
@@ -1365,51 +1365,66 @@ the target on 9. The meaning leg found the target in 32 of 32 recall queries,
 first in 25. The sentence is therefore a shape the model may use, not one it
 must use.
 
-**The context settings are two files.** `slife2.yaml` selects one policy with
-`context.policy: <name>`; `context.yaml` beside it defines the named policies —
-each a `kind` (the implementation registered in `slife2.libs.turn.policy`) plus
-that policy's parameters. `context.yaml` is delivered like `slife2.yaml`: the
-installer seeds it (a changed shipped copy follows the release, the replaced
-one is kept as `context-deprecated.yaml`), the sdist ships it, and `load`
-refuses a home without one or a selection no definition carries. `load_cached`
-stamps it, so editing a definition or the selection reaches the next call.
+**There is no overall context policy; `context.yaml` is a tree of surfaces.**
+Each surface — and, where a surface has them, each sub-surface — defines its
+own named policies and selects one with `policy:`; a leaf surface node carries
+`policy:` (the selected name) and `policies:` (named definitions, each a `kind`
+plus that surface's parameters), and any other key is a sub-surface. Today
+`tool_schema` is a container with two sub-surfaces, `tool_load` and
+`tool_result`, and `messages` is a leaf (sub-surfaces there are future work).
+`context.yaml` is delivered like `slife2.yaml`: the installer seeds it (a
+changed shipped copy follows the release, the replaced one is kept as
+`context-deprecated.yaml`), the sdist ships it, and `load` refuses a home
+without one, a missing surface, or a selection its surface does not define.
+`load_cached` stamps it, so editing a definition or a selection reaches the
+next call. An unknown surface, key, kind or parameter is refused with its
+dotted path.
 
-| Key (in a policy definition) | Meaning |
+| Surface | Policy | Keys |
+|---|---|---|
+| `tool_schema.tool_load` | Shipped kind `autoload_unload`; no new kinds planned. | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `REQUIRED_AUTOLOAD` must be present). |
+| `tool_schema.tool_result` | Shipped kind `keep_head_dump`: an oversized result keeps its head within `bytes`, is truncated, and the whole output is dumped to a file. A head-and-tail kind is a future candidate. | `bytes` — the UTF-8 byte window (default 32768, minimum 2048), shared by the harness's fitting and the cabinet readers' cap. |
+| `messages` | Shipped kind `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together. | `ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`, `rerank_min_score`, `compact_at` (below). |
+
+| Key (in a `messages` policy definition) | Meaning |
 |---|---|
-| `kind` | The policy implementation (`slife2.libs.turn.policy`); shipped: `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together. |
+| `kind` | The policy implementation (`slife2.libs.turn.policy`); shipped: `dual_granularity`. |
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
-| `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected policy's weight. |
+| `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected `messages` policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
-| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected policy when it starts, like `agent.max_iterations`. |
+| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected `messages` policy when it starts, like `agent.max_iterations`. |
 
-**A policy owns the mechanical half of both granularities.** A definition's
-kind is the contract between a turn-granularity rebuild and a
-message-granularity compaction: rebuild methods price a turn, compute the
-recall budget, fit the candidates and render the selected turns; compaction
-methods render the live view (`compact_view`), decide whether the threshold is
-due and project the selector's view and candidates (`compact_due`), hide the
-selected messages under the policy's exchange rule (`compact_apply`), and price
-the view left (`compact_usage`) (`slife2.libs.turn.policy`). The decision
-model's `keep`/`recall`, the screen and the live selector are the judgement
-halves; the harness still checks selections against the view. The same kind
-defined twice under different names (for example `dual_granularity_tight` with
-a lower ceiling or a different `compact_at`) gives two selectable, comparable
-policies — an experiment is a definition and a one-line selection, not a code
-change. `dual_granularity` is the shipped definition and the behaviour the
-rules above describe; a new kind is registered in `POLICY_KINDS`, and the live
-agent, its subagents, agent tasks and the eval lane all read the selected
-definition's `compact_at`. Offline replay (`slife2.lab.replay`) recomputes the
-definition's rebuild half — ceiling, `min_similarity`, `rerank_min_score`, cost,
-fit and render — from the recorded funnel; `keyword_weight` and
-`recall_page_limit` shaped the live retrieval, so they are inherited from the
-recorded event and a definition that changes them is flagged in its row rather
-than silently presented as replayed. The compaction threshold belongs to the
-live run: replay records the full definition's settings in provenance and does
-not replay a turn's compaction. An event recorded under `no_headroom` has no
-candidate pool, so a larger ceiling is reported as `pool_missing` rather than
-read as an empty recall.
+**Each surface owns the mechanical half of its policy.** The `messages` kind is
+the contract between a turn-granularity rebuild and a message-granularity
+compaction: rebuild methods price a turn, compute the recall budget, fit the
+candidates and render the selected turns; compaction methods render the live
+view (`compact_view`), decide whether the threshold is due and project the
+selector's view and candidates (`compact_due`), hide the selected messages
+under the policy's exchange rule (`compact_apply`), and price the view left
+(`compact_usage`) (`slife2.libs.turn.policy`). The decision model's
+`keep`/`recall`, the screen and the live selector are the judgement halves; the
+harness still checks selections against the view. The `tool_load` policy owns
+the loaded set's autoload and unload; the `tool_result` policy owns the fitting
+of an oversized result. The same kind defined twice under different names (for
+example `dual_granularity_tight` with a lower ceiling or a different
+`compact_at`) gives two selectable, comparable policies — an experiment is a
+definition and a one-line selection, not a code change. `dual_granularity` is
+the shipped `messages` definition and the behaviour the rules above describe;
+a new kind is registered in that surface's registry (`MESSAGES_POLICY_KINDS`,
+`TOOL_LOAD_POLICY_KINDS`, `TOOL_RESULT_POLICY_KINDS`), and the live agent, its
+subagents, agent tasks and the eval lane all read the selected `messages`
+policy's `compact_at`. Offline replay (`slife2.lab.replay`) recomputes the
+`messages` definition's rebuild half — ceiling, `min_similarity`,
+`rerank_min_score`, cost, fit and render — from the recorded funnel;
+`keyword_weight` and `recall_page_limit` shaped the live retrieval, so they are
+inherited from the recorded event and a definition that changes them is flagged
+in its row rather than silently presented as replayed. The compaction threshold
+belongs to the live run: replay records the full definition's settings in
+provenance and does not replay a turn's compaction. An event recorded under
+`no_headroom` has no candidate pool, so a larger ceiling is reported as
+`pool_missing` rather than read as an empty recall.
 
 **One budget, and it is the ceiling's.** The kept turns are the conversation's
 in-hand context and stand as the decision chose them — the harness never cuts
@@ -1744,7 +1759,7 @@ of the system's namespace. Its row is the same shape as any function tool's.
 What the model is handed is the tools it has loaded, not every tool that exists.
 The list is re-read from the hub before every model call.
 
-Initial state: the tools named in `tool_load.autoload` are loaded, by the name
+Initial state: the tools named in `tool_schema.tool_load`'s `autoload` are loaded, by the name
 the model calls them — a plugin's bare name or an external server's
 `{server}__{tool}`. The names the system itself refers to (the four set-level
 tools, the two harness pairs, `skill_use`, and the two background-call tools) are
@@ -1771,17 +1786,18 @@ hint comes beside it.
 context and the loaded tool set both come back as they were; only a change to
 the configuration alters what a restart restores. The loaded set lives in the
 catalogue, not in a process, so the boot pass's only move is to load a name on
-`tool_load.autoload` that is still unloaded. Stopping or starting a process never
+`tool_schema.tool_load`'s `autoload` that is still unloaded. Stopping or starting a process never
 takes a tool out of the model's list; only eviction when a load passes the cap,
 or the model's own unload of an unprotected name, does.
 
-The loaded set is bounded by `tool_load.threshold` (default 100 function tools).
-Loading past the limit evicts the least recently **called** tools; the names in
-`tool_load.autoload` are never evicted, and a tool never called since it was
-loaded is ordered by its load time. The eviction happens as part of the load:
-the load's answer names what was `unloaded`, so the model learns which tools
-left. The same list bounds the model's own unloads: `func_tool_unload` refuses a
-name in `tool_load.autoload`, so the tools that start loaded, the tools the
+The loaded set is bounded by `tool_schema.tool_load`'s `threshold` (default 100
+function tools). Loading past the limit evicts the least recently **called**
+tools; the names in its `autoload` are never evicted, and a tool never called
+since it was loaded is ordered by its load time. The eviction happens as part of
+the load: the load's answer names what was `unloaded`, so the model learns
+which tools left. The same list bounds the model's own unloads:
+`func_tool_unload` refuses a name in `autoload`, so the tools that start loaded,
+the tools the
 budget may not evict and the tools the model may not unload are one list.
 Editing the list changes only that protection. Recency is learned by the hub: it
 stamps `last_used` beside the call it just routed, including a refused call,
@@ -1885,7 +1901,7 @@ schema.
 - **Two tools answer with text rather than JSON, because the text is the
   thing.** `_check_new_input` hands over a message from this conversation's
   queue mid-turn; `skill_use` hands over the skill's whole `SKILL.md`.
-- **No answer exceeds `tool_result.bytes`** (default 32 KiB; minimum 2 KiB). A
+- **No answer exceeds the selected `tool_schema.tool_result` policy's `bytes`** (default 32 KiB; minimum 2 KiB). A
   listing pages; an output that cannot be bounded is the harness's dump, and
   `dump_read` and `dump_grep` are bounded readers within the same budget.
 
@@ -1901,7 +1917,7 @@ advertised schema and stripped before dispatch, so no tool server sees them.
 | Parameter | Semantics |
 |---|---|
 | `_timeout` | Seconds for this call: a positive, finite number, overriding the tool's default. Any other value — `0`, negative, text, `inf` — fails the call with an error the model reads; the value is never read as "no limit" or as the default. A tool that declares its own `timeout` argument enforces it itself. With neither, the call runs until it finishes. There is no default budget. |
-| `_async` | Run the call in the background. The model receives a task id; the result is handed back into the conversation. The result is still bound by `tool_result.bytes`. An agent task is one turn: its loop refuses `_async`, and its prompt says not to start another task. |
+| `_async` | Run the call in the background. The model receives a task id; the result is handed back into the conversation. The result is still bound by the selected `tool_schema.tool_result` policy's `bytes`. An agent task is one turn: its loop refuses `_async`, and its prompt says not to start another task. |
 | `_approve` | Ask before running: `true` asks the local window; a post name delegates; `{"post": ..., "class": ...}` delegates and declares the action's class. A classic profile advertises `true` only, and a post target there is refused rather than read as a local approval. Any other shape is answered by the loop with its sentence and the call is not dispatched. The terminal draws an inline row and answers through `answer_approval`; a channel with no person behind it does not ask and the call runs. A caller that can answer declares `watched=true`; a window started `--headless` has nobody at it and declares `watched=false`, so it follows the no-person rule, and a subagent's turns are never watched. |
 
 The loop reads these parameters off the call and strips them before dispatch. The
@@ -2125,7 +2141,7 @@ continue from a match. All four stream: `file_grep` holds only the page, and
 PDF, image or archive is a bounded escaped rendering of its bytes. Path
 resolution, the binary rendering and the encoding sniff are one function each, so
 the paired readers cannot disagree about the text. Every answer stays within
-`tool_result.bytes`, enforced where the answer leaves.
+the selected `tool_schema.tool_result` policy's `bytes`, enforced where the answer leaves.
 
 ### 8.4 Embeddings
 
@@ -2566,7 +2582,7 @@ task's own single user message, `_context_compact` compacts the task's own view 
 never the agent server's loop, `_context_rebuild` edits the task's clone with
 `publish=False`, and `context_usage` answers the task's own estimate and
 threshold. The task runs the same automatic passes as an agent server
-turn — the rebuild at its first boundary, and the selected policy's
+turn — the rebuild at its first boundary, and the selected `messages` policy's
 `compact_due` against `turn.live.last_usage` and the task's window — because a
 task is one turn and records nothing: a turn that overflows has no next turn to
 recover on. Both servers reach the same rule and failure sentences through
@@ -2961,7 +2977,9 @@ user message rather than an answer call.
 
 One `slife2.yaml` and its sibling `context.yaml` inside a home, and one
 `machine.yaml` per machine. `slife2.yaml`'s sections are the system's per-home
-vocabulary:
+vocabulary; context engineering is `context.yaml`'s tree of surfaces
+(`tool_schema.tool_load`, `tool_schema.tool_result`, `messages`), each defining
+and selecting its own policy (§5.5):
 
 | Section | Reader |
 |---|---|
@@ -2970,9 +2988,6 @@ vocabulary:
 | `agent-task:` | The agent-task server |
 | `subagent:` | The agent server and the local network plugin |
 | `embeddings:` | The context store, the cabinet, and the tool hub; `embeddings.default:` selects the provider |
-| `context:` | The context plugin for the rebuild half, and the agent server and agent-task server for the compaction half; the definition it selects is in `context.yaml` |
-| `tool_load:` | The tool hub |
-| `tool_result:` | The harness, the cabinet's readers and `dump_read`/`dump_grep`, and both servers' fitting of an oversized result |
 | `a2ui:` | `slife2-a2ui`, and the terminal renderer |
 | `mcp:` | `slife2-mcp-tools`, and the tool hub for its source names |
 | `rest-api:` | `slife2-restapi-tools`, and the tool hub for its source names |
@@ -3008,10 +3023,11 @@ process also reads is a shared fact, stated rather than accidental: the plugin
 reads its own address from the machine file's `servers:`; the agent server resolves
 `provider/model` from `providers:`; the agent-task server reads `agent:` because
 a task is the agent working; the agent server, the agent-task server and the
-context plugin all read the selected policy definition in `context.yaml` — its
+context plugin all read the selected `messages` policy in `context.yaml` — its
 two halves are the rebuild and the compaction of the same conversation; the
-terminal holds its own `peer_agent:` mesh connection. No other section is read
-by a second process.
+tool hub reads the selected `tool_schema.tool_load` policy, and the harness and
+the cabinet read `tool_schema.tool_result`; the terminal holds its own
+`peer_agent:` mesh connection. No other section is read by a second process.
 
 `wsl_port_offset` is a top-level number in the machine file rather than a
 section. It moves every configured server port, and only inside WSL's mirrored
@@ -3527,8 +3543,8 @@ both lanes pass before a change is done (Appendix A, invariant 13).
 
 Production is the general agent, and the context engineering lab is an
 instrument of it rather than a separate mode: it shares the config surface and
-runs the real turn pipeline. `context.yaml` holds the policy definitions
-(§5.5) and two optional research sections, inert unless written:
+runs the real turn pipeline. `context.yaml` holds the surface policies (§5.5)
+and two optional research sections, inert unless written:
 
 - `trace:` — off in the shipped file (`enabled: false`). `enabled: true` writes
   one JSONL event per rebuild under `trace.path` (default
@@ -3548,11 +3564,11 @@ runs the real turn pipeline. `context.yaml` holds the policy definitions
 
 **The eval lane** (`slife2.lab.cases`, `slife2.lab.eval`) runs a case suite
 through the real turn pipeline — agent server, context plugin, tool hub — under
-each named policy definition, with an isolated conversation per case and
-repeat. Each condition runs the selected definition's whole contract: the
-rebuild arithmetic and its `compact_at` compaction threshold, so two policies
-may differ in either granularity; the report's provenance records the
-definition's kind and settings. A case names an optional stored history, the
+each named `messages` policy definition, with an isolated conversation per case
+and repeat. Each condition runs that definition's whole contract: the rebuild
+arithmetic and its `compact_at` compaction threshold, so two policies may
+differ in either granularity; the report's provenance records the definition's
+kind and settings and the selected policies of every surface. A case names an optional stored history, the
 starting live context
 (`context`: omitted keeps every history turn; `[]` leaves the history archived
 for recall), the task turns, a deterministic `expect` check over the final
@@ -3574,9 +3590,9 @@ scores the recorded funnel stages and every replayed policy's selection
 (context recall, precision, hit rate, Recall@k, MRR, nDCG@k) against it and
 names unmatched label keys. Both reports carry bootstrap intervals and paired
 tests over their rows (`slife2.lab.analysis`), record provenance (slife2
-version, policy definitions, trace digests, cases digest, seed and resampling
-settings), and export summary and per-event CSVs (`--csv`, `--outcomes` or
-`--rows`).
+version, surface policies and the replayed messages definitions, trace digests,
+cases digest, seed and resampling settings), and export summary and per-event
+CSVs (`--csv`, `--outcomes` or `--rows`).
 
 ## 14. Open issues and deferred capabilities
 

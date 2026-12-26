@@ -45,6 +45,8 @@ from fakes import (
     plugin_transports,
     text_turn,
     upstream_server,
+    with_tool_load,
+    with_tool_result,
 )
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -56,7 +58,6 @@ from slife2.libs.host.config import (
     AGENT_SERVER_NAME,
     AgentTaskSettings,
     Config,
-    ToolResultSettings,
     ToolServerSettings,
     default_config,
 )
@@ -122,11 +123,19 @@ def config(**task_overrides: Any) -> Config:
             DUAL_GRANULARITY,
             settings=replace(DUAL_GRANULARITY.settings, compact_at=compact_at),
         )
+        surface = base.context_config.surfaces["messages"]
         base = replace(
             base,
             context_config=replace(
                 base.context_config,
-                policies={**base.context_config.policies, policy.name: policy},
+                surfaces={
+                    **base.context_config.surfaces,
+                    "messages": replace(
+                        surface,
+                        selected=policy.name,
+                        policies={**surface.policies, policy.name: policy},
+                    ),
+                },
             ),
         )
     return replace(base, agent_task=AgentTaskSettings(**task_overrides))
@@ -2314,13 +2323,14 @@ async def test_an_oversized_result_is_dumped_into_the_makers_cabinet(
 
     huge = "x" * 20_000
     base = config()
-    cfg = replace(
-        base,
-        tool_result=ToolResultSettings(bytes=2_048),
-        tool_load=replace(
-            base.tool_load, autoload=(*base.tool_load.autoload, "fake__echo")
+    cfg = with_tool_load(
+        with_tool_result(
+            replace(
+                base, mcp={"fake": ToolServerSettings(name="fake", command="in-memory")}
+            ),
+            bytes=2_048,
         ),
-        mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
+        "fake__echo",
     )
     kept: dict[str, str] = {}
     whose: list[tuple[Any, Any]] = []

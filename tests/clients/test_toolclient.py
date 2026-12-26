@@ -37,7 +37,7 @@ from slife2.libs.turn.messages import ToolCall
 from slife2.libs.turn.tools import ToolAnswer, ToolRegistry
 from slife2.plugins.context.server import build_server as build_context
 from slife2.plugins.toolhub.server import build_server as build_hub
-from tests.fakes import StubEmbedder, plugin_transports
+from tests.fakes import StubEmbedder, plugin_transports, with_tool_load
 
 pytestmark = pytest.mark.unit
 
@@ -344,17 +344,17 @@ def hub_with_upstream() -> FastMCP:
         return text
 
     base = default_config()
-    config: Config = replace(
-        base,
-        # The fake tool is on `tool_load.autoload` because this is a test about
-        # the hop, not about the load gate: it is in the list from the start.
-        # `skill_list` is there so the second half can call a *plugin's* tool
-        # through the same hundred metres.
-        tool_load=replace(
-            base.tool_load,
-            autoload=(*base.tool_load.autoload, "fake__echo", "skill_list"),
+    # The fake tool is on the tool_load policy's autoload because this is a test
+    # about the hop, not about the load gate: it is in the list from the start.
+    # `skill_list` is there so the second half can call a *plugin's* tool
+    # through the same hundred metres.
+    config: Config = with_tool_load(
+        replace(
+            base,
+            mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
         ),
-        mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
+        "fake__echo",
+        "skill_list",
     )
     return build_hub(
         config,
@@ -458,15 +458,8 @@ async def test_the_identity_reaches_the_db_through_the_hub(
                 },
             )
 
-    config = default_config()
-    config = replace(
-        config,
-        # The two this test reads are on the list, so the registry has them.
-        tool_load=replace(
-            config.tool_load,
-            autoload=(*config.tool_load.autoload, "turn_list", "turn_read"),
-        ),
-    )
+    # The two this test reads are on the list, so the registry has them.
+    config = with_tool_load(default_config(), "turn_list", "turn_read")
     hub = build_hub(
         config,
         transports=plugin_transports(config, {"context": lambda settings: store}),

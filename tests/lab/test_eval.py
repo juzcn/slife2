@@ -27,19 +27,32 @@ pytestmark = pytest.mark.unit
 EMBEDDER = StubEmbedder()
 
 LAB_CONFIG = """\
-version: 1
-policies:
-  dual_granularity:
-    kind: dual_granularity
-    ceiling: 0.8
-    recall_page_limit: 80
-    min_similarity: 0.52
-    keyword_weight: 1.0
-    rerank_min_score: 0.3
-    compact_at: 0.9
-  dual_granularity_tiny:
-    kind: dual_granularity
-    ceiling: 0.0001
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+      ceiling: 0.8
+      recall_page_limit: 80
+      min_similarity: 0.52
+      keyword_weight: 1.0
+      rerank_min_score: 0.3
+      compact_at: 0.9
+    dual_granularity_tiny:
+      kind: dual_granularity
+      ceiling: 0.0001
 trace:
   enabled: false
   path: runtime/context-trace

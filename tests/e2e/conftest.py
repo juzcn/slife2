@@ -42,8 +42,9 @@ from fastmcp import Client
 
 import slife2.helpers.timeouts as _T
 from slife2.libs.host import launcher, statefile
-from slife2.libs.host.config import LOCAL_SERVERS, REQUIRED_AUTOLOAD, load
+from slife2.libs.host.config import LOCAL_SERVERS, load
 from slife2.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR
+from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
 from tests.e2e.edges import (
     MODEL,
     WECHAT_AGENT,
@@ -52,7 +53,7 @@ from tests.e2e.edges import (
     MqttBroker,
     StubProvider,
 )
-from tests.fakes import A_HOME_CONTEXT, a_home, wait_until_settled
+from tests.fakes import a_home, wait_until_settled
 
 #: Two minutes for the teardown that follows a start that failed.  A magnitude
 #: of the kind this suite's timeout gate leaves to tests — "long enough" rather
@@ -148,42 +149,20 @@ def _free_ports(names: Iterable[str]) -> dict[str, int]:
 
 def _config_text(
     provider_url: str, ports: dict[str, int], broker_port: int
-) -> tuple[str, str]:
-    """The home file and the machine file, because the addresses are the machine's."""
+) -> tuple[str, str, str]:
+    """The home file, the machine file and `context.yaml`.
+
+    The addresses are the machine's; the context surfaces are the home's.
+    """
     servers = "\n".join(f"  {name}: {{port: {port}}}" for name, port in ports.items())
     # **The names the system works by are read from their one spelling.**  A
     # copy here is a copy that falls behind (it did when `_context_compact`
     # arrived), and the e2e lane is outside the fast run that would have said
     # so — its first sign is every scenario failing to load this file.
-    required = "\n".join(f"    - {name}" for name in REQUIRED_AUTOLOAD)
+    required = "\n".join(f"          - {name}" for name in REQUIRED_AUTOLOAD)
     home = f"""\
 # Written by the e2e test: no sections a turn does not need; the addresses are
-# in the machine file beside it.
-# **Deliberately not the default.**  One number bounds both sides of the
-# arrangement — the harness shortening an output too large for a conversation,
-# and a tool of ours handing text back — and a test that read it from the
-# default would prove nothing about the config file every child reads.
-tool_result:
-  bytes: {WINDOW}
-
-# `note_write` is the tool the turn test asks the model for, so it is in the
-# list the model is offered.  Every other cabinet tool is on demand, which is
-# what a plugin's tools are now.  `plan_write` is the agent server's own model
-# tool: listing it is what proves the plan's audience and route across the hub.
-# The last three are the unattended channels' own send tools: a channel
-# scenario is a model *answering* on that channel, and a model can only choose
-# a tool it was offered.
-tool_load:
-  autoload:
-{required}
-    - note_write
-    # The agent server's own model tool, so the plan's audience and route are
-    # proven across the hub rather than only by calling its handler directly.
-    - plan_write
-    - wechat_send_message
-    - peer_agent_task_response
-    - subagent_send_message
-
+# in the machine file beside it and the context surfaces in context.yaml.
 providers:
   default: stub/small
   stub:
@@ -223,7 +202,42 @@ broker:
   host: 127.0.0.1
   port: {broker_port}
 """
-    return home, machine
+    # **The result window is deliberately not the default.**  One number bounds
+    # both sides of the arrangement — the harness shortening an output too
+    # large for a conversation, and a tool of ours handing text back — and a
+    # test that read it from the default would prove nothing about the config
+    # file every child reads.  `note_write` is the tool the turn test asks the
+    # model for, so it is in the list the model is offered; `plan_write` proves
+    # the plan's audience and route across the hub; the last three are the
+    # unattended channels' own send tools.
+    context = f"""\
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+        autoload:
+{required}
+          - note_write
+          - plan_write
+          - wechat_send_message
+          - peer_agent_task_response
+          - subagent_send_message
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+        bytes: {WINDOW}
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+"""
+    return home, machine, context
 
 
 def _seed_wechat_login(data: Path, base_url: str) -> None:
@@ -299,11 +313,14 @@ async def stack(
         # names now gets a port nobody else is on, which is what `_config_text`'s
         # own comment promises.
         ports = _free_ports((*LOCAL_SERVERS, "openai-completions"))
-        home_text, machine_text = _config_text(provider.base_url, ports, broker.port)
+        home_text, machine_text, context_text = _config_text(
+            provider.base_url, ports, broker.port
+        )
         (tmp_path / "slife2.yaml").write_text(home_text, encoding="utf-8")
-        # **A home requires `context.yaml` beside `slife2.yaml`** (§5.5): the
-        # selected policy is a definition in that file, not a built-in default.
-        (tmp_path / "context.yaml").write_text(A_HOME_CONTEXT, encoding="utf-8")
+        # **A home requires `context.yaml` beside `slife2.yaml`** (§5.5): each
+        # surface's selected policy is a definition in that file, not a
+        # built-in default.
+        (tmp_path / "context.yaml").write_text(context_text, encoding="utf-8")
         (tmp_path / "machine.yaml").write_text(machine_text, encoding="utf-8")
         config = load()
         outcomes = list(launcher.ensure_all(config))

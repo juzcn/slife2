@@ -382,7 +382,7 @@ class Held:
     homes' sections disagree about": everything here, and nothing there.
 
     **Which of its tools start loaded is not here.**  That is
-    `tool_load.autoload` in the home's own config, and the hub reads it by tool
+    `tool_schema.tool_load.autoload` in the home's own config, and the hub reads it by tool
     name when it opens that home's catalogue — a declaration carries what the
     *server* offers, and the load list is about the model's list.
 

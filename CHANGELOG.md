@@ -10,9 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- A context policy is a dual-granularity contract: a turn-granularity rebuild
-  and a message-granularity compaction, used together. The context policy
-  interface (`slife2.libs.turn.policy.ContextPolicy`) now covers the
+- Context engineering is a tree of surfaces in `context.yaml` (format version
+  2); there is no overall context policy. Each leaf surface defines its own
+  named policies (`kind` + that surface's parameters) and selects one with
+  `policy:`. Today `tool_schema` holds two sub-surfaces — `tool_load`
+  (`autoload_unload`: `threshold`, `autoload`) and `tool_result`
+  (`keep_head_dump`: `bytes`) — and `messages` is a leaf (`dual_granularity`).
+  Future surfaces and sub-surfaces add a node without reshaping the format.
+- `tool_load:` and `tool_result:` moved out of `slife2.yaml` into
+  `context.yaml`'s `tool_schema` surface, and `slife2.yaml`'s `context:`
+  section is gone; a leftover `context:`, `tool_load:` or `tool_result:` there
+  is refused as an unknown key. The policy contracts split per surface:
+  `MessagesPolicy` / `MessagesSettings` (was `ContextPolicy` /
+  `PolicySettings`), `ToolLoadPolicy`, and `ToolResultPolicy`, each with its
+  own kind registry. `Config.context_policy` is now `messages_policy` beside
+  `tool_load_policy` and `tool_result_policy`. Eval and replay provenance also
+  records the selected policy of every surface.
+- A `messages` policy is a dual-granularity contract: a turn-granularity rebuild
+  and a message-granularity compaction, used together. The messages policy
+  interface (`slife2.libs.turn.policy.MessagesPolicy`) now covers the
   compaction's mechanical half as well as the rebuild's: `compact_view` renders
   the live view, `compact_due` decides when the selector is asked and projects
   its view and candidates, `compact_apply` hides the selection under the

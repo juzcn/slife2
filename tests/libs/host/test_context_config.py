@@ -1,4 +1,4 @@
-"""`context.yaml`: a home's named policy definitions, and their selection."""
+"""`context.yaml`: a home's context surfaces, each with its own selected policy."""
 
 from __future__ import annotations
 
@@ -12,21 +12,62 @@ from slife2.libs.host.context_config import (
     ContextConfigError,
     load_context_config,
 )
+from slife2.libs.turn.policy import (
+    DEFAULT_TOOL_LOAD,
+    DEFAULT_TOOL_RESULT_BYTES,
+    MIN_TOOL_RESULT_BYTES,
+    REQUIRED_AUTOLOAD,
+)
 from tests.fakes import A_HOME_CONFIG
 
 pytestmark = pytest.mark.unit
 
+MINIMAL = """\
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+"""
+
 VALID = """\
-version: 1
-policies:
-  dual_granularity:
-    kind: dual_granularity
-    ceiling: 0.8
-  dual_granularity_tight:
-    kind: dual_granularity
-    ceiling: 0.6
-    recall_page_limit: 120
-    compact_at: 0.75
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+        threshold: 50
+  tool_result:
+    policy: head
+    policies:
+      head:
+        kind: keep_head_dump
+        bytes: 4096
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+      ceiling: 0.8
+    dual_granularity_tight:
+      kind: dual_granularity
+      ceiling: 0.6
+      recall_page_limit: 120
+      compact_at: 0.75
 trace:
   enabled: true
   path: runtime/context-trace
@@ -43,15 +84,27 @@ def _write(home: Path, text: str) -> Path:
     return path
 
 
-def test_a_context_file_loads_its_definitions_and_defaults(tmp_path: Path) -> None:
+def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     path = _write(home, VALID)
     loaded = load_context_config(path)
     assert loaded.path == path
-    assert loaded.policy_names() == ("dual_granularity", "dual_granularity_tight")
-    base = loaded.policy_named("dual_granularity")
-    tight = loaded.policy_named("dual_granularity_tight")
+    assert sorted(loaded.surfaces) == [
+        "messages",
+        "tool_schema.tool_load",
+        "tool_schema.tool_result",
+    ]
+    assert loaded.tool_load_policy().name == "default"
+    assert loaded.tool_load_policy().kind == "autoload_unload"
+    assert loaded.tool_load_policy().settings.threshold == 50
+    assert loaded.tool_load_policy().settings.autoload == REQUIRED_AUTOLOAD
+    assert loaded.tool_result_policy().name == "head"
+    assert loaded.tool_result_policy().kind == "keep_head_dump"
+    assert loaded.tool_result_policy().settings.bytes == 4096
+    assert loaded.messages_names() == ("dual_granularity", "dual_granularity_tight")
+    base = loaded.messages_named("dual_granularity")
+    tight = loaded.messages_named("dual_granularity_tight")
     assert base.kind == "dual_granularity" and tight.kind == "dual_granularity"
     assert base.settings.ceiling == 0.8
     assert base.settings.recall_page_limit == 80
@@ -66,31 +119,32 @@ def test_a_context_file_loads_its_definitions_and_defaults(tmp_path: Path) -> No
     assert loaded.eval_out(home) == home / "runtime" / "report.json"
 
 
-def test_the_defaults_are_trace_off_and_one_dual_granularity(tmp_path: Path) -> None:
-    path = tmp_path / CONTEXT_CONFIG_NAME
-    path.write_text(
-        "policies:\n  dual_granularity:\n    kind: dual_granularity\n", encoding="utf-8"
-    )
+def test_the_defaults_are_one_policy_per_surface(tmp_path: Path) -> None:
+    path = _write(tmp_path, MINIMAL)
     loaded = load_context_config(path)
+    assert loaded.tool_load_policy().settings.threshold == DEFAULT_TOOL_LOAD
+    assert loaded.tool_load_policy().settings.autoload == REQUIRED_AUTOLOAD
+    assert loaded.tool_result_policy().settings.bytes == DEFAULT_TOOL_RESULT_BYTES
+    assert loaded.messages_policy().name == "dual_granularity"
     assert loaded.trace.enabled is False
     assert loaded.eval.policies == ("dual_granularity",)
     assert loaded.eval.ceiling_sweep == ()
 
 
-def test_an_absent_eval_follows_the_defined_policy_names(tmp_path: Path) -> None:
-    """A home naming its only definition something else loads without `eval:`.
-
-    `eval:` is inert unless written; an omitted `eval.policies` falls back to
-    the defined names, not a literal `dual_granularity` a renamed policy cannot carry.
-    """
-    path = tmp_path / CONTEXT_CONFIG_NAME
-    path.write_text(
-        "policies:\n  tight:\n    kind: dual_granularity\n    ceiling: 0.6\n",
-        encoding="utf-8",
+def test_an_absent_eval_follows_the_defined_message_names(tmp_path: Path) -> None:
+    """A home naming its only messages policy something else loads without `eval:`."""
+    path = _write(
+        tmp_path,
+        MINIMAL.replace(
+            "messages:\n  policy: dual_granularity\n  policies:\n"
+            "    dual_granularity:\n      kind: dual_granularity\n",
+            "messages:\n  policy: tight\n  policies:\n"
+            "    tight:\n      kind: dual_granularity\n      ceiling: 0.6\n",
+        ),
     )
     loaded = load_context_config(path)
     assert loaded.eval.policies == ("tight",)
-    assert loaded.policy_named("tight").settings.ceiling == 0.6
+    assert loaded.messages_named("tight").settings.ceiling == 0.6
 
 
 def test_a_missing_file_names_the_path(tmp_path: Path) -> None:
@@ -100,37 +154,59 @@ def test_a_missing_file_names_the_path(tmp_path: Path) -> None:
     assert str(path) in str(caught.value)
 
 
-def test_an_unknown_definition_is_refused_naming_the_defined_ones(
+def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
     tmp_path: Path,
 ) -> None:
-    path = _write(tmp_path, VALID)
-    loaded = load_context_config(path)
+    loaded = load_context_config(_write(tmp_path, VALID))
     with pytest.raises(ContextConfigError, match="'nope'.*defined: dual_granularity"):
-        loaded.policy_named("nope")
+        loaded.messages_named("nope")
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "unknown: 1\n",
-        "version: 2\n",
-        "{}\n",
-        "policies: {}\n",
-        "policies:\n  p:\n    ceiling: 0.8\n",
-        "policies:\n  p:\n    kind: nope\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    ceiling: high\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    ceiling: 2\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    ceiling: 0\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    recall_page_limit: 0\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    min_similarity: 2\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    keyword_weight: -1\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    rerank_min_score: 2\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    compact_at: 2\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    compact_at: -0.1\n",
-        "policies:\n  p:\n    kind: dual_granularity\n    compact_at: high\n",
-        "policies:\n  p:\n    kind: dual_granularity\ntrace:\n  enabled: 'yes'\n",
-        "policies:\n  p:\n    kind: dual_granularity\neval:\n  policies: [nope]\n",
-        "policies:\n  p:\n    kind: dual_granularity\neval:\n  ceiling_sweep: [0]\n",
+        MINIMAL.replace("version: 2", "version: 1"),
+        MINIMAL.replace("version: 2\n", "version: 2\nunknown: 1\n"),
+        "version: 2\nmessages:\n  policy: dual_granularity\n  policies:\n"
+        "    dual_granularity:\n      kind: dual_granularity\n",
+        MINIMAL.replace("tool_schema:\n", "tool_schema:\n  nope: {}\n"),
+        MINIMAL.replace("  tool_result:\n", ""),
+        MINIMAL.replace(
+            "    policies:\n      default:\n        kind: autoload_unload\n",
+            "    policies: {}\n",
+        ),
+        MINIMAL.replace(
+            "    policy: default\n    policies:\n      default:\n"
+            "        kind: autoload_unload\n",
+            "    policy: nope\n    policies:\n      default:\n"
+            "        kind: autoload_unload\n",
+        ),
+        MINIMAL.replace("kind: autoload_unload", "kind: nope"),
+        MINIMAL.replace("kind: keep_head_dump", "kind: nope"),
+        MINIMAL.replace("kind: dual_granularity", "kind: nope"),
+        MINIMAL.replace(
+            "        kind: autoload_unload\n",
+            "        kind: autoload_unload\n        threshold: 0\n",
+        ),
+        MINIMAL.replace(
+            "        kind: keep_head_dump\n",
+            f"        kind: keep_head_dump\n        bytes: {MIN_TOOL_RESULT_BYTES - 1}\n",
+        ),
+        MINIMAL.replace(
+            "        kind: keep_head_dump\n",
+            "        kind: keep_head_dump\n        tokens: 8000\n",
+        ),
+        MINIMAL.replace(
+            "      kind: dual_granularity\n",
+            "      kind: dual_granularity\n      ceiling: 2\n",
+        ),
+        MINIMAL.replace(
+            "      kind: dual_granularity\n",
+            "      kind: dual_granularity\n      compact_at: -0.1\n",
+        ),
+        MINIMAL + "trace:\n  enabled: 'yes'\n",
+        MINIMAL + "eval:\n  policies: [nope]\n",
+        MINIMAL + "eval:\n  ceiling_sweep: [0]\n",
     ],
 )
 def test_a_bad_file_is_refused_with_its_path(tmp_path: Path, text: str) -> None:
@@ -140,27 +216,104 @@ def test_a_bad_file_is_refused_with_its_path(tmp_path: Path, text: str) -> None:
     assert str(path) in str(caught.value)
 
 
-def test_load_resolves_the_selected_definition(tmp_path: Path) -> None:
+def test_the_load_policy_defaults_to_the_required_names(tmp_path: Path) -> None:
+    """Without a list, the shipped default is the required set — no tools of ours.
+
+    `tool_schema.tool_load.autoload` names the tools that start in the model's
+    list, and a plugin's tools are not there by default.  What must be there is
+    the set the system works by; a config that leaves one out is refused here
+    rather than at the first turn whose harness pair names a tool the request
+    does not declare.
+    """
+    loaded = load_context_config(_write(tmp_path, MINIMAL))
+    assert loaded.tool_load_policy().settings.autoload == REQUIRED_AUTOLOAD
+
+    mine = (*REQUIRED_AUTOLOAD, "turn_read", "serper__search")
+    listed = "".join(f"        - {name}\n" for name in mine)
+    loaded = load_context_config(
+        _write(
+            tmp_path,
+            MINIMAL.replace(
+                "        kind: autoload_unload\n",
+                "        kind: autoload_unload\n        autoload:\n" + listed,
+            ),
+        )
+    )
+    assert loaded.tool_load_policy().settings.autoload == mine
+
+    path = _write(
+        tmp_path,
+        MINIMAL.replace(
+            "        kind: autoload_unload\n",
+            "        kind: autoload_unload\n        autoload:\n        - turn_read\n",
+        ),
+    )
+    with pytest.raises(ContextConfigError, match="missing .*tool_search"):
+        load_context_config(path)
+
+    path = _write(
+        tmp_path,
+        MINIMAL.replace(
+            "        kind: autoload_unload\n",
+            "        kind: autoload_unload\n        autoload:\n        - ''\n",
+        ),
+    )
+    with pytest.raises(ContextConfigError, match="cannot be blank"):
+        load_context_config(path)
+
+
+def test_the_result_policy_rounds_its_bytes_and_refuses_old_spellings(
+    tmp_path: Path,
+) -> None:
+    loaded = load_context_config(_write(tmp_path, MINIMAL))
+    assert loaded.tool_result_policy().settings.bytes == DEFAULT_TOOL_RESULT_BYTES
+
+    at_floor = MINIMAL.replace(
+        "        kind: keep_head_dump\n",
+        f"        kind: keep_head_dump\n        bytes: {MIN_TOOL_RESULT_BYTES}\n",
+    )
+    assert (
+        load_context_config(_write(tmp_path, at_floor))
+        .tool_result_policy()
+        .settings.bytes
+        == MIN_TOOL_RESULT_BYTES
+    )
+    old = _write(
+        tmp_path,
+        MINIMAL.replace(
+            "        kind: keep_head_dump\n",
+            "        kind: keep_head_dump\n        tokens: 8000\n",
+        ),
+    )
+    with pytest.raises(ContextConfigError, match="is now `bytes`"):
+        load_context_config(old)
+
+
+def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text(
-        A_HOME_CONFIG + "\ncontext:\n  policy: dual_granularity_tight\n",
-        encoding="utf-8",
+    (home / "slife2.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
+    _write(
+        home,
+        VALID.replace(
+            "  policy: dual_granularity\n", "  policy: dual_granularity_tight\n"
+        ),
     )
-    _write(home, VALID)
     config = load(home / "slife2.yaml")
-    assert config.context_policy.name == "dual_granularity_tight"
-    assert config.context_policy.settings.ceiling == 0.6
-    assert config.context_policy.settings.recall_page_limit == 120
+    assert config.messages_policy.name == "dual_granularity_tight"
+    assert config.messages_policy.settings.ceiling == 0.6
+    assert config.messages_policy.settings.recall_page_limit == 120
+    assert config.tool_load_policy.name == "default"
+    assert config.tool_load_policy.settings.threshold == 50
+    assert config.tool_result_policy.name == "head"
+    assert config.tool_result_policy.settings.bytes == 4096
 
 
 def test_an_undefined_selection_is_refused_at_load(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text(
-        A_HOME_CONFIG + "\ncontext:\n  policy: nope\n", encoding="utf-8"
-    )
-    _write(home, VALID)
+    (home / "slife2.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
+    _write(home, VALID.replace("  policy: dual_granularity\n", "  policy: nope\n"))
     with pytest.raises(ConfigError, match="'nope'.*defined: dual_granularity"):
         load(home / "slife2.yaml")
 
@@ -180,12 +333,12 @@ def test_editing_context_yaml_reloads_the_config(tmp_path: Path) -> None:
     slife2.write_text(A_HOME_CONFIG, encoding="utf-8")
     _write(home, VALID)
     first = load_cached(slife2)
-    assert first.context_policy.settings.ceiling == 0.8
+    assert first.messages_policy.settings.ceiling == 0.8
     assert load_cached(slife2) is first
     _write(home, VALID.replace("ceiling: 0.8", "ceiling: 0.7"))
     second = load_cached(slife2)
     assert second is not first
-    assert second.context_policy.settings.ceiling == 0.7
+    assert second.messages_policy.settings.ceiling == 0.7
 
 
 def test_an_absolute_trace_path_is_kept(tmp_path: Path) -> None:
@@ -194,6 +347,6 @@ def test_an_absolute_trace_path_is_kept(tmp_path: Path) -> None:
     absolute = tmp_path / "elsewhere"
     path = _write(
         home,
-        f"policies:\n  dual_granularity:\n    kind: dual_granularity\ntrace:\n  path: '{absolute.as_posix()}'\n",
+        MINIMAL + f"trace:\n  path: '{absolute.as_posix()}'\n",
     )
     assert load_context_config(path).trace_root(home) == absolute

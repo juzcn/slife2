@@ -21,7 +21,7 @@ import operator
 import re
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +34,7 @@ from slife2.libs.model.base import Chunk, Stream
 from slife2.libs.plugin.vocabulary import NOTE, Handover
 from slife2.libs.turn.events import TurnEvent
 from slife2.libs.turn.messages import Message, StreamChatResult, ToolSpec
+from slife2.libs.turn.policy import AutoloadUnloadPolicy, KeepHeadDumpPolicy
 from slife2.libs.turn.watch import WatchItem
 from slife2.tui.client import Conversation, TurnReply
 from slife2.tui.widgets import WINDOW_CHANNEL
@@ -691,16 +692,29 @@ A_HOME_AGENTS = "# Using your tools\n\nThe stub guide to this home's tools.\n"
 #: refused at load (`slife2.libs.host.context_config`), so a test that is about
 #: that refusal removes the file.
 A_HOME_CONTEXT = """\
-version: 1
-policies:
-  dual_granularity:
-    kind: dual_granularity
-    ceiling: 0.8
-    recall_page_limit: 80
-    min_similarity: 0.52
-    keyword_weight: 1.0
-    rerank_min_score: 0.3
-    compact_at: 0.9
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+      ceiling: 0.8
+      recall_page_limit: 80
+      min_similarity: 0.52
+      keyword_weight: 1.0
+      rerank_min_score: 0.3
+      compact_at: 0.9
 trace:
   enabled: false
   path: runtime/context-trace
@@ -709,6 +723,52 @@ eval:
   ceiling_sweep: []
   out: runtime/eval-report.json
 """
+
+
+def _select_surface(config: Config, path: str, policy: Any) -> Config:
+    """*config* with surface *path* selecting *policy* (added if it is new)."""
+    surface = config.context_config.surfaces[path]
+    surfaces = {
+        **config.context_config.surfaces,
+        path: replace(
+            surface,
+            selected=policy.name,
+            policies={**surface.policies, policy.name: policy},
+        ),
+    }
+    return replace(
+        config, context_config=replace(config.context_config, surfaces=surfaces)
+    )
+
+
+def with_tool_load(
+    config: Config,
+    *names: str,
+    threshold: int | None = None,
+    autoload: tuple[str, ...] | None = None,
+) -> Config:
+    """*config* with *names* added to the selected tool_load policy's autoload.
+
+    `autoload` replaces the base list (an injected Config skips the loader's
+    required-names check); default keeps the selected policy's own list.
+    """
+    policy = config.tool_load_policy
+    base = policy.settings.autoload if autoload is None else autoload
+    settings = replace(
+        policy.settings,
+        autoload=(*base, *names),
+        threshold=threshold if threshold is not None else policy.settings.threshold,
+    )
+    updated = AutoloadUnloadPolicy(name=policy.name, settings=settings)
+    return _select_surface(config, "tool_schema.tool_load", updated)
+
+
+def with_tool_result(config: Config, *, bytes: int) -> Config:
+    """*config* with the selected tool_result policy's `bytes` replaced."""
+    policy = config.tool_result_policy
+    settings = replace(policy.settings, bytes=bytes)
+    updated = KeepHeadDumpPolicy(name=policy.name, settings=settings)
+    return _select_surface(config, "tool_schema.tool_result", updated)
 
 
 def home_config(data_dir: Path) -> Path:

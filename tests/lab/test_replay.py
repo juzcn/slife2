@@ -13,7 +13,7 @@ from fastmcp import Client
 
 from slife2.lab import replay
 from slife2.lab.trace import read_events, trace_file
-from slife2.libs.host.config import ContextSelection, default_config
+from slife2.libs.host.config import default_config
 from slife2.libs.host.context_config import load_context_config
 from slife2.libs.store.db import TurnStore
 from slife2.plugins.context.server import build_server
@@ -25,19 +25,32 @@ EMBEDDER = StubEmbedder()
 SYSTEM = {"role": "system", "content": "You are jack."}
 
 LAB_CONFIG = """\
-version: 1
-policies:
-  dual_granularity:
-    kind: dual_granularity
-    ceiling: 0.8
-    recall_page_limit: 80
-    min_similarity: 0.52
-    keyword_weight: 1.0
-    rerank_min_score: 0.3
-    compact_at: 0.9
-  dual_granularity_tiny:
-    kind: dual_granularity
-    ceiling: 0.0001
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+      ceiling: 0.8
+      recall_page_limit: 80
+      min_similarity: 0.52
+      keyword_weight: 1.0
+      rerank_min_score: 0.3
+      compact_at: 0.9
+    dual_granularity_tiny:
+      kind: dual_granularity
+      ceiling: 0.0001
 trace:
   enabled: true
   path: runtime/context-trace
@@ -486,24 +499,37 @@ class RerankingEmbedder(StubEmbedder):
 
 
 FLOOR_CONFIG = """\
-version: 1
-policies:
-  dual_granularity:
-    kind: dual_granularity
-    ceiling: 0.8
-    recall_page_limit: 80
-    min_similarity: 0.52
-    keyword_weight: 1.0
-    rerank_min_score: 0.3
-    compact_at: 0.9
-  low_floor:
-    kind: dual_granularity
-    ceiling: 0.8
-    rerank_min_score: 0.0
-  different_weight:
-    kind: dual_granularity
-    ceiling: 0.8
-    keyword_weight: 0.5
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+      ceiling: 0.8
+      recall_page_limit: 80
+      min_similarity: 0.52
+      keyword_weight: 1.0
+      rerank_min_score: 0.3
+      compact_at: 0.9
+    low_floor:
+      kind: dual_granularity
+      ceiling: 0.8
+      rerank_min_score: 0.0
+    different_weight:
+      kind: dual_granularity
+      ceiling: 0.8
+      keyword_weight: 0.5
 trace:
   enabled: true
   path: runtime/context-trace
@@ -575,9 +601,9 @@ async def test_replay_reapplies_the_recorded_score_floors(
     loaded = load_context_config(home / "context.yaml")
 
     recorded = replay.replay_event(
-        event, store, loaded.policy_named("dual_granularity")
+        event, store, loaded.messages_named("dual_granularity")
     )
-    loosened = replay.replay_event(event, store, loaded.policy_named("low_floor"))
+    loosened = replay.replay_event(event, store, loaded.messages_named("low_floor"))
     assert recorded.target == [2] and recorded.matches_recorded
     assert loosened.target == [1, 2, 3]
     assert not loosened.matches_recorded
@@ -757,8 +783,9 @@ async def test_a_no_headroom_event_reports_the_pool_a_higher_ceiling_cannot_inve
     home = _home(isolated_runtime)
     config = replace(
         _config_with_window(1000),
-        context=ContextSelection(policy="dual_granularity_tiny"),
-        context_config=load_context_config(home / "context.yaml"),
+        context_config=load_context_config(home / "context.yaml").selecting(
+            "messages", "dual_granularity_tiny"
+        ),
     )
     server = build_server(
         config,

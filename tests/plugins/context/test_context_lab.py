@@ -14,13 +14,13 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from slife2.lab.trace import read_events, trace_file
-from slife2.libs.host.config import ContextSelection, default_config
-from slife2.libs.host.context_config import ContextConfig, TraceSettings
+from slife2.libs.host.config import default_config
+from slife2.libs.host.context_config import TraceSettings
 from slife2.libs.turn.messages import Message
 from slife2.libs.turn.policy import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
-    PolicySettings,
+    MessagesSettings,
 )
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.plugins.context.server import build_server
@@ -99,7 +99,7 @@ class NoRecallPolicy:
     """A plain policy object: renders whole turns but never buys a recall."""
 
     name: str = "no_recall"
-    settings: PolicySettings = field(default_factory=PolicySettings)
+    settings: MessagesSettings = field(default_factory=MessagesSettings)
 
     @property
     def kind(self) -> str:
@@ -227,12 +227,16 @@ def _config(
         if policies is not None
         else {"dual_granularity": DUAL_GRANULARITY}
     )
+    base = _config_with_window(window)
+    surface = base.context_config.surfaces["messages"]
     return replace(
-        _config_with_window(window),
-        context=ContextSelection(policy=selected),
-        context_config=ContextConfig(
-            path=None,
-            policies=definitions,
+        base,
+        context_config=replace(
+            base.context_config,
+            surfaces={
+                **base.context_config.surfaces,
+                "messages": replace(surface, selected=selected, policies=definitions),
+            },
             trace=trace if trace is not None else TraceSettings(enabled=False),
         ),
     )
@@ -355,7 +359,7 @@ async def test_a_policy_definition_carries_its_own_parameters(
     isolated_runtime: Path,
 ) -> None:
     """A named definition with the whole-turn kind and a tight ceiling."""
-    tight = DualGranularityPolicy(name="tight", settings=PolicySettings(ceiling=0.01))
+    tight = DualGranularityPolicy(name="tight", settings=MessagesSettings(ceiling=0.01))
     server = build_server(
         _config(policies={"tight": tight}, selected="tight", trace=TRACE),
         embedder=EMBEDDER,

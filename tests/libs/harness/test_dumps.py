@@ -13,7 +13,7 @@ import json
 import pytest
 
 from slife2.libs.harness import dumps
-from slife2.libs.host.config import DEFAULT_TOOL_RESULT_BYTES
+from slife2.libs.turn.policy import DEFAULT_TOOL_RESULT_BYTES
 
 #: The window the shipped config states.
 WINDOW = DEFAULT_TOOL_RESULT_BYTES

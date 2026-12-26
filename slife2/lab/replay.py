@@ -71,7 +71,7 @@ from slife2.libs.host.context_config import (
 from slife2.libs.store.db import TurnStore
 from slife2.libs.store.index import MAX_PAGE
 from slife2.libs.turn import context as decisions
-from slife2.libs.turn.policy import ContextPolicy
+from slife2.libs.turn.policy import MessagesPolicy
 from slife2.libs.turn.tokens import (
     estimate_message_tokens,
     estimate_text_tokens,
@@ -117,7 +117,7 @@ def stats(values: Sequence[int | float]) -> dict[str, Any]:
     }
 
 
-def _settings_dict(policy: ContextPolicy) -> dict[str, Any]:
+def _settings_dict(policy: MessagesPolicy) -> dict[str, Any]:
     return asdict(policy.settings)
 
 
@@ -208,7 +208,7 @@ def _funnel_ids(recall: Mapping[str, Any]) -> list[int]:
     return list(dict.fromkeys(found))
 
 
-def _replayed_order(recall: Mapping[str, Any], policy: ContextPolicy) -> list[int]:
+def _replayed_order(recall: Mapping[str, Any], policy: MessagesPolicy) -> list[int]:
     """The candidate order *policy*'s floors leave from the recorded funnel.
 
     The store's fused ranking is gated by the policy's `min_similarity`, with a
@@ -239,7 +239,7 @@ def _replayed_order(recall: Mapping[str, Any], policy: ContextPolicy) -> list[in
 def replay_event(
     event: Mapping[str, Any],
     store: TurnStore,
-    policy: ContextPolicy,
+    policy: MessagesPolicy,
     *,
     ceiling: float | None = None,
     relevant: Sequence[int] = (),
@@ -599,7 +599,7 @@ def _composition(messages: Sequence[Mapping[str, Any]]) -> Counter[str]:
 
 def corpus_summary(
     store: TurnStore,
-    policy: ContextPolicy,
+    policy: MessagesPolicy,
     *,
     prompt_window: int = 0,
 ) -> dict[str, Any]:
@@ -662,7 +662,7 @@ def _stores(events: Sequence[Mapping[str, Any]]) -> dict[str, TurnStore | None]:
 def _policy_rows(
     events: Sequence[Mapping[str, Any]],
     stores: Mapping[str, TurnStore | None],
-    policy: ContextPolicy,
+    policy: MessagesPolicy,
     ceiling: float | None,
     labels: Mapping[int, tuple[int, ...]],
     *,
@@ -783,7 +783,7 @@ def comparisons(
 def _corpus(
     events: Sequence[Mapping[str, Any]],
     stores: Mapping[str, TurnStore | None],
-    policy: ContextPolicy,
+    policy: MessagesPolicy,
 ) -> dict[str, Any]:
     windows: dict[str, int] = {}
     for event in events:
@@ -969,7 +969,7 @@ def run(
 ) -> dict[str, Any]:
     """Replay *home_dir*'s trace through the selected policies and write a report.
 
-    *home_dir*'s `context.yaml` is the source: its `policies:` are what
+    *home_dir*'s `context.yaml` is the source: its `messages` policies are what
     `--policy` (or `eval.policies`) names, its `trace.path` is where the trace
     is read from unless `trace` names another, and `eval.out` is the default
     report path.  A named policy the file does not define is refused, naming
@@ -1014,7 +1014,7 @@ def run(
     matched_labels, _ = (
         labels_by_event(events, label_map) if label_map is not None else ({}, [])
     )
-    resolved = {name: loaded.policy_named(name) for name in names}
+    resolved = {name: loaded.messages_named(name) for name in names}
     stores = _stores(events)
     rows: list[dict[str, Any]] = []
     row_outcomes: list[tuple[dict[str, Any], list[Replayed | dict[str, Any]]]] = []
@@ -1051,6 +1051,14 @@ def run(
                     "settings": _settings_dict(policy),
                 }
                 for name, policy in resolved.items()
+            },
+            "surfaces": {
+                path: {
+                    "policy": policy.name,
+                    "kind": policy.kind,
+                    "settings": asdict(policy.settings),
+                }
+                for path, policy in loaded.selected_policies().items()
             },
             "trace_digests": {str(file): _digest(file) for file in files},
             "labels": str(labels) if labels is not None else "",

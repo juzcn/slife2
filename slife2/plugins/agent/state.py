@@ -17,7 +17,7 @@ from typing import Any
 
 from slife2.libs.turn.loop import AgentLoop, TurnResult
 from slife2.libs.turn.messages import Message, Usage
-from slife2.libs.turn.policy import ContextPolicy
+from slife2.libs.turn.policy import MessagesPolicy
 
 
 @dataclass(eq=False)
@@ -230,7 +230,7 @@ class Loop:
     #: Read when the conversation starts — the same moment and the same reason
     #: as `max_iterations`: an edit must not change the terms of a conversation
     #: already running.
-    policy: ContextPolicy
+    policy: MessagesPolicy
     messages: list[Message]
     lock: asyncio.Lock
     last_used: float

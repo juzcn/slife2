@@ -1,34 +1,88 @@
-# context.yaml — the context policies this home can select from.
+# context.yaml — this home's context engineering: what the model is sent on
+# every request, one surface at a time.
 #
-# slife2.yaml's `context.policy` names one of the definitions below.  A
-# definition is a `kind` (the implementation registered in
-# slife2.libs.turn.policy) plus that policy's parameters; a policy is a
-# dual-granularity contract — a turn-granularity rebuild and a
-# message-granularity compaction, used together.  Defining the same kind twice
-# under different names gives two selectable policies to compare.  The
-# installer seeds this file, and on upgrade the shipped copy replaces a changed
-# one (the previous file is kept as context-deprecated.yaml).
-version: 1
+# There is no overall context policy.  Context engineering is a tree of
+# surfaces: each surface (and a sub-surface, where one exists) defines its own
+# named policies and selects the one it runs.  Today `tool_schema` holds two
+# sub-surfaces, `tool_load` and `tool_result`, and `messages` is a leaf.  A
+# leaf surface node has `policy:` (the selected name) and `policies:` (named
+# definitions, each a `kind` plus that surface's parameters).  The installer
+# seeds this file, and on upgrade the shipped copy replaces a changed one (the
+# previous file is kept as context-deprecated.yaml).
+version: 2
 
-policies:
-  dual_granularity:
-    kind: dual_granularity
-    ceiling: 0.8
-    recall_page_limit: 80
-    min_similarity: 0.52
-    keyword_weight: 1.0
-    rerank_min_score: 0.3
-    compact_at: 0.9
-  # Same kind, different parameters: select it from slife2.yaml, or replay it
-  # beside dual_granularity to see what the tighter ceiling changes.
-  # dual_granularity_tight:
-  #   kind: dual_granularity
-  #   ceiling: 0.6
-  #   recall_page_limit: 80
-  #   min_similarity: 0.52
-  #   keyword_weight: 1.0
-  #   rerank_min_score: 0.3
-  #   compact_at: 0.9
+tool_schema:
+  # Which tool schemas the model holds, and the cap.  `autoload` names the
+  # tools that start loaded and are never evicted or unloadable (the names the
+  # system itself refers to are required); past `threshold`, a load evicts the
+  # least recently used tools, and `func_tool_unload` is the model's own unload.
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+        threshold: 100
+        autoload:
+          - tool_search
+          - tool_list
+          - func_tool_load
+          - func_tool_unload
+          - _check_new_input
+          - _context_compact
+          - _context_rebuild
+          - context_usage
+          - skill_use
+          - check_async
+          - cancel_async
+          - turn_search
+          - turn_read
+          - turn_list
+          - cabinet_search
+          - note_write
+          - diary_write
+          - report_write
+          - plan_write
+          - attach_image
+          - ui_catalog
+          - ui_surface
+          - serper__google_search
+          - baidu-search__chatCompletions
+
+  # How an oversized tool result enters the conversation.  The shipped kind
+  # keeps the head of the output within `bytes`, truncates the rest, and dumps
+  # the whole output to a file the model reads with `dump_read` / `dump_grep`.
+  # A head-and-tail kind is a candidate for this same surface later.
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+        bytes: 32768
+
+# What conversation the model is sent: a turn-granularity rebuild and a
+# message-granularity compaction, used together.  Defining the same kind twice
+# under different names gives two selectable policies to compare.
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+      ceiling: 0.8
+      recall_page_limit: 80
+      min_similarity: 0.52
+      keyword_weight: 1.0
+      rerank_min_score: 0.3
+      compact_at: 0.9
+    # Same kind, different parameters: select it under `messages.policy`, or
+    # replay it beside dual_granularity to see what the tighter ceiling changes.
+    # dual_granularity_tight:
+    #   kind: dual_granularity
+    #   ceiling: 0.6
+    #   recall_page_limit: 80
+    #   min_similarity: 0.52
+    #   keyword_weight: 1.0
+    #   rerank_min_score: 0.3
+    #   compact_at: 0.9
 
 # Research data: one JSONL event per rebuild under the path below.  Off in the
 # shipped file; turn it on in the home you are studying.
@@ -36,7 +90,8 @@ trace:
   enabled: false
   path: runtime/context-trace
 
-# Defaults for `python -m slife2.lab.replay` and the eval lane's policy list.
+# Defaults for `python -m slife2.lab.replay` and the eval lane's messages
+# policy list.
 eval:
   policies: [dual_granularity]
   ceiling_sweep: []

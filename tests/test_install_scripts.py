@@ -1310,10 +1310,23 @@ def test_both_installers_name_a_terminal_that_predates_them() -> None:
 #: The `context.yaml` a shipped source carries beside its `slife2.yaml`;
 #: `require` loads the shipped slife2.yaml, which refuses a home without one.
 CONTEXT_YAML = """\
-version: 1
-policies:
-  dual_granularity:
-    kind: dual_granularity
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
 """
 
 

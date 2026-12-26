@@ -11,7 +11,6 @@ flipped on an object that says one thing and does another.
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +24,13 @@ from slife2.libs.host.paths import in_home
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.plugins.mcp_tools.server import build_server
 from slife2.plugins.toolhub.server import build_server as build_hub
-from tests.fakes import StubEmbedder, answering, config_file, plugin_transports
+from tests.fakes import (
+    StubEmbedder,
+    answering,
+    config_file,
+    plugin_transports,
+    with_tool_load,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -661,19 +666,13 @@ async def test_the_management_tools_are_offered_to_the_model(isolated_runtime) -
     # A plugin's tools are on demand now, so this test says which of them it
     # wants in front of the model.  The required set stays in: the loader
     # refuses a list without it.
-    config = replace(
+    config = with_tool_load(
         config,
-        tool_load=replace(
-            config.tool_load,
-            autoload=(
-                *config.tool_load.autoload,
-                "mcp_get",
-                "mcp_list",
-                "mcp_set",
-                "mcp_remove",
-                "mcp_set_enabled",
-            ),
-        ),
+        "mcp_get",
+        "mcp_list",
+        "mcp_set",
+        "mcp_remove",
+        "mcp_set_enabled",
     )
     hub = build_hub(
         config,

@@ -134,7 +134,7 @@ from slife2.libs.store.textindex import EmptyQuery, terms
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.context import Decision
 from slife2.libs.turn.messages import StreamChatResult, ToolSpec, Usage
-from slife2.libs.turn.policy import ContextPolicy, PolicySettings
+from slife2.libs.turn.policy import MessagesPolicy, MessagesSettings
 from slife2.libs.turn.tokens import estimate_message_tokens, estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
@@ -650,7 +650,7 @@ def build_server(
     `ask` is the *decision's* seam rather than the transport's, which is the one
     worth having: what a test of a rebuild wants to vary is what the model
     answered, and a fake model server would make it vary the wire instead.
-    The mechanical half a rebuild runs is the policy `config.context_policy`
+    The mechanical half a rebuild runs is the policy `config.messages_policy`
     resolves from the home's `context.yaml` (`slife2.libs.turn.policy`); a
     test varies it by handing in a config whose `context_config` defines
     another policy.  The trace switch is the same file's `trace:` section.
@@ -1117,7 +1117,7 @@ def build_server(
                 until=until,
                 limit=limit,
                 exclude=live,
-                keyword_weight=current().context_policy.settings.keyword_weight,
+                keyword_weight=current().messages_policy.settings.keyword_weight,
             )
         )[: page_limit(limit)]
         records = {
@@ -1393,7 +1393,7 @@ def build_server(
         rows, missing = await off_loop(_rows, store, turn_ids)
         unreadable = _damaged(rows)
         readable = [row for row in rows if not bool(row.get("unreadable"))]
-        rebuilt = current().context_policy.render(readable, head=_head(messages))
+        rebuilt = current().messages_policy.render(readable, head=_head(messages))
         restored = [int(row["turn_id"]) for row in readable]
         logger.info(
             "restored %d turn(s) for %s", len(restored), describe((agent, subagent))
@@ -1724,7 +1724,7 @@ def build_server(
         # read from.
         outside = max(await off_loop(store.count) - len(turn_ids), 0)
         config_now = current()
-        policy = config_now.context_policy
+        policy = config_now.messages_policy
         settings = policy.settings
         trace = config_now.context_config.trace
         tracing = trace.enabled
@@ -2176,7 +2176,7 @@ def build_server(
         in_hand: Sequence[int],
         prompt_window: int,
         *,
-        policy: ContextPolicy,
+        policy: MessagesPolicy,
     ) -> RecallStage:
         """Run one recall condition, fit it, and report the rerank stage.
 
@@ -2364,7 +2364,7 @@ def build_server(
         return replace(stage, kept=list(kept), over_budget=over_budget)
 
     async def _rerank_into(
-        store: TurnStore, order: list[int], ask: str, settings: PolicySettings
+        store: TurnStore, order: list[int], ask: str, settings: MessagesSettings
     ) -> tuple[list[int], str, list[tuple[int, float]]]:
         """Reorder the pool with the provider's cross-encoder.
 
@@ -2497,7 +2497,7 @@ def build_server(
         return final, ""
 
     def _cost_of(
-        store: TurnStore, turn_ids: list[int], policy: ContextPolicy
+        store: TurnStore, turn_ids: list[int], policy: MessagesPolicy
     ) -> dict[int, int]:
         """What each of those turns costs, by the selected policy's estimate.
 

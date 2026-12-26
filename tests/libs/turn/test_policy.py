@@ -10,12 +10,24 @@ from slife2.libs.turn import compact
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.messages import Message, ToolCall
 from slife2.libs.turn.policy import (
+    AUTOLOAD_UNLOAD,
     DUAL_GRANULARITY,
-    POLICY_KINDS,
+    KEEP_HEAD_DUMP,
+    MESSAGES_POLICY_KINDS,
+    TOOL_LOAD_POLICY_KINDS,
+    TOOL_RESULT_POLICY_KINDS,
+    AutoloadUnloadPolicy,
     DualGranularityPolicy,
-    PolicySettings,
-    build_policy,
-    policy_kinds,
+    KeepHeadDumpPolicy,
+    MessagesSettings,
+    ToolLoadSettings,
+    ToolResultSettings,
+    build_messages_policy,
+    build_tool_load_policy,
+    build_tool_result_policy,
+    messages_policy_kinds,
+    tool_load_policy_kinds,
+    tool_result_policy_kinds,
 )
 from slife2.libs.turn.tokens import estimate_turn_tokens
 
@@ -126,8 +138,8 @@ def test_the_dual_granularity_policy_compacts_with_the_shipped_view_rules() -> N
 
 
 def test_a_definition_carries_a_name_kind_and_settings() -> None:
-    tight = build_policy(
-        "dual_granularity_tight", "dual_granularity", PolicySettings(ceiling=0.6)
+    tight = build_messages_policy(
+        "dual_granularity_tight", "dual_granularity", MessagesSettings(ceiling=0.6)
     )
     assert tight.name == "dual_granularity_tight"
     assert tight.kind == "dual_granularity"
@@ -136,10 +148,45 @@ def test_a_definition_carries_a_name_kind_and_settings() -> None:
 
 
 def test_the_registry_names_and_builds_kinds() -> None:
-    assert POLICY_KINDS == {"dual_granularity": DualGranularityPolicy}
-    assert "dual_granularity" in policy_kinds()
+    assert MESSAGES_POLICY_KINDS == {"dual_granularity": DualGranularityPolicy}
+    assert "dual_granularity" in messages_policy_kinds()
+    assert TOOL_LOAD_POLICY_KINDS == {"autoload_unload": AutoloadUnloadPolicy}
+    assert tool_load_policy_kinds() == ("autoload_unload",)
+    assert TOOL_RESULT_POLICY_KINDS == {"keep_head_dump": KeepHeadDumpPolicy}
+    assert tool_result_policy_kinds() == ("keep_head_dump",)
+
+
+def test_the_tool_surfaces_have_their_shipped_definitions() -> None:
+    assert AUTOLOAD_UNLOAD.name == "default"
+    assert AUTOLOAD_UNLOAD.kind == "autoload_unload"
+    assert AUTOLOAD_UNLOAD.settings.threshold == 100
+    assert KEEP_HEAD_DUMP.name == "keep_head_dump"
+    assert KEEP_HEAD_DUMP.kind == "keep_head_dump"
+    assert KEEP_HEAD_DUMP.settings.bytes == 32_768
+
+    load_policy = build_tool_load_policy(
+        "tight", "autoload_unload", ToolLoadSettings(threshold=20)
+    )
+    assert load_policy.name == "tight" and load_policy.settings.threshold == 20
+    assert isinstance(load_policy, AutoloadUnloadPolicy)
+
+    result_policy = build_tool_result_policy(
+        "wide", "keep_head_dump", ToolResultSettings(bytes=4096)
+    )
+    assert result_policy.name == "wide" and result_policy.settings.bytes == 4096
+    assert isinstance(result_policy, KeepHeadDumpPolicy)
 
 
 def test_an_unknown_kind_names_the_known_ones() -> None:
-    with pytest.raises(ValueError, match="unknown policy kind 'nope'.*known kinds"):
-        build_policy("p", "nope", PolicySettings())
+    with pytest.raises(
+        ValueError, match="messages: unknown policy kind 'nope'.*known kinds"
+    ):
+        build_messages_policy("p", "nope", MessagesSettings())
+    with pytest.raises(
+        ValueError, match="tool_schema.tool_load: unknown policy kind 'nope'"
+    ):
+        build_tool_load_policy("p", "nope", ToolLoadSettings())
+    with pytest.raises(
+        ValueError, match="tool_schema.tool_result: unknown policy kind 'nope'"
+    ):
+        build_tool_result_policy("p", "nope", ToolResultSettings())

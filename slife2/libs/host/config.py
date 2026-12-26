@@ -158,7 +158,11 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from slife2.libs.host.context_config import ContextConfig
-    from slife2.libs.turn.policy import ContextPolicy
+    from slife2.libs.turn.policy import (
+        MessagesPolicy,
+        ToolLoadPolicy,
+        ToolResultPolicy,
+    )
 
 
 def _default_context_config() -> ContextConfig:
@@ -1542,22 +1546,6 @@ class TuiSettings:
 
 
 @dataclass(frozen=True)
-class ContextSelection:
-    """Which context policy this home runs.  Read by `slife2-context`.
-
-    **A selection, not a definition.**  Each named policy's kind and parameters
-    live in `context.yaml` beside this file (`slife2.libs.host.context_config`);
-    this section names the one the rebuild uses.  The name resolves against
-    that file's `policies:` at load, and a name it does not define is refused
-    there, naming the defined ones — so `slife2.yaml` carries one word and no
-    parameter is written twice.
-    """
-
-    #: The name of a policy defined in `context.yaml` beside `slife2.yaml`.
-    policy: str = "dual_granularity"
-
-
-@dataclass(frozen=True)
 class ToolServerSettings:
     """One external MCP server, as the plugin that holds it needs to reach it.
 
@@ -1633,7 +1621,7 @@ class ToolServerSettings:
     #: a fact about the *tool*, not about the server that offers it: one server
     #: may offer ninety endpoints of which two are wanted every turn, and a flag
     #: here could only say "all of them".  The names live in
-    #: `tool_load.autoload`, where the model calls them by.
+    #: `context.yaml`'s `tool_schema.tool_load` policy, where the model calls them by.
 
     @property
     def transport(self) -> str:
@@ -1703,91 +1691,6 @@ class ToolServerSettings:
         )
 
 
-#: How many function tools the model's list may hold before the least recently
-#: used are evicted.  The number came from watching a real tool set; nothing
-#: about slife2 is a reason to differ.
-DEFAULT_TOOL_LOAD = 100
-
-#: The tools every configuration starts with in the model's list, **and the one
-#: part of `tool_load.autoload` that is not the operator's choice**.
-#:
-#: Each is here because something *else* refers to it by name, or because a model
-#: without it cannot reach what it can see — so a list without one would not be
-#: a smaller list, it would be a broken one:
-#:
-#: * `tool_search` and `func_tool_load` are how a model reaches anything that is
-#:   not already in front of it.  A model that has quietly lost them has no way
-#:   to find the rest, which is the failure SDD §7.1 is built around.
-#: * `tool_list` is the other way to reach the rest: what is installed, in
-#:   pages, with no words needed.  A model that has lost it can reach only what
-#:   it can describe, so a tool whose name it does not know is a tool it cannot
-#:   ask for.
-#: * `func_tool_unload` is the model's own way to take tools out of its list:
-#:   loading one past the cap evicts the least recently used, and this names the
-#:   ones it is done with.
-#: * `_check_new_input` is written into conversations as a tool pair — a message
-#:   delivered inside a running turn.  A pair names a tool the request declares,
-#:   so a request that omitted it is a 400 the model could not have avoided.
-#: * `skill_use` reads the playbooks every session is meant to reach for.
-#: * `check_async` and `cancel_async` are the only tools that can use the task id
-#:   an `_async` call returns.  A list without them leaves a background call
-#:   running with no way to ask where it stands or stop it.
-#: * `context_usage` is the only read of how full the turn's view is.  The model
-#:   can call `_context_compact` before the automatic threshold only if it can see
-#:   how close that threshold is, and having to load the reader first is a step
-#:   between the model and the decision it was told to make.
-#:
-#: **Spelled here rather than imported from the skills plugin**, because this
-#: module is a library and `slife2.plugins.skills.playbooks` is a plugin.  The
-#: two spellings are held together by `tests/libs/host/test_config.py`; the hub
-#: reads the list itself from the store (`ToolStore.autoload`), and refuses an
-#: unload of any name on it, so the tools that start loaded, the tools the
-#: budget may not evict and the tools the model may not unload are one list.
-REQUIRED_AUTOLOAD: tuple[str, ...] = (
-    "tool_search",
-    "tool_list",
-    "func_tool_load",
-    "func_tool_unload",
-    "_check_new_input",
-    "_context_compact",
-    "_context_rebuild",
-    "context_usage",
-    "skill_use",
-    "check_async",
-    "cancel_async",
-)
-
-
-@dataclass(frozen=True)
-class ToolLoadSettings:
-    """The `tool_load:` section — what the model starts holding, and the cap.
-
-    **A cap, because the list goes out with every request.**  The tools the model
-    has loaded are re-sent on every model call, so an unbounded loaded set is an
-    unbounded prompt — and the thing that makes the bound bearable is that being
-    evicted costs a `tool_search` and a `func_tool_load`, not a capability.
-
-    **`autoload` is the list that starts loaded and is never evicted.**  It is a
-    list of *tool names*, as the model calls them (`turn_read`, or
-    `serper__search` for somebody else's server), because that is the unit the
-    decision is about: a plugin's set grows, and not every tool in it is wanted
-    every turn.  Everything not named here — a plugin's tools included — is
-    discoverable by `tool_search` and callable once found, and is a candidate for
-    the budget.  Taking a name off the list does not unload it: the loaded set
-    is the model's once the list has seeded it, so an edit stops the protection
-    and leaves the state alone.
-
-    The names in `REQUIRED_AUTOLOAD` must be present: a configuration that leaves
-    one out fails the start rather than quietly producing a model that cannot
-    manage its own list.  The operator's own entries are added to those; the
-    shipped `slife2.yaml` names the working set this machine's agent uses every
-    session.
-    """
-
-    threshold: int = DEFAULT_TOOL_LOAD
-    autoload: tuple[str, ...] = REQUIRED_AUTOLOAD
-
-
 @dataclass(frozen=True)
 class A2uiSettings:
     """The `a2ui:` section — the catalog family the terminal renderer draws.
@@ -1810,61 +1713,6 @@ class A2uiSettings:
     #: One surface's encoded size, in bytes.  The default is the same bound
     #: `libs/a2ui.validate_surface` uses when the section is absent.
     max_bytes: int = 32_768
-
-
-#: How much of one tool result a model is handed, **in UTF-8 bytes**.  One
-#: number for both sides: the harness spends it on the head it carries for a
-#: result too large for the conversation, and the tools that hand text back —
-#: the cabinet's readers and `dump_read`/`dump_grep` — cap themselves with it.
-#: Two numbers would be two answers to "how much fits", and the failure is a
-#: loop with this system's machinery at both ends.
-#:
-#: **A size bound, not a token accounting.**  The context rebuild's `ceiling` is
-#: the token guard; this is the per-result cap that keeps one output from
-#: carrying a conversation on its own.  Bytes are the unit because they need no
-#: vocabulary, cost one expression to measure, and track text volume across
-#: scripts (a CJK character is three bytes where an ASCII one is one).  The
-#: tools' own addresses stay character-based — `offset`, `limit` and `next` are
-#: what a reader continues from.
-#:
-#: **Above every ordinary result.**  On the 2026-10 turn log (349 results) the
-#: median was 48 tokens, p90 1,587, the largest 5,284 — roughly 20 KB rendered.
-#: At 32 KiB the mechanism fires on none of them, and still catches the case it
-#: exists for: an output whose length nobody controls (a shell command, a huge
-#: file read) riding in every later request.  The log is the instrument that
-#: would move it again (SDD §7.4).
-DEFAULT_TOOL_RESULT_BYTES = 32_768
-
-#: The smallest window that can hold the *address* and still show a head.  The
-#: marker and the sentence that says where the rest is —
-#: `[DUMP:{"call": …, "bytes": …, "file": …}] Too large for the conversation: …`
-#: — cost about 400 bytes for a long provider call id and the home-relative
-#: path.  A budget below that cannot hold the address at all, and one just above
-#: it would show so little of the output that a model could not tell what kind
-#: of file it has; 2 KiB leaves room for a readable head.
-MIN_TOOL_RESULT_BYTES = 2_048
-
-
-@dataclass(frozen=True)
-class ToolResultSettings:
-    """The `tool_result:` section — how much of one tool result a model is handed.
-
-    **This is a bound on what enters a context, and not a judgement about what a
-    tool returned.**  Whether an output is the right length is the tool
-    designer's business; what the harness owns is the context that has to carry
-    it and the whole of what was returned, and the two are answered separately —
-    the whole is kept where there is a cabinet (a dump) and over the bound the
-    model is handed a fixed head of it with the call id that reads the rest.  An
-    agent task writes no dumps and records no messages, so its over-size result
-    is cut instead, with a marker that promises no file (§5.2.4).  The head is
-    chosen by a rule, not by a model: the boundary is what this section sets,
-    and the model's route back is `dump_read` and `dump_grep`.
-
-    There is deliberately no "off".  A window with no bound is the whole output,
-    which is the thing this exists to prevent.
-    """
-
-    bytes: int = DEFAULT_TOOL_RESULT_BYTES
 
 
 @dataclass(frozen=True)
@@ -2461,34 +2309,31 @@ class Config:
     #: `slife2-agent`, which owns the two tools that make and unmake one — there
     #: is no plugin for this, because a subagent is not a process (SDD §3.5).
     subagent: SubagentSettings = field(default_factory=SubagentSettings)
-    #: Which context policy this home runs, from `context:`.  Read by
-    #: `slife2-context`, which is the plugin that owns the turn log.
-    context: ContextSelection = field(default_factory=ContextSelection)
-    #: The home's parsed `context.yaml`: its policy definitions, trace and
+    #: The home's parsed `context.yaml`: the surfaces' policies, trace and
     #: replay defaults (`slife2.libs.host.context_config`).  `load` requires
-    #: the file and checks `context.policy` against these definitions;
-    #: `default_config()` carries an in-memory `dual_granularity` for injected
-    #: tests.
+    #: the file; every surface's selected policy is one of its own named
+    #: definitions.  `default_config()` carries the in-memory default surfaces
+    #: for injected tests.
     context_config: ContextConfig = field(default_factory=_default_context_config)
 
     @property
-    def context_policy(self) -> ContextPolicy:
-        """The policy `context.policy` selects from this home's `context.yaml`."""
-        return self.context_config.policy_named(self.context.policy)
+    def messages_policy(self) -> MessagesPolicy:
+        """The policy this home's `messages` surface selects from `context.yaml`."""
+        return self.context_config.messages_policy()
+
+    @property
+    def tool_load_policy(self) -> ToolLoadPolicy:
+        """The policy `tool_schema.tool_load` selects: autoload names and the cap."""
+        return self.context_config.tool_load_policy()
+
+    @property
+    def tool_result_policy(self) -> ToolResultPolicy:
+        """The policy `tool_schema.tool_result` selects: how a large result is fitted."""
+        return self.context_config.tool_result_policy()
 
     #: How the window displays the conversation, from `tui:`.  Read by the
     #: window itself; `Ctrl+L` toggles it and writes it back.
     tui: TuiSettings = field(default_factory=TuiSettings)
-    #: How many function tools the model's list may hold.  Read by the toolhub,
-    #: which owns the catalogue and therefore the budget: the count it bounds is
-    #: a `SELECT COUNT(*)` over its own rows.
-    tool_load: ToolLoadSettings = field(default_factory=ToolLoadSettings)
-    #: How much of one tool result a model is handed.  Read by whoever hands
-    #: text back (the cabinet's `dump_read` and `dump_grep`) and spent by the
-    #: harness when it truncates a result too large for the conversation — one
-    #: number, because two would let a reader return more than the truncation
-    #: removed.
-    tool_result: ToolResultSettings = field(default_factory=ToolResultSettings)
     #: The A2UI catalog family, from `a2ui:`.  Read by `slife2-a2ui`, which
     #: owns the catalog and the `ui_surface`/`ui_catalog` tools, and by the TUI
     #: renderer, which loads the same document.  v1 ships the `terminal`
@@ -3052,13 +2897,13 @@ def load(explicit: str | Path | None = None, *, fetch_shared: bool = False) -> C
 
 
 def _with_context_config(config: Config, home: Path) -> Config:
-    """Attach the home's `context.yaml` and check the selected policy is defined.
+    """Attach the home's `context.yaml` — its context surfaces and policies.
 
     **Required, like `slife2.yaml`.**  A home with no `context.yaml` has no
-    policy definitions to select from, so it is refused here naming the file
-    rather than at the first rebuild; a `context.policy` that names no
-    definition is refused with the defined names.  `load_cached` stamps this
-    file too, so editing a definition or its selection reaches the next call.
+    surface policies to run, so it is refused here naming the file rather than
+    at the first rebuild; each surface's selection is checked against its own
+    definitions as the file loads.  `load_cached` stamps this file too, so
+    editing a definition or a selection reaches the next call.
     """
     from slife2.libs.host.context_config import (
         CONTEXT_CONFIG_NAME,
@@ -3068,7 +2913,6 @@ def _with_context_config(config: Config, home: Path) -> Config:
 
     try:
         loaded = load_context_config(home / CONTEXT_CONFIG_NAME)
-        loaded.policy_named(config.context.policy)
     except ContextConfigError as exc:
         raise ConfigError(str(exc)) from exc
     return replace(config, context_config=loaded)
@@ -3226,10 +3070,7 @@ _TOP_LEVEL_KEYS = (
     "agent-task",
     "subagent",
     "embeddings",
-    "context",
     "tui",
-    "tool_load",
-    "tool_result",
     "a2ui",
     "organization",
     "mcp",
@@ -3768,10 +3609,7 @@ def _assemble(
         agent=agent,
         agent_task=_agent_task(raw.get("agent-task"), base.agent_task),
         subagent=subagent,
-        context=_context(raw.get("context"), base.context),
         tui=_tui(raw.get("tui"), base.tui),
-        tool_load=_tool_load(raw.get("tool_load"), base.tool_load),
-        tool_result=_tool_result(raw.get("tool_result"), base.tool_result),
         a2ui=_a2ui(raw.get("a2ui"), base.a2ui),
         organization=organization,
         embeddings=_embeddings(raw.get("embeddings")),
@@ -4112,85 +3950,6 @@ def _subagent(
     )
 
 
-def _autoload_keeps_the_required_set(names: tuple[str, ...], where: str) -> None:
-    """**The autoload list has to keep the names the system works by.**
-
-    `REQUIRED_AUTOLOAD` is the set a request cannot run without — a harness pair
-    naming a tool the request does not declare is a 400 the model could not
-    avoid — so a config that drops one is refused here rather than at that turn.
-    Writing the section without `autoload` keeps the default set; writing it
-    adds to the required set only by being a superset, never by replacing it.
-    """
-    if any(not name.strip() for name in names):
-        raise SectionError(f"{where}: a tool name cannot be blank")
-    missing = [name for name in REQUIRED_AUTOLOAD if name not in names]
-    if missing:
-        raise SectionError(
-            f"{where}: missing {', '.join(missing)} — the system works by "
-            f"these, so they must stay in the list"
-        )
-
-
-_TOOL_LOAD_FIELDS: tuple[Field, ...] = (
-    Field(
-        "threshold",
-        read_int,
-        # A threshold of zero is a tool list that is always empty, which is not
-        # a configuration to accept quietly: the model would have `tool_search`
-        # and no way to keep what it found.
-        check=bound(
-            lambda count: count >= 1,
-            "{value} would evict every tool the model loads, leaving it a "
-            "search it cannot keep",
-        ),
-    ),
-    Field("autoload", read_list, check=_autoload_keeps_the_required_set),
-)
-
-
-def _tool_load(raw: Any, base: ToolLoadSettings) -> ToolLoadSettings:
-    """The `tool_load:` section, defaulted."""
-    return parse_section(raw, "tool_load", base, _TOOL_LOAD_FIELDS)
-
-
-def _migrated_to_bytes(value: Any, where: str) -> Any:
-    """`tool_result.tokens:` — the key's old name, with the sentence that says so.
-
-    Declared as a field so it is refused with that sentence rather than as an
-    unknown key: the operator's file is one release behind, and the reason is
-    what tells them what to write.
-    """
-    raise SectionError(
-        f"{where} is now `tool_result.bytes` — the bound is a size, not a token "
-        f"budget; 32 KiB is 32768, or leave the section out"
-    )
-
-
-_TOOL_RESULT_FIELDS: tuple[Field, ...] = (
-    # `tokens` first, so a file that still says it gets the migration sentence
-    # rather than a bound about `bytes`.
-    Field("tokens", _migrated_to_bytes),
-    Field(
-        "bytes",
-        read_int,
-        # A budget below the window's own address is a reader that can return no
-        # line at all and a truncation that can keep no head: the model is left
-        # with a marker naming a file it is not allowed to read.
-        check=bound(
-            lambda size: size >= MIN_TOOL_RESULT_BYTES,
-            "{value} is smaller than the window's own address — set at least "
-            f"{MIN_TOOL_RESULT_BYTES} (the default is "
-            f"{DEFAULT_TOOL_RESULT_BYTES}), or leave the section out",
-        ),
-    ),
-)
-
-
-def _tool_result(raw: Any, base: ToolResultSettings) -> ToolResultSettings:
-    """The `tool_result:` section, defaulted."""
-    return parse_section(raw, "tool_result", base, _TOOL_RESULT_FIELDS)
-
-
 def _a2ui(raw: Any, base: A2uiSettings) -> A2uiSettings:
     """The `a2ui:` section, defaulted — a catalog name/path and a size bound."""
     return parse_section(raw, "a2ui", base, _A2UI_FIELDS)
@@ -4435,20 +4194,6 @@ _TUI_FIELDS: tuple[Field, ...] = (
             lambda mode: mode in ("classic", "live"),
             "{value!r} is not a display mode — write `classic` or `live`",
         ),
-    ),
-)
-
-
-def _context(raw: Any, base: ContextSelection) -> ContextSelection:
-    """The `context:` section: which policy this home runs, by name."""
-    return parse_section(raw, "context", base, _CONTEXT_FIELDS)
-
-
-_CONTEXT_FIELDS: tuple[Field, ...] = (
-    Field(
-        "policy",
-        read_text,
-        check=bound(lambda name: bool(name.strip()), "{value!r} is not a policy name"),
     ),
 )
 
@@ -5050,7 +4795,6 @@ __all__ = [
     "CliToolSettings",
     "Config",
     "ConfigError",
-    "ContextSelection",
     "EmbeddingProviderSettings",
     "EmbeddingsSettings",
     "MediaModelSettings",
@@ -5061,8 +4805,6 @@ __all__ = [
     "ProviderSettings",
     "ServerSettings",
     "SkillSettings",
-    "ToolLoadSettings",
-    "ToolResultSettings",
     "ToolServerSettings",
     "TuiSettings",
     "default_config",

@@ -785,7 +785,7 @@ async def run(
     if loaded.path is None:
         loaded = load_context_config(home_dir / CONTEXT_CONFIG_NAME)
     names = list(policies) if policies else list(loaded.eval.policies)
-    resolved = {name: loaded.policy_named(name) for name in names}
+    resolved = {name: loaded.messages_named(name) for name in names}
     run_tag = uuid.uuid4().hex[:8]
     trace_dir = home_dir / "runtime" / "eval-trace" / run_tag
     run_dir = home_dir / "runtime" / "eval-runs" / run_tag
@@ -799,9 +799,8 @@ async def run(
             recordings[name] = str(recording_path)
             cond_config = replace(
                 config,
-                context=replace(config.context, policy=name),
                 context_config=replace(
-                    loaded,
+                    loaded.selecting("messages", name),
                     trace=TraceSettings(enabled=True, path=str(trace_dir)),
                 ),
             )
@@ -871,6 +870,14 @@ async def run(
                     "settings": asdict(policy.settings),
                 }
                 for name, policy in resolved.items()
+            },
+            "surfaces": {
+                path: {
+                    "policy": policy.name,
+                    "kind": policy.kind,
+                    "settings": asdict(policy.settings),
+                }
+                for path, policy in loaded.selected_policies().items()
             },
             "trace_dir": str(trace_dir),
             "run_dir": str(run_dir),

@@ -337,7 +337,7 @@ async def test_a_dump_is_read_back_over_the_real_stack_within_its_window(stack) 
     )
     await _save_dump("e2e", "call_e2e", body)
     config = stack["config"]
-    budget = config.tool_result.bytes
+    budget = config.tool_result_policy.settings.bytes
     assert budget == WINDOW, "the window came from the config file"
 
     async with Client(config.server("cabinet").url) as client:

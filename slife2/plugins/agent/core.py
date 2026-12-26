@@ -642,7 +642,7 @@ class AgentCore:
         included — is a catalogue row the hub advertises.  The two background
         tools are *served* here because the task table is this process's memory
         (`slife2.libs.harness.async_tasks`), but the hub catalogues them and
-        `tool_load.autoload` keeps them loaded like any other model tool; there
+        `tool_schema.tool_load.autoload` keeps them loaded like any other model tool; there
         is no second list beside `found.tools`.
 
         **`observer` is where the catalogue's size goes**, and it is optional
@@ -913,7 +913,7 @@ class AgentCore:
             # sense: the policy snapshot carries it (`settings.compact_at`), and
             # an edit reaches the next conversation, not a turn already running
             # under the old number.
-            policy=live.context_policy,
+            policy=live.messages_policy,
             # **A run is an organization run when it took a post.**  The claim
             # records the role (`--post coder.dev`), so this is the same moment
             # the prompt's charter is read and the same fact: the tool schema and

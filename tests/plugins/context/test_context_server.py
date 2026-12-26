@@ -130,12 +130,19 @@ def _policy_settings(config, **changes):
     The parameters belong to the policy definition in `context.yaml`, not to
     `slife2.yaml`; a test that varies one replaces the definition's settings.
     """
-    current = config.context_config.policy_named("dual_granularity")
+    current = config.context_config.messages_named("dual_granularity")
     policy = replace(current, settings=replace(current.settings, **changes))
+    surface = config.context_config.surfaces["messages"]
     return replace(
         config,
         context_config=replace(
-            config.context_config, policies={"dual_granularity": policy}
+            config.context_config,
+            surfaces={
+                **config.context_config.surfaces,
+                "messages": replace(
+                    surface, policies={**surface.policies, "dual_granularity": policy}
+                ),
+            },
         ),
     )
 
@@ -1459,7 +1466,7 @@ async def test_the_shipped_rerank_floor_drops_a_keyword_incidental() -> None:
         await _seed(client, "jack", ("trump real", "1"), ("trump noise", "2"))
         answer = await _rebuild(client, "", turn_ids=[])
 
-    assert default_config().context_policy.settings.rerank_min_score == 0.3
+    assert default_config().messages_policy.settings.rerank_min_score == 0.3
     assert answer.data["recalled"] == 1
     assert answer.data["turn_ids"] == [1]
     assert answer.data["rerank"] == "", "the ranker ran"

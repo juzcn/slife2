@@ -49,7 +49,7 @@ EMBEDDER = StubEmbedder()
 def store_at(tmp_path, **kwargs) -> ToolStore:
     """A catalogue with the defaults these tests want: room to hold everything.
 
-    `autoload` is the operator's `tool_load.autoload`: the tool names that start
+    `autoload` is the operator's `tool_schema.tool_load.autoload`: the tool names that start
     loaded and that the budget may not take.  It is a construction argument for
     the same reason `threshold` is — the two are one section of one config, read
     where the catalogue is opened — and it is a list of *names*, not of sources,
@@ -1181,7 +1181,7 @@ def stamps(store: ToolStore, name: str) -> tuple[str, str]:
 
 
 def test_the_budget_takes_the_least_recently_used_and_spares_the_list(tmp_path) -> None:
-    """The names on `tool_load.autoload` are the only ones the budget may not take.
+    """The names on `tool_schema.tool_load.autoload` are the only ones the budget may not take.
 
     **A plugin's tools used to be exempt by category**, which is what made the
     budget unable to meet its own cap once the plugins grew: the count included

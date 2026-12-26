@@ -4,7 +4,7 @@
 
 **slife2 是一个终端里的通用 AI agent。** 它与语言模型进行对话，通过模型上下文协议（MCP）向模型提供工具，并通过本地插件进程连接外部世界。终端窗口只是一个客户端：agent 主循环、工具 hub、模型后端、记忆以及每一项能力，都是 slife2 启动并共享的 MCP server。
 
-它同时是一个 **context engineering 的科研与实验平台**。agent 的上下文流水线由策略驱动（`context.yaml` 定义策略，`slife2.yaml` 选中其中一个；一个策略是双粒度契约——turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略），`slife2.lab.*` 让它可观测、可度量：rebuild trace、离线反事实 replay、带相关性标注的 recall 指标、配对统计，以及在真实 turn 流水线上跨具名策略运行的 live eval 矩阵。实验平台就是同一个通用 agent，而不是独立模式：实验使用同一套配置界面和线上运行的同一套 turn 流水线。
+它同时是一个 **context engineering 的科研与实验平台**。上下文工程是 `context.yaml` 里的一棵 surface 树——每个 surface 独立定义并选择自己的策略，不存在总的 context policy——`slife2.lab.*` 让它可观测、可度量：rebuild trace、离线反事实 replay、带相关性标注的 recall 指标、配对统计，以及在真实 turn 流水线上跨具名策略运行的 live eval 矩阵。实验平台就是同一个通用 agent，而不是独立模式：实验使用同一套配置界面和线上运行的同一套 turn 流水线。
 
 本文件是用户手册。设计见 [SDD.md](SDD.md)。这里每一条都是读者可以照着做的事；不改变读者做法的解释属于设计文档。
 
@@ -359,7 +359,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 `slife2.yaml` 是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录或文件；文件无法加载时，启动会停止，并指出文件与错误。
 
-**与它并列的 `context.yaml`** 定义该 home 可选的上下文 policy：`slife2.yaml` 的 `context.policy` 按名字选中其中一个。一个 policy 是双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 policy 的参数组成——`ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`、`compact_at`；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；选中了不存在的定义会在加载时被拒绝。残留的 `agent.compact_at` 同样会被拒绝：压缩阈值属于选中的策略定义。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
+**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有两个子 surface——`tool_load`（autoload 列表与上限）和 `tool_result`（超长工具结果保留头部并 dump 到文件）——`messages` 是一个叶子，其策略是双粒度契约（turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略）。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。`slife2.yaml` 中残留的 `agent.compact_at`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
 
 **一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）。它持有 `servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:`——一台机器一套插件 endpoint、一条隧道、一个 broker，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
@@ -381,14 +381,11 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `cli:` | 机器上已经安装的命令。 |
 | `skills:` | `skills/` 下 playbook 的环境。 |
 | `agent:` | 迭代上限和 system-prompt 模板。 |
-| `context:` | 选择该 home 运行的上下文 policy（`policy: <名字>`），定义在 `context.yaml` 中；其重建与压缩两半分别由 context 插件和运行 turn 的 server 读取。 |
 | `tui:` | 窗口的显示模式（`display: classic` 或 `live`）。 |
 | `agent-task:` | `max_running`，每个 agent 的后台任务数。 |
 | `subagent:` | `max_running` 和本地 subagent 网络的 `org`；broker 和 provider 属于机器配置。 |
 | `peer_agent:` | 远端 peer-agent 网络；它的 broker 是自己的，可以是全域的（缺省时使用机器的本地 broker）。 |
 | `organization:` | 组织：每个 profile 是一个组织，带可选的 mesh 命名空间和岗位（description、principal、审批规则）；以及这些 profile 的来源（`file` 或全域文档）和本 home 是否发布它们。 |
-| `tool_load:` | 已加载工具的上限，以及启动即加载且永不被逐出的工具。 |
-| `tool_result:` | 单个工具结果的大小预算，单位为 UTF-8 字节。 |
 
 `servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:` 不是本文件的节：它们属于机器配置（见[位置](#位置)）。
 
@@ -411,9 +408,6 @@ agent:
 tui:
   display: classic           # classic | live（Ctrl+L 切换并保存）
 
-context:
-  policy: dual_granularity   # a definition in context.yaml
-
 mcp:
   serper:
     command: npx
@@ -434,19 +428,35 @@ cli:
     install: uv pip install yt-dlp
 ```
 
-`context.yaml` 保存 policy 定义，每个定义一个名字；随附版本定义了带上述默认值的 `dual_granularity`：
+`context.yaml` 保存 surface 树。每个叶子 surface 有 `policy:`（选中的定义）和 `policies:`（具名定义，每个是一个 `kind` 加该 surface 的参数）。随附文件：
 
 ```yaml
-version: 1
-policies:
-  dual_granularity:
-    kind: dual_granularity
-    ceiling: 0.8             # of the prompt budget (window - max_tokens)
-    recall_page_limit: 80
-    min_similarity: 0.52
-    keyword_weight: 1.0
-    rerank_min_score: 0.3
-    compact_at: 0.9          # of the prompt budget; 0 关闭自动压缩
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+        threshold: 100       # 已加载工具上限；超过后逐出最久未用
+        autoload: [tool_search, tool_list, ...]  # 启动即加载、永不被逐出
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+        bytes: 32768         # 保留头部，截断，完整输出 dump 到文件
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+      ceiling: 0.8           # of the prompt budget (window - max_tokens)
+      recall_page_limit: 80
+      min_similarity: 0.52
+      keyword_weight: 1.0
+      rerank_min_score: 0.3
+      compact_at: 0.9        # of the prompt budget; 0 关闭自动压缩
 trace:
   enabled: false             # true 时每次 rebuild 写一条 JSONL 事件
   path: runtime/context-trace
@@ -464,7 +474,7 @@ eval:
 
 `python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render）重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
-`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N]` 运行 eval lane：每个 case 在真实 turn 流水线上按每个具名 policy 执行，记录模型调用与 rebuild trace，并给出每个 policy 的成功率、上下文 recall 与成本指标。每个条件运行的是选中策略的完整定义——重建算术及其 `compact_at` 压缩阈值——报告 provenance 会记录该定义的设置。case 文件是 YAML：
+`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N]` 运行 eval lane：每个 case 在真实 turn 流水线上按每个具名 `messages` policy 执行，记录模型调用与 rebuild trace，并给出每个 policy 的成功率、上下文 recall 与成本指标。每个条件运行该定义的完整契约——重建算术及其 `compact_at` 压缩阈值——报告 provenance 会记录该定义的设置以及每个 surface 选中的策略。case 文件是 YAML：
 
 ```yaml
 version: 1
@@ -503,9 +513,9 @@ cases:
 
 ### 对话与记忆
 
-对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；keep 保留的轮次是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在选中 policy 的 `ceiling`（定义在 `context.yaml`，由 `slife2.yaml` 的 `context.policy` 选中）之下的余量——被保留的轮次已占满预算时不做 recall，报告里会说明。
+对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；keep 保留的轮次是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在选中 `messages` policy 的 `ceiling`（在 `context.yaml` 中）之下的余量——被保留的轮次已占满预算时不做 recall，报告里会说明。
 
-一轮超过该预算的选中策略 `compact_at`（默认 0.9）时，会用 `_context_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
+一轮超过该预算的选中 `messages` policy 的 `compact_at`（默认 0.9）时，会用 `_context_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 
 `turn_list`、`turn_search`、`turn_read` 和 `turn_summarize` 用于浏览模型自己的历史。`turn_search`、`cabinet_search` 和 `tool_search` 共用一种回答形式：输入 `keywords` 和 `sentences`，输出 `results`、`best`、`confidence`、`browsed` 和 `limit`。
 
@@ -520,11 +530,11 @@ hub 提供四个集合级工具：
 - `tool_search` 按关键词和语义搜索整个目录；`unloaded_only` 排除已经在清单中的工具。
 - `tool_list` 用 `category`/`source` 过滤条件分页列出目录。
 - `func_tool_load` 把工具放入展示给模型的清单；加载超过上限时会自动逐出最久未使用的工具，并在 `unloaded` 中列出。
-- `func_tool_unload` 移除指定的工具；`names` 为必填，`tool_load.autoload` 中的名字会被拒绝。
+- `func_tool_unload` 移除指定的工具；`names` 为必填，`tool_load` 的 `autoload` 中的名字会被拒绝。
 
-模型可以不加载就直接调用目录中的任何名字：harness 会加载它，并在同一轮中运行这次调用，所以被预算逐出、只留在历史里的名字也照样可用。目录只负责确认工具存在，参数由工具自己的服务判断，它的拒绝就是模型读到的回答。加载后，该工具及其当前声明会保留在每次请求随附的清单中。`tool_load.autoload` 点名启动时即加载的工具；其余工具按需发现。
+模型可以不加载就直接调用目录中的任何名字：harness 会加载它，并在同一轮中运行这次调用，所以被预算逐出、只留在历史里的名字也照样可用。目录只负责确认工具存在，参数由工具自己的服务判断，它的拒绝就是模型读到的回答。加载后，该工具及其当前声明会保留在每次请求随附的清单中。`tool_schema.tool_load` 的 `autoload` 点名启动时即加载的工具；其余工具按需发现。
 
-已加载的集合在重启后保留。它受 `tool_load.threshold` 限制（默认 100）；超过上限时，最久未被使用或加载的工具会被卸载，`tool_load.autoload` 中的任何工具都不会被逐出，模型也不能卸载它们。
+已加载的集合在重启后保留。它受 `tool_schema.tool_load` 的 `threshold` 限制（默认 100）；超过上限时，最久未被使用或加载的工具会被卸载，`autoload` 中的任何工具都不会被逐出，模型也不能卸载它们。
 
 工具命名：`mcp:` 工具是 `{server}__{tool}`；插件自己的工具使用裸名字。两个会呈现同一个名字的工具会被拒绝。
 
@@ -626,7 +636,7 @@ unexpose_local_file(token)   -> the URL stops working
 
 替换是整篇文档；省略的 tag 或 period 会被清空。
 
-dump 是对对话而言过大的工具输出。它完整存储在它的文件中，以工具调用 id 为键；对话携带一个标有 marker 的开头，大小在 `tool_result.bytes` 之内。`dump_read` 按行或按字符读取任意部分；`dump_grep` 在单行内查找字面量，并同时回答两个地址。
+dump 是对对话而言过大的工具输出。它完整存储在它的文件中，以工具调用 id 为键；对话携带一个标有 marker 的开头，大小在选中 `tool_schema.tool_result` policy 的 `bytes` 之内。`dump_read` 按行或按字符读取任意部分；`dump_grep` 在单行内查找字面量，并同时回答两个地址。
 
 已保存的文件用同一套读取器（`file_read`、`file_grep`）在其解码后的文本上读取和搜索。两者都流式处理，因此内存中存放的是窗口，而不是整个文件；文件永远不会被截断，`next` 请求下一个窗口。PDF、图片或压缩包会以其字节的有界转义渲染显示。
 
@@ -780,7 +790,7 @@ subagent:
 ```text
 <data>/
   slife2.yaml                  configuration; required
-  context.yaml                 context policy definitions; required
+  context.yaml                 context surfaces and their policies; required
   AGENTS.md                    the model's guide to its tools; required
   skills/                      <name>/SKILL.md playbooks
   jobs/                        <name>.py code-defined tools

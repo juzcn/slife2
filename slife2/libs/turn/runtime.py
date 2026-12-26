@@ -67,7 +67,7 @@ from slife2.libs.turn import compact
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.loop import AgentLoop, AutoCall
 from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.policy import ContextPolicy
+from slife2.libs.turn.policy import MessagesPolicy
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
@@ -203,7 +203,7 @@ class LiveView(Protocol):
     #: renders the view, decides whether the pass is due, applies the
     #: selection and prices the view left; the conversation snapshots it with
     #: its threshold so an edit reaches the next conversation.
-    policy: ContextPolicy
+    policy: MessagesPolicy
     rebuilt: bool
 
 
@@ -636,7 +636,8 @@ class TurnRuntime:
         """How one conversation's tool results are fitted into it.
 
         **A fixed rule, not a model call** (SDD §5.2.4).  Under
-        `tool_result.bytes` the result goes in as it came.  Over it the whole
+        the selected `tool_schema.tool_result` policy's `bytes` the result goes
+        in as it came.  Over it the whole
         output is saved as a dump — a file, keyed by the call — and the
         conversation carries the head of it and the address: the `[DUMP:…]`
         marker, the size of the file, and the readers that open it.  The bound
@@ -656,7 +657,11 @@ class TurnRuntime:
         """
 
         async def compress(call: ToolCall, text: str) -> str:
-            window = budget if budget is not None else self.current().tool_result.bytes
+            window = (
+                budget
+                if budget is not None
+                else self.current().tool_result_policy.settings.bytes
+            )
             if dumps.text_size(text) <= window:
                 return text
             client = await self.cabinet()
@@ -1132,7 +1137,7 @@ class TurnRuntime:
         context_tokens: int = 0,
         selection: Any = None,
         *,
-        policy: ContextPolicy | None = None,
+        policy: MessagesPolicy | None = None,
     ) -> compact.Compacted:
         """Run one live compaction over a selection, hiding what it names.
 
@@ -1166,7 +1171,7 @@ class TurnRuntime:
         if at is None:
             return compact.Compacted(seen=0, dropped=0)
         if policy is None:
-            policy = self.current().context_policy
+            policy = self.current().messages_policy
         view = policy.compact_view(messages, hidden)
         at_view = compact.opening(view)
         opening_mid = view[at_view].mid if at_view is not None else ""

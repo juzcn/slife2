@@ -22,7 +22,6 @@ from fastmcp.exceptions import ToolError
 from slife2.libs.harness.dumps import text_size
 from slife2.libs.host.config import (
     DEFAULT_AGENT,
-    ToolResultSettings,
     ToolServerSettings,
     default_config,
 )
@@ -41,6 +40,8 @@ from tests.fakes import (
     plugin_transports,
     upstream_server,
     wait_until_settled,
+    with_tool_load,
+    with_tool_result,
 )
 
 pytestmark = pytest.mark.unit
@@ -84,18 +85,18 @@ def cabinet_stub(
 
 def config_over(size: int):
     base = default_config()
-    return replace(
-        base,
-        tool_result=ToolResultSettings(bytes=size),
-        # The fake server's tool is on the load list, so the model may call it
-        # without a `func_tool_load` first: this test is about what happens to
-        # the result, and a scripted load would be three lines of somebody
-        # else's subject.
-        tool_load=replace(
-            base.tool_load,
-            autoload=(*base.tool_load.autoload, "fake__echo"),
+    # The fake server's tool is on the load list, so the model may call it
+    # without a `func_tool_load` first: this test is about what happens to
+    # the result, and a scripted load would be three lines of somebody
+    # else's subject.
+    return with_tool_result(
+        with_tool_load(
+            replace(
+                base, mcp={"fake": ToolServerSettings(name="fake", command="in-memory")}
+            ),
+            "fake__echo",
         ),
-        mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
+        bytes=size,
     )
 
 
@@ -172,7 +173,7 @@ async def test_a_result_past_the_window_becomes_a_head_and_a_file(
 ) -> None:
     """**The whole mechanism, in one turn.**
 
-    A tool answers with more than `tool_result.bytes`; the harness keeps the
+    A tool answers with more than `tool_schema.tool_result.bytes`; the harness keeps the
     whole of it in the cabinet and the conversation carries a fixed head of it,
     the file's size, and the path the rest can be read from.  No model is asked
     what to keep: the turn's two calls are its own, and the head is the tool's

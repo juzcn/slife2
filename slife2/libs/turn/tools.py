@@ -82,7 +82,7 @@ answer to the other three:
 * **who calls it** — :data:`HARNESS_PREFIX`;
 * **may the model be given it** — `slife2.libs.plugin.audience` for ours, and the operator's
   config for everybody else's;
-* **may the model unload it** — `tool_load.autoload`;
+* **may the model unload it** — `tool_schema.tool_load.autoload`;
 * **does a screen draw it** — `slife2.tui.restore`.
 
 The middle two do line up with the mark for the tools the harness writes *pairs*
@@ -215,7 +215,7 @@ def as_tool_text(answer: Any) -> str:
     **`ensure_ascii=False`, and then a real UTF-8 encode.**  `True` would escape
     every character outside ASCII — a note written in Chinese would reach the
     model as six characters per word, and be *counted* that way against
-    `tool_result.bytes`, which is a bound this system spends on purpose and not
+    `tool_schema.tool_result.bytes`, which is a bound this system spends on purpose and not
     on escapes.  The `backslashreplace` is the half that keeps the choice safe:
     a lone surrogate becomes the `\\uXXXX` escape it would have been, which is
     text the model reads and a request that is still sendable.

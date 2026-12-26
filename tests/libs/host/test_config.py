@@ -22,9 +22,7 @@ from slife2.libs.host.config import (
     API_BACKENDS,
     APPROVAL_HUMAN,
     APPROVAL_MACHINE,
-    DEFAULT_TOOL_RESULT_BYTES,
     LOCAL,
-    MIN_TOOL_RESULT_BYTES,
     PLUGINS,
     REMOTE,
     ConfigError,
@@ -92,18 +90,31 @@ embeddings:
       model: test-emb
 """
 
-#: The policy definitions every test home gets beside its `slife2.yaml`.
+#: The context surfaces every test home gets beside its `slife2.yaml`.
 A_MINIMAL_CONTEXT = """\
-version: 1
-policies:
-  dual_granularity:
-    kind: dual_granularity
-    ceiling: 0.8
-    recall_page_limit: 80
-    min_similarity: 0.52
-    keyword_weight: 1.0
-    rerank_min_score: 0.3
-    compact_at: 0.9
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+messages:
+  policy: dual_granularity
+  policies:
+    dual_granularity:
+      kind: dual_granularity
+      ceiling: 0.8
+      recall_page_limit: 80
+      min_similarity: 0.52
+      keyword_weight: 1.0
+      rerank_min_score: 0.3
+      compact_at: 0.9
 """
 
 
@@ -261,7 +272,7 @@ def test_a_name_the_model_may_not_unload_is_spelled_on_both_sides() -> None:
     """`skill_use` is served by a plugin and kept in the list by the config.
 
     The name crosses a process boundary — `slife2-skills` serves the tool, and
-    `slife2.libs.host.config.REQUIRED_AUTOLOAD` names it in the list that starts
+    `slife2.libs.turn.policy.REQUIRED_AUTOLOAD` names it in the list that starts
     loaded and that the model may not empty, because the playbooks are what
     every session is meant to reach for — so it is written twice.  This is what
     notices when one side is renamed and the other is not, and the failure it
@@ -269,7 +280,7 @@ def test_a_name_the_model_may_not_unload_is_spelled_on_both_sides() -> None:
     serves protects nothing, and a server renamed out from under the list hands
     the model a tool it can throw away.
     """
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
+    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
     from slife2.plugins.skills import playbooks as skills
     from slife2.plugins.skills.server import CONFIG_KEY, SOURCE
 
@@ -316,7 +327,7 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     is read back by the model:
 
     * `slife2.plugins.agent.server` declares it and writes the call,
-    * `slife2.libs.host.config.REQUIRED_AUTOLOAD` keeps it on the list the model
+    * `slife2.libs.turn.policy.REQUIRED_AUTOLOAD` keeps it on the list the model
       cannot unload,
     * `slife2.libs.store.db` is the gate that lets a `_`-prefixed name through at all, and
     * the request's `tools` array has to carry it, or the Responses and Messages
@@ -327,8 +338,8 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     one turn later — so the spellings are held together here rather than left to
     a comment.
     """
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
     from slife2.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
+    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
     from slife2.plugins.agent.server import CHECK_NEW_INPUT
 
     assert CHECK_NEW_INPUT == "_check_new_input"
@@ -345,8 +356,8 @@ def test_context_compact_is_held_together_across_the_same_boundaries() -> None:
     it.  A rename or a missing gate is a 400 one turn later, with nothing naming
     the tool.
     """
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
     from slife2.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
+    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
     from slife2.plugins.agent.server import CONTEXT_COMPACT
 
     assert CONTEXT_COMPACT == "_context_compact"
@@ -358,7 +369,7 @@ def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     """The status read is the only way the model sees how close it is to the
     automatic pass.  A load step between the question and the answer is the turn
     model not asking, so the reader starts in the list."""
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
+    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
     from slife2.plugins.agent.server import CONTEXT_USAGE
 
     assert CONTEXT_USAGE == "context_usage"
@@ -638,22 +649,11 @@ def test_a_required_entry_key_written_empty_is_a_refusal_not_a_traceback(
 def test_an_explicit_zero_is_not_read_as_absent(tmp_path) -> None:
     """`int(x or default)` reads a written `0` as "not given".
 
-    Two settings fail visibly when that happens: a threshold of zero is the
-    configuration the guard exists to refuse, and was silently replaced by the
-    default instead; and `port: 0` is a server bound somewhere the launcher
-    will never look for it.  `max_iterations: 0` used to fail too — it was read as
-    sixteen — and is the one that changed sides: a written zero is now the
-    config's "no cap", so this reader keeping it is what makes the setting mean
-    what it says.
+    `port: 0` is a server bound somewhere the launcher will never look for it.
+    `max_iterations: 0` used to fail too — it was read as sixteen — and is the
+    one that changed sides: a written zero is now the config's "no cap", so
+    this reader keeping it is what makes the setting mean what it says.
     """
-    path = write(tmp_path, "tool_load:\n  threshold: 0\n")
-    with pytest.raises(ConfigError, match="would evict every tool"):
-        load(path)
-
-    path = write(tmp_path, "tool_load:\n  threshold: -5\n")
-    with pytest.raises(ConfigError, match="would evict every tool"):
-        load(path)
-
     path = write(tmp_path, "agent:\n  max_iterations: 0\n")
     assert load(path).agent.max_iterations == 0, "a written zero is a written zero"
 
@@ -668,40 +668,6 @@ def test_the_tui_display_mode_defaults_to_classic_and_reads_live(tmp_path) -> No
     assert load(write(tmp_path, "tui:\n  display: live\n")).tui.display == "live"
     with pytest.raises(ConfigError, match="not a display mode"):
         load(write(tmp_path, "tui:\n  display: fancy\n"))
-
-
-def test_the_autoload_list_defaults_to_the_names_the_system_works_by(
-    tmp_path,
-) -> None:
-    """Without a list, the shipped default is the required set — no tools of ours.
-
-    `tool_load.autoload` names the tools that start in the model's list, and a
-    plugin's tools are not there by default any more.  What must be there is the
-    set the system works by; a config that leaves one out is refused here rather
-    than at the first turn whose harness pair names a tool the request does not
-    declare.
-    """
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
-
-    config = load(write(tmp_path, "tool_load:\n  threshold: 50\n"))
-    assert config.tool_load.autoload == REQUIRED_AUTOLOAD
-    assert config.tool_load.threshold == 50
-
-    mine = (*REQUIRED_AUTOLOAD, "turn_read", "serper__search")
-    text = "tool_load:\n  autoload:\n" + "".join(f"    - {name}\n" for name in mine)
-    config = load(write(tmp_path, text))
-    assert config.tool_load.autoload == mine, "the operator's names are kept"
-
-    path = write(
-        tmp_path,
-        "tool_load:\n  autoload:\n    - turn_read\n",
-    )
-    with pytest.raises(ConfigError, match="missing .*tool_search"):
-        load(path)
-
-    path = write(tmp_path, "tool_load:\n  autoload:\n    - ''\n")
-    with pytest.raises(ConfigError, match="cannot be blank"):
-        load(path)
 
 
 def test_no_cap_is_spelt_zero_or_not_at_all(tmp_path) -> None:
@@ -819,8 +785,6 @@ def test_a_value_that_is_not_a_number_is_a_config_error(tmp_path) -> None:
     """
     for text, expected in [
         ("agent:\n  max_iterations: many\n", "agent.max_iterations"),
-        ("tool_load:\n  threshold: lots\n", "tool_load.threshold"),
-        ("tool_result:\n  bytes: lots\n", "tool_result.bytes"),
         ("servers:\n  context:\n    port: eight\n", "servers.context.port"),
         # **A value that is a number and not the setting's number is a typo
         # too.**  `int(inf)` raised `OverflowError` past every handler, and
@@ -868,28 +832,26 @@ providers:
         )
 
 
-def test_context_selects_a_policy_by_name(tmp_path) -> None:
-    """`context:` names a `context.yaml` definition; parameters are not here.
+def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
+    """`slife2.yaml` carries no context engineering: every surface is in context.yaml.
 
-    **A key this reader does not take is refused**, not ignored: a parameter
-    like `ceiling` belongs to a policy definition in `context.yaml` (beside the
-    file), and a silent ignore would let a leftover key look applied while the
-    definition's value ran.  A selection no definition carries is refused with
-    the defined names, at load.
+    A leftover `context:`, `tool_load:` or `tool_result:` is refused as an
+    unknown key; a leftover `agent.compact_at` is refused the same way.
     """
-    config = load(write(tmp_path, "context:\n  policy: dual_granularity\n"))
-    assert config.context.policy == "dual_granularity"
-    assert config.context_policy.name == "dual_granularity"
-    assert config.context_policy.settings.ceiling == 0.8
-    assert config.context_policy.settings.compact_at == 0.9
+    config = load(write(tmp_path, ""))
+    assert config.messages_policy.name == "dual_granularity"
+    assert config.messages_policy.settings.ceiling == 0.8
+    assert config.messages_policy.settings.compact_at == 0.9
+    assert config.tool_load_policy.name == "default"
+    assert config.tool_result_policy.name == "keep_head_dump"
 
-    with pytest.raises(ConfigError, match="unknown key"):
-        load(write(tmp_path, "context:\n  ceiling: 0.6\n"))
-    with pytest.raises(ConfigError, match="not a defined policy"):
-        load(write(tmp_path, "context:\n  policy: nope\n"))
-    # The compaction threshold moved into the policy definition beside the
-    # rebuild's parameters; a leftover `agent.compact_at` is refused, not
-    # ignored.
+    for key, text in [
+        ("context", "context:\n  policy: dual_granularity\n"),
+        ("tool_load", "tool_load:\n  threshold: 100\n"),
+        ("tool_result", "tool_result:\n  bytes: 32768\n"),
+    ]:
+        with pytest.raises(ConfigError, match=f"unknown key.*{key}"):
+            load(write(tmp_path, text))
     with pytest.raises(ConfigError, match="unknown key.*compact_at"):
         load(write(tmp_path, "agent:\n  compact_at: 0.9\n"))
 
@@ -908,52 +870,6 @@ def test_an_embedding_provider_may_name_a_rerank_model(tmp_path) -> None:
     )
     assert load(path).embeddings.active_provider().rerank_model == (
         "BAAI/bge-reranker-v2-m3"
-    )
-
-
-def test_the_window_is_one_number_for_both_sides(tmp_path) -> None:
-    """A reader and the shortening it must not out-run share one setting.
-
-    Two numbers would be two answers to "how much fits", and the failure they
-    produce is a loop with this system's machinery at both ends: a tool of ours
-    handing the harness's own shortening more than it shortened away, which the
-    harness then shortens again.  So it is a section, and zero is refused for the
-    reason `tool_load.threshold: 0` is — a window that holds nothing is not a
-    configuration, it is a reader that answers nothing and a shortening that
-    keeps nothing.
-    """
-    assert load(write(tmp_path, "")).tool_result.bytes == DEFAULT_TOOL_RESULT_BYTES
-    stated = load(write(tmp_path, "tool_result:\n  bytes: 4000\n")).tool_result
-    assert stated.bytes == 4000
-
-    path = write(tmp_path, "tool_result:\n  bytes: 0\n")
-    with pytest.raises(ConfigError, match="smaller than the window's own address"):
-        load(path)
-
-    # The old spelling is refused with the rename, not read as a missing key.
-    with pytest.raises(ConfigError, match="tool_result.bytes"):
-        load(write(tmp_path, "tool_result:\n  tokens: 8000\n"))
-
-
-def test_a_window_smaller_than_its_own_address_is_refused(tmp_path) -> None:
-    """**Refused where it is written, not at the turn it would ruin.**
-
-    A window over a shortened result opens with the marker and the sentence
-    that say where the whole of it is, and that address costs about 400 bytes
-    for the call ids the providers emit and the home-relative path — more than
-    a small budget has in total.  `dumps.window` refuses to hand back a window whose
-    address it had to cut, so such a budget can only ever fail a turn; the
-    config is where that is worth saying, which is the argument this section
-    already makes about zero.
-    """
-    with pytest.raises(ConfigError, match="smaller than the window's own address"):
-        load(write(tmp_path, f"tool_result:\n  bytes: {MIN_TOOL_RESULT_BYTES - 1}\n"))
-
-    assert (
-        load(
-            write(tmp_path, f"tool_result:\n  bytes: {MIN_TOOL_RESULT_BYTES}\n")
-        ).tool_result.bytes
-        == MIN_TOOL_RESULT_BYTES
     )
 
 
@@ -2783,9 +2699,6 @@ def test_a_hand_written_section_refuses_a_key_it_does_not_read(tmp_path) -> None
         "agent-task:\n  max_runnin: 5\n": "max_running",
         "subagent:\n  max_runnin: 5\n": "max_running",
         "peer_agent:\n  brker: {}\n": "broker",
-        "context:\n  polcy: dual_granularity\n": "policy",
-        "tool_load:\n  threshhold: 5\n": "threshold",
-        "tool_result:\n  bytse: 32768\n": "bytes",
         "media:\n  provider: {}\n": "providers",
         "file-tunnel:\n  actve: ngrok\n": "default",
         "servers:\n  agent:\n    prot: 24000\n": "port",
