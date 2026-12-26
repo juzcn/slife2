@@ -51,15 +51,19 @@ tool_schema:
           - baidu-search__chatCompletions
 
 messages:
-  # How an oversized tool result enters the conversation.  The shipped kind
-  # keeps the head of the output within `bytes`, truncates the rest, and dumps
-  # the whole output to a file the model reads with `dump_read` / `dump_grep`.
-  # A head-and-tail kind is a candidate for this same surface later.
+  # How an oversized tool result enters the conversation.  Every kind dumps the
+  # whole output to a file the model reads with `dump_read` / `dump_grep`, and
+  # fits the conversation's copy within `bytes`: `keep_head_dump` keeps the
+  # head; `keep_head_tail_dump` keeps the head and the tail and omits the middle.
+  # Define the kind under `policies:` and select it under `policy:` to switch.
   tool_result:
-    policy: keep_head_dump
+    policy: keep_head_tail_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
+        bytes: 32768
+      keep_head_tail_dump:
+        kind: keep_head_tail_dump
         bytes: 32768
 
   # What conversation the model is sent: a turn-granularity rebuild and a

@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from slife2.libs.harness import dumps
 from slife2.libs.turn import compact
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.messages import Message, ToolCall
@@ -13,12 +14,14 @@ from slife2.libs.turn.policy import (
     AUTOLOAD_UNLOAD,
     DUAL_GRANULARITY,
     KEEP_HEAD_DUMP,
+    KEEP_HEAD_TAIL_DUMP,
     MESSAGES_POLICY_KINDS,
     TOOL_LOAD_POLICY_KINDS,
     TOOL_RESULT_POLICY_KINDS,
     AutoloadUnloadPolicy,
     DualGranularityPolicy,
     KeepHeadDumpPolicy,
+    KeepHeadTailDumpPolicy,
     MessagesSettings,
     ToolLoadSettings,
     ToolResultSettings,
@@ -152,8 +155,11 @@ def test_the_registry_names_and_builds_kinds() -> None:
     assert "dual_granularity" in messages_policy_kinds()
     assert TOOL_LOAD_POLICY_KINDS == {"autoload_unload": AutoloadUnloadPolicy}
     assert tool_load_policy_kinds() == ("autoload_unload",)
-    assert TOOL_RESULT_POLICY_KINDS == {"keep_head_dump": KeepHeadDumpPolicy}
-    assert tool_result_policy_kinds() == ("keep_head_dump",)
+    assert TOOL_RESULT_POLICY_KINDS == {
+        "keep_head_dump": KeepHeadDumpPolicy,
+        "keep_head_tail_dump": KeepHeadTailDumpPolicy,
+    }
+    assert tool_result_policy_kinds() == ("keep_head_dump", "keep_head_tail_dump")
 
 
 def test_the_tool_surfaces_have_their_shipped_definitions() -> None:
@@ -163,6 +169,9 @@ def test_the_tool_surfaces_have_their_shipped_definitions() -> None:
     assert KEEP_HEAD_DUMP.name == "keep_head_dump"
     assert KEEP_HEAD_DUMP.kind == "keep_head_dump"
     assert KEEP_HEAD_DUMP.settings.bytes == 32_768
+    assert KEEP_HEAD_TAIL_DUMP.name == "keep_head_tail_dump"
+    assert KEEP_HEAD_TAIL_DUMP.kind == "keep_head_tail_dump"
+    assert KEEP_HEAD_TAIL_DUMP.settings.bytes == 32_768
 
     load_policy = build_tool_load_policy(
         "tight", "autoload_unload", ToolLoadSettings(threshold=20)
@@ -175,6 +184,36 @@ def test_the_tool_surfaces_have_their_shipped_definitions() -> None:
     )
     assert result_policy.name == "wide" and result_policy.settings.bytes == 4096
     assert isinstance(result_policy, KeepHeadDumpPolicy)
+
+    tail_policy = build_tool_result_policy(
+        "both_ends", "keep_head_tail_dump", ToolResultSettings(bytes=4096)
+    )
+    assert tail_policy.name == "both_ends"
+    assert tail_policy.kind == "keep_head_tail_dump"
+    assert tail_policy.settings.bytes == 4096
+    assert isinstance(tail_policy, KeepHeadTailDumpPolicy)
+
+
+def test_the_tool_result_kinds_own_the_fitting() -> None:
+    """Each kind fits the over-budget result with its own rule."""
+    text = "\n".join(f"line {number}" for number in range(1, 3001))
+    facts = {
+        "call": "c1",
+        "text": text,
+        "where": "agents/jack/cabinet/dumps/c1.md",
+        "size": len(text) + 1,
+        "budget": 2_048,
+    }
+    head = build_tool_result_policy(
+        "head", "keep_head_dump", ToolResultSettings(bytes=2_048)
+    )
+    both = build_tool_result_policy(
+        "both", "keep_head_tail_dump", ToolResultSettings(bytes=2_048)
+    )
+    assert head.fit(**facts) == dumps.window(**facts)
+    assert both.fit(**facts) == dumps.head_tail(**facts)
+    assert "omitted in the middle" not in head.fit(**facts)
+    assert "omitted in the middle" in both.fit(**facts)
 
 
 def test_an_unknown_kind_names_the_known_ones() -> None:

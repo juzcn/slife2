@@ -67,7 +67,7 @@ from slife2.libs.turn import compact
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.loop import AgentLoop, AutoCall
 from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.policy import MessagesPolicy
+from slife2.libs.turn.policy import MessagesPolicy, ToolResultPolicy
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
@@ -631,18 +631,19 @@ class TurnRuntime:
         identity: ConversationId,
         *,
         home: str = "",
-        budget: int | None = None,
+        policy: ToolResultPolicy | None = None,
     ) -> Compress:
         """How one conversation's tool results are fitted into it.
 
-        **A fixed rule, not a model call** (SDD §5.2.4).  Under
-        the selected `messages.tool_result` policy's `bytes` the result goes
-        in as it came.  Over it the whole
-        output is saved as a dump — a file, keyed by the call — and the
-        conversation carries the head of it and the address: the `[DUMP:…]`
-        marker, the size of the file, and the readers that open it.  The bound
-        is one UTF-8 byte length, the same number the cabinet's readers cap
-        themselves with; no vocabulary is touched on this path.
+        **A fixed rule, not a model call** (SDD §5.2.4).  Under the selected
+        `messages.tool_result` policy's `bytes` the result goes in as it came.
+        Over it the whole output is saved as a dump — a file, keyed by the
+        call — and the selected policy fits the conversation's window of it:
+        its head (`keep_head_dump`) or its head and tail (`keep_head_tail_dump`),
+        with the address: the `[DUMP:…]` marker, the size of the file, and the
+        readers that open it.  The bound is one UTF-8 byte length, the same
+        number the cabinet's readers cap themselves with; no vocabulary is
+        touched on this path.
 
         **Saving is the one step that must succeed.**  The marker promises a
         file; a conversation carrying a marker whose file is not there would be
@@ -650,18 +651,18 @@ class TurnRuntime:
         that cannot answer fails the turn.  There is no fallback: nothing here
         guesses what went wrong.
 
-        `home` and `budget` are for a caller acting for a turn that outlives
+        `home` and `policy` are for a caller acting for a turn that outlives
         the call that built it: an agent task names its maker's home and the
-        size that home's config stated when the task was built, because the
-        ambient answers afterwards belong to the daemon (`AgentTask.home`).
+        policy (kind and `bytes`) that home's config selected when the task was
+        built, because the ambient answers afterwards belong to the daemon
+        (`AgentTask.home`).
         """
 
         async def compress(call: ToolCall, text: str) -> str:
-            window = (
-                budget
-                if budget is not None
-                else self.current().tool_result_policy.settings.bytes
+            selected = (
+                policy if policy is not None else self.current().tool_result_policy
             )
+            window = selected.settings.bytes
             if dumps.text_size(text) <= window:
                 return text
             client = await self.cabinet()
@@ -687,7 +688,7 @@ class TurnRuntime:
                 raise unreadable(
                     "the cabinet", "return the dump's path and size", payload
                 )
-            return dumps.window(
+            return selected.fit(
                 call=call.id, text=text, where=where, size=size, budget=window
             )
 

@@ -10,8 +10,11 @@ surfaces, and each surface independently owns its selectable policies.**
   `autoload_unload` — the names that start loaded, and the least-recently-used
   eviction and model unload past `threshold`.
 * `messages` holds two sub-surfaces.  `tool_result` decides how an oversized
-  tool result enters the conversation; its shipped kind is `keep_head_dump` —
-  the head of the output and the file the whole of it was dumped to.
+  tool result enters the conversation; its kinds are `keep_head_dump` — the
+  head of the output and the file the whole of it was dumped to — and
+  `keep_head_tail_dump`, which splits the window between the head and the tail
+  and omits the middle, with the same dump address.  The shipped file selects
+  `keep_head_tail_dump`.
   `live_context` decides what conversation the model is sent.  A `live_context`
   policy is a dual-granularity contract: a turn-granularity rebuild and a
   message-granularity compaction, used together.  The rebuild decides what the
@@ -47,6 +50,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from slife2.libs.harness import dumps
 from slife2.libs.turn import compact
 from slife2.libs.turn import context as decisions
 from slife2.libs.turn.messages import Message
@@ -472,9 +476,10 @@ class ToolResultSettings:
     designer's business; what the harness owns is the context that has to carry
     it and the whole of what was returned, and the two are answered separately —
     the whole is kept where there is a cabinet (a dump) and over the bound the
-    model is handed a fixed head of it with the call id that reads the rest.  An
-    agent task writes no dumps and records no messages, so its over-size result
-    is cut instead, with a marker that promises no file (§5.2.4).
+    model is handed a fixed window of it (its head, or its head and tail) with
+    the call id that reads the rest.  An agent task writes no dumps and records
+    no messages, so its over-size result is cut instead, with a marker that
+    promises no file (§5.2.4).
 
     There is deliberately no "off".  A window with no bound is the whole output,
     which is the thing this exists to prevent.
@@ -484,7 +489,14 @@ class ToolResultSettings:
 
 
 class ToolResultPolicy(Protocol):
-    """What a `messages.tool_result` policy carries: its name, kind and settings."""
+    """What a `messages.tool_result` policy carries: its name, kind and settings.
+
+    The policy also owns the **fitting** of an oversized result: given the
+    call's id, the whole output, the dump's path and size, and the byte budget,
+    it answers what the conversation carries.  Both shipped kinds keep the
+    address and the dump; they differ only in which part of the output they
+    keep inside the budget.
+    """
 
     @property
     def name(self) -> str:
@@ -501,6 +513,10 @@ class ToolResultPolicy(Protocol):
         """The definition's parameters."""
         ...
 
+    def fit(self, *, call: str, text: str, where: str, size: int, budget: int) -> str:
+        """What the conversation carries for an over-budget result and its dump."""
+        ...
+
 
 @dataclass(frozen=True)
 class KeepHeadDumpPolicy:
@@ -508,8 +524,6 @@ class KeepHeadDumpPolicy:
 
     An output over `bytes` is dumped whole to the cabinet and the conversation
     carries its head plus the `[DUMP:…]` address (`slife2.libs.harness.dumps`).
-    A later kind may keep a head and a tail and truncate the middle; the
-    surface's registry is the seam.
     """
 
     name: str = "keep_head_dump"
@@ -519,9 +533,37 @@ class KeepHeadDumpPolicy:
     def kind(self) -> str:
         return "keep_head_dump"
 
+    def fit(self, *, call: str, text: str, where: str, size: int, budget: int) -> str:
+        return dumps.window(call=call, text=text, where=where, size=size, budget=budget)
 
-#: Production's shipped `tool_result` definition.
+
+@dataclass(frozen=True)
+class KeepHeadTailDumpPolicy:
+    """The head-and-tail tool-result kind: keep both ends, omit the middle.
+
+    The same bound, dump and `[DUMP:…]` address as `keep_head_dump`; the
+    conversation's bytes are split between the output's head and tail, and a
+    bracketed sentence says how many characters were omitted between them.
+    """
+
+    name: str = "keep_head_tail_dump"
+    settings: ToolResultSettings = field(default_factory=ToolResultSettings)
+
+    @property
+    def kind(self) -> str:
+        return "keep_head_tail_dump"
+
+    def fit(self, *, call: str, text: str, where: str, size: int, budget: int) -> str:
+        return dumps.head_tail(
+            call=call, text=text, where=where, size=size, budget=budget
+        )
+
+
+#: The head-only `tool_result` definition, kept selectable beside the shipped one.
 KEEP_HEAD_DUMP = KeepHeadDumpPolicy()
+
+#: Production's shipped `tool_result` definition (the head and tail).
+KEEP_HEAD_TAIL_DUMP = KeepHeadTailDumpPolicy()
 
 #: Every policy kind a `messages.live_context` definition may name, by its `kind:`.
 MESSAGES_POLICY_KINDS: dict[str, Callable[[str, MessagesSettings], MessagesPolicy]] = {
@@ -538,6 +580,7 @@ TOOL_RESULT_POLICY_KINDS: dict[
     str, Callable[[str, ToolResultSettings], ToolResultPolicy]
 ] = {
     KEEP_HEAD_DUMP.kind: KeepHeadDumpPolicy,
+    KEEP_HEAD_TAIL_DUMP.kind: KeepHeadTailDumpPolicy,
 }
 
 

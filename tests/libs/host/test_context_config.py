@@ -210,6 +210,10 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
         ),
         MINIMAL.replace(
             "        kind: keep_head_dump\n",
+            f"        kind: keep_head_tail_dump\n        bytes: {MIN_TOOL_RESULT_BYTES - 1}\n",
+        ),
+        MINIMAL.replace(
+            "        kind: keep_head_dump\n",
             "        kind: keep_head_dump\n        tokens: 8000\n",
         ),
         MINIMAL.replace(
@@ -303,6 +307,20 @@ def test_the_result_policy_rounds_its_bytes_and_refuses_old_spellings(
     )
     with pytest.raises(ContextConfigError, match="is now `bytes`"):
         load_context_config(old)
+
+
+def test_the_head_tail_tool_result_kind_loads_and_selects(tmp_path: Path) -> None:
+    text = MINIMAL.replace(
+        "  tool_result:\n    policy: keep_head_dump\n    policies:\n"
+        "      keep_head_dump:\n        kind: keep_head_dump\n",
+        "  tool_result:\n    policy: head_tail\n    policies:\n"
+        "      head_tail:\n        kind: keep_head_tail_dump\n        bytes: 8192\n",
+    )
+    loaded = load_context_config(_write(tmp_path, text))
+    policy = loaded.tool_result_policy()
+    assert policy.name == "head_tail"
+    assert policy.kind == "keep_head_tail_dump"
+    assert policy.settings.bytes == 8192
 
 
 def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:

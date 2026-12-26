@@ -12,6 +12,7 @@ keep.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import replace
 
@@ -83,7 +84,7 @@ def cabinet_stub(
     return server
 
 
-def config_over(size: int):
+def config_over(size: int, *, kind: str = "keep_head_dump"):
     base = default_config()
     # The fake server's tool is on the load list, so the model may call it
     # without a `func_tool_load` first: this test is about what happens to
@@ -97,6 +98,7 @@ def config_over(size: int):
             "fake__echo",
         ),
         bytes=size,
+        kind=kind,
     )
 
 
@@ -208,6 +210,47 @@ async def test_a_result_past_the_window_becomes_a_head_and_a_file(
         "the marker carries the call, the file's size and its path — no counts"
     )
 
+    assert len(backend.calls) == 2, "the turn's two calls and no third"
+
+
+@pytest.mark.asyncio
+async def test_the_head_tail_policy_keeps_both_ends_and_still_dumps_the_whole(
+    tmp_path, monkeypatch
+) -> None:
+    """**The selected policy owns the fitting.**  With `keep_head_tail_dump`
+    the conversation carries the output's first and last characters inside
+    the same `bytes` window, the middle says how many were omitted, and the
+    whole output is still the dump the marker addresses."""
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over(WINDOW, kind="keep_head_tail_dump")
+    backend = FakeBackend(
+        calling("fake__echo", {"text": HUGE}),
+        answered("done"),
+    )
+    kept: dict[str, str] = {}
+
+    where = "agents/jack/cabinet/dumps/c1.md"
+    await turn(cfg, backend, kept, path=where)
+
+    results = [
+        message for message in stored_messages() if message.get("role") == "tool"
+    ]
+    assert kept["c1"] == HUGE, "the whole output is still dumped"
+    window = results[-1]["content"]
+    assert window.startswith("[DUMP:")
+    assert where in window and "dump_read" in window and "dump_grep" in window
+    assert "omitted in the middle" in window
+    assert text_size(window) <= WINDOW
+
+    body = window.split("\n\n", 1)[1]
+    found = re.search(r"\n\[\.\.\. (\d+) characters omitted \.\.\.\]\n", body)
+    assert found is not None
+    head, tail = body[: found.start()], body[found.end() :]
+    assert HUGE.startswith(head) and head, "the head is the output's own start"
+    assert HUGE.endswith(tail) and tail, "the tail is the output's own end"
+    assert "line 1 of a tool output" in head
+    assert "line 3000 of a tool output" in tail
+    assert int(found.group(1)) == len(HUGE) - len(head) - len(tail)
     assert len(backend.calls) == 2, "the turn's two calls and no third"
 
 

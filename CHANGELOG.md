@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `messages.tool_result` gains the `keep_head_tail_dump` kind: an oversized
+  tool result keeps its head and tail (the bytes left after the `[DUMP:…]`
+  address are split evenly between the two ends, by UTF-8 bytes), omits the
+  middle with a bracketed line naming the omitted character count, and still
+  dumps the whole output. `ToolResultPolicy` now owns the fitting (`fit`), and
+  the runtime, agent tasks and the built-in default dispatch through the
+  selected policy. The shipped `context.yaml` selects `keep_head_tail_dump`
+  and keeps `keep_head_dump` as a selectable definition.
+
 ### Changed
 
 - Context engineering is a tree of surfaces in `context.yaml` (format version

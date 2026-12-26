@@ -1048,13 +1048,15 @@ def build_server(
             # **A task's results are fitted exactly as its maker's are**, and
             # the cabinet is the same one: a task stands in for the conversation
             # that started it — agent or subagent — so an oversized result is
-            # dumped there and read back with `dump_read`/`dump_grep`.  The home
-            # and the size are the ones read when the task was built, because
-            # the loop outlives the call (`AgentTask.home`).
+            # dumped there and the selected `messages.tool_result` policy fits
+            # its window with the `[DUMP:…]` address, readable with `dump_read`
+            # and `dump_grep`.  The home and the policy (kind and `bytes`) are
+            # the ones read when the task was built, because the loop outlives
+            # the call (`AgentTask.home`).
             compress=runtime.compress_for(
                 task.identity,
                 home=task.home,
-                budget=current.tool_result_policy.settings.bytes,
+                policy=current.tool_result_policy,
             ),
             media=attach_media,
             # **No `deliver` and no background calls.**  A task is one turn, so

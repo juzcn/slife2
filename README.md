@@ -541,7 +541,8 @@ cannot be loaded stops it naming the file and the mistake.
 tree of surfaces, each surface defining its own named policies and selecting
 one. There is no overall context policy. Today `tool_schema` holds `tool_load`
 (the autoload list and cap), and `messages` holds `tool_result` (how an
-oversized tool result keeps its head and is dumped to a file) and `live_context`
+oversized tool result keeps its window — head, or head and tail — and is
+dumped to a file) and `live_context`
 (the dual-granularity contract: a turn-granularity rebuild and a
 message-granularity compaction, used together). Each definition is
 a `kind` (the implementation registered in `slife2.libs.turn.policy`) plus that
@@ -667,11 +668,14 @@ tool_schema:
         autoload: [tool_search, tool_list, ...]  # start loaded, never evicted
 messages:
   tool_result:
-    policy: keep_head_dump
+    policy: keep_head_tail_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
-        bytes: 32768         # keep the head, truncate, dump the whole output
+        bytes: 32768         # keep the head only, truncate, dump the whole output
+      keep_head_tail_dump:
+        kind: keep_head_tail_dump
+        bytes: 32768         # keep head and tail evenly, omit the middle, dump all
   live_context:
     policy: dual_granularity
     policies:
@@ -984,8 +988,10 @@ an existing key (naming `_read` and `_update`), `{kind}_read` reads,
 A replacement is the whole document; an omitted tag or period is cleared.
 
 A dump is a tool output too large for the conversation. It is stored whole in its
-file, keyed by the tool call id; the conversation carries a marked head within
-the selected `messages.tool_result` policy's `bytes`. `dump_read` reads any
+file, keyed by the tool call id; the conversation carries a marked window within
+the selected `messages.tool_result` policy's `bytes` — `keep_head_tail_dump`
+(the shipped selection) keeps the head and the tail evenly and omits the middle,
+`keep_head_dump` keeps the head only. `dump_read` reads any
 part by line or character, and
 `dump_grep` finds a literal within one line and answers both addresses.
 

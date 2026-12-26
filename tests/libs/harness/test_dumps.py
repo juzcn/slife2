@@ -9,6 +9,7 @@ byte count, not a token count: the context rebuild is where tokens are spent.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -149,3 +150,101 @@ def test_a_huge_output_is_not_sliced_in_half_to_find_a_small_head() -> None:
         f"the search sliced {CountingText.deepest} characters of a 1,000,000-"
         f"character output; it should never need more than the budget"
     )
+
+
+def _head_tail_parts(answer: str) -> tuple[str, str, int]:
+    """The kept head, kept tail and omitted count of a `head_tail` answer."""
+    body = answer.split("\n\n", 1)[1]
+    found = re.search(r"\n\[\.\.\. (\d+) characters omitted \.\.\.\]\n", body)
+    assert found is not None, "the middle names how many characters were omitted"
+    return body[: found.start()], body[found.end() :], int(found.group(1))
+
+
+def test_head_tail_keeps_both_ends_and_names_the_gap() -> None:
+    """The tail is the output's own end, the head its own start, and the
+    sentence names both lengths and the omitted middle."""
+    text = body()
+
+    answer = dumps.head_tail(
+        call="call_abc", text=text, where=WHERE, size=len(text) + 1, budget=WINDOW
+    )
+
+    assert marker(answer) == {"call": "call_abc", "bytes": len(text) + 1, "file": WHERE}
+    assert "dump_read" in answer and "dump_grep" in answer
+    head, tail, omitted = _head_tail_parts(answer)
+    assert head and tail
+    assert text.startswith(head), "the head is the output's own first characters"
+    assert text.endswith(tail), "the tail is the output's own last characters"
+    assert omitted == len(text) - len(head) - len(tail) > 0
+    assert (
+        f"the first {len(head)} characters and the last {len(tail)} characters "
+        f"of the output text follow, with {omitted} characters omitted in the "
+        "middle" in answer
+    )
+    assert f"[... {omitted} characters omitted ...]" in answer
+
+
+def test_a_head_tail_window_never_exceeds_its_budget() -> None:
+    """**The property the arrangement rests on**, address and gap line included."""
+    text = body()
+    for budget in (BUDGET, 4000, 16_000):
+        answer = dumps.head_tail(
+            call="call_abc", text=text, where=WHERE, size=len(text) + 1, budget=budget
+        )
+
+        assert dumps.text_size(answer) <= budget, budget
+
+
+def test_a_head_tail_window_counts_utf8_bytes() -> None:
+    """A CJK character is three bytes: both ends still stay inside the budget."""
+    text = "测试文本一行\n" * 3000
+
+    answer = dumps.head_tail(
+        call="c", text=text, where=WHERE, size=len(text) + 1, budget=BUDGET
+    )
+
+    head, tail, omitted = _head_tail_parts(answer)
+    assert text.startswith(head) and text.endswith(tail)
+    assert omitted == len(text) - len(head) - len(tail) > 0
+    assert dumps.text_size(answer) <= BUDGET
+
+
+def test_a_head_tail_window_never_overlaps_even_near_the_budget() -> None:
+    """The two ends cannot cover the whole output: a budget smaller than the
+    output always leaves an omitted middle, even one byte over the bound."""
+    text = "测" * 683  # 2049 UTF-8 bytes: one byte past BUDGET
+    assert dumps.text_size(text) == BUDGET + 1
+
+    answer = dumps.head_tail(
+        call="c", text=text, where=WHERE, size=len(text) + 1, budget=BUDGET
+    )
+
+    head, tail, omitted = _head_tail_parts(answer)
+    assert text.startswith(head) and text.endswith(tail)
+    assert len(head) + len(tail) < len(text)
+    assert omitted == len(text) - len(head) - len(tail) > 0
+    assert dumps.text_size(answer) <= BUDGET
+
+
+def test_a_head_tail_address_gives_way_last() -> None:
+    """A budget too small for the address fails instead of breaking it."""
+    for budget in (1, 5, 15, 50):
+        with pytest.raises(ValueError, match="address"):
+            dumps.head_tail(
+                call="call_abc123", text=body(), where=WHERE, size=1, budget=budget
+            )
+
+
+def test_a_huge_output_gets_a_head_and_tail_within_the_budget() -> None:
+    """A one-line, megabyte output still keeps both ends under a small window."""
+    text = "x" * 1_000_000
+
+    answer = dumps.head_tail(
+        call="c", text=text, where=WHERE, size=1_000_001, budget=BUDGET
+    )
+
+    head, tail, omitted = _head_tail_parts(answer)
+    assert head == "x" * len(head) and len(head) > 0
+    assert tail == "x" * len(tail) and len(tail) > 0
+    assert omitted == len(text) - len(head) - len(tail)
+    assert dumps.text_size(answer) <= BUDGET

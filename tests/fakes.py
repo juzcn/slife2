@@ -34,7 +34,10 @@ from slife2.libs.model.base import Chunk, Stream
 from slife2.libs.plugin.vocabulary import NOTE, Handover
 from slife2.libs.turn.events import TurnEvent
 from slife2.libs.turn.messages import Message, StreamChatResult, ToolSpec
-from slife2.libs.turn.policy import AutoloadUnloadPolicy, KeepHeadDumpPolicy
+from slife2.libs.turn.policy import (
+    AutoloadUnloadPolicy,
+    build_tool_result_policy,
+)
 from slife2.libs.turn.watch import WatchItem
 from slife2.tui.client import Conversation, TurnReply
 from slife2.tui.widgets import WINDOW_CHANNEL
@@ -701,10 +704,12 @@ tool_schema:
         kind: autoload_unload
 messages:
   tool_result:
-    policy: keep_head_dump
+    policy: keep_head_tail_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
+      keep_head_tail_dump:
+        kind: keep_head_tail_dump
   live_context:
     policy: dual_granularity
     policies:
@@ -764,11 +769,16 @@ def with_tool_load(
     return _select_surface(config, "tool_schema.tool_load", updated)
 
 
-def with_tool_result(config: Config, *, bytes: int) -> Config:
-    """*config* with the selected tool_result policy's `bytes` replaced."""
+def with_tool_result(config: Config, *, bytes: int, kind: str | None = None) -> Config:
+    """*config* with the selected tool_result policy's `bytes` replaced.
+
+    *kind* switches the definition to another `messages.tool_result` kind
+    (`keep_head_dump` or `keep_head_tail_dump`) under the same name.
+    """
     policy = config.tool_result_policy
     settings = replace(policy.settings, bytes=bytes)
-    updated = KeepHeadDumpPolicy(name=policy.name, settings=settings)
+    chosen = policy.kind if kind is None else kind
+    updated = build_tool_result_policy(policy.name, chosen, settings)
     return _select_surface(config, "messages.tool_result", updated)
 
 

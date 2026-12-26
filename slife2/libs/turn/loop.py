@@ -1110,7 +1110,7 @@ class AgentLoop:
         return text, ok
 
     async def _fit(self, call: ToolCall, text: str) -> str:
-        """What the conversation carries for one result: the result, or its head.
+        """What the conversation carries for one result: the result, or its window.
 
         **The harness's move and not the tool's**, which is why it is a callback
         the caller injects rather than anything this module decides: the bound

@@ -7,11 +7,13 @@ two top-level surfaces, each a container of two leaf sub-surfaces:
 
 * `tool_schema` holds `tool_load` (autoload + unload/threshold, kind
   `autoload_unload`), the tool definitions the model holds.
-* `messages` holds `tool_result` (the head of an oversized result + its dump
-  file, kind `keep_head_dump`) and `live_context` (each definition is a `kind`
-  plus its parameters — `ceiling`, `recall_page_limit`, `min_similarity`,
-  `keyword_weight`, `rerank_min_score`, `compact_at` — a dual-granularity
-  contract of a turn-granularity rebuild and a message-granularity compaction).
+* `messages` holds `tool_result` (an oversized result's fitted window + its
+  dump file: `keep_head_dump` keeps the head, `keep_head_tail_dump` keeps the
+  head and the tail and omits the middle) and `live_context` (each definition
+  is a `kind` plus its parameters — `ceiling`, `recall_page_limit`,
+  `min_similarity`, `keyword_weight`, `rerank_min_score`, `compact_at` — a
+  dual-granularity contract of a turn-granularity rebuild and a
+  message-granularity compaction).
 
 Every leaf surface node has `policy:` (the selected definition name) and
 `policies:` (named definitions, each a `kind` and that surface's parameters);
@@ -62,6 +64,7 @@ from slife2.libs.turn.policy import (
     DEFAULT_TOOL_RESULT_BYTES,
     DUAL_GRANULARITY,
     KEEP_HEAD_DUMP,
+    KEEP_HEAD_TAIL_DUMP,
     MIN_TOOL_RESULT_BYTES,
     REQUIRED_AUTOLOAD,
     MessagesPolicy,
@@ -566,8 +569,11 @@ def builtin_context_config() -> ContextConfig:
             ),
             "messages.tool_result": Surface(
                 path="messages.tool_result",
-                selected=KEEP_HEAD_DUMP.name,
-                policies={KEEP_HEAD_DUMP.name: KEEP_HEAD_DUMP},
+                selected=KEEP_HEAD_TAIL_DUMP.name,
+                policies={
+                    KEEP_HEAD_DUMP.name: KEEP_HEAD_DUMP,
+                    KEEP_HEAD_TAIL_DUMP.name: KEEP_HEAD_TAIL_DUMP,
+                },
             ),
             "messages.live_context": Surface(
                 path="messages.live_context",

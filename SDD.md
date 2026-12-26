@@ -936,10 +936,18 @@ a worker — is readable by any caller.
 
 A tool result too large for the conversation is stored whole as a `dump` row in
 the cabinet, keyed by the tool call id. The conversation carries a fixed
-**head** of it within the selected `messages.tool_result` policy's `bytes`; the marker in front of the head names
+**window** of it within the selected `messages.tool_result` policy's `bytes`:
+`keep_head_tail_dump` keeps the head and the tail and omits the middle,
+`keep_head_dump` keeps the head alone. The marker in front of the window names
 the call, the file's byte size, and its path relative to the data directory, so
 moving the home does not invalidate the marker. The size is one `stat` of the
 file the cabinet wrote; the marker counts no lines and no characters.
+
+The two ends share the bytes the address leaves **evenly**: each is the
+largest prefix or suffix of the tool's own text whose UTF-8 bytes fit its half,
+and a bracketed line between them names how many characters were omitted. The
+sentence names both kept lengths, so the character offset of each end is known.
+The head-only kind is the same rule with the whole content budget on the prefix.
 
 **The bound is bytes, not tokens.** It is a size cap on one result, not a token
 accounting of the conversation; the selected `messages.live_context` policy's `ceiling` is
@@ -947,21 +955,21 @@ the token guard. Bytes cost one expression to measure and track text volume
 across scripts better than characters do; the readers' addresses stay
 characters.
 
-The head is the largest prefix of the tool's own text that fits, so nothing is
-rewritten. `dump_read` reads it by line or by character and `dump_grep` finds
-text in it, answering both addresses (§8.3).
+The kept head and tail are exact slices of the tool's own text, so nothing is
+rewritten. `dump_read` reads the rest by line or by character and `dump_grep`
+finds text in it, answering both addresses (§8.3).
 
 **Why not a model call.** A model asked which lines matter is a second model
 call for every oversized result, carrying the result and the conversation; its
 input can itself be larger than the context it was meant to protect. A fixed
-head costs one measurement and cannot overflow.
+window costs one measurement and cannot overflow.
 
 **Why 32 KiB.** On the 2026-10 turn log (349 results), the largest result was
 5,284 tokens — roughly 20 KB — so a 32 KiB window shortened none, while a 16 KiB
 window would have shortened some. The case the mechanism exists for is a tool
 bound to be long, such as a 10,000-word essay.
 
-A non-text result gets the same treatment: the head tells a model what it is,
+A non-text result gets the same treatment: the window tells a model what it is,
 and the readers are bounded.
 
 The harness reaches the cabinet directly for `dump_save`, because that tool
@@ -978,7 +986,7 @@ own turn; the cabinet keeps the file after it, as it keeps a turn's images.
 #### 5.2.5 Fallbacks
 
 No step in this path has a fallback registered in Appendix C. Keeping the
-output, writing it, and building the head MUST succeed, and each fails the turn
+output, writing it, and building the window MUST succeed, and each fails the turn
 loudly if it does not: a conversation carrying a marker whose file is not there
 has given up the bound and broken the address while looking like success.
 
@@ -1383,7 +1391,7 @@ dotted path.
 | Surface | Policy | Keys |
 |---|---|---|
 | `tool_schema.tool_load` | Shipped kind `autoload_unload`; no new kinds planned. | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `REQUIRED_AUTOLOAD` must be present). |
-| `messages.tool_result` | Shipped kind `keep_head_dump`: an oversized result keeps its head within `bytes`, is truncated, and the whole output is dumped to a file. A head-and-tail kind is a future candidate. | `bytes` — the UTF-8 byte window (default 32768, minimum 2048), shared by the harness's fitting and the cabinet readers' cap. |
+| `messages.tool_result` | Shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — the UTF-8 byte window (default 32768, minimum 2048), shared by the harness's fitting and the cabinet readers' cap. |
 | `messages.live_context` | Shipped kind `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together. | `ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`, `rerank_min_score`, `compact_at` (below). |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
@@ -1949,9 +1957,9 @@ uses it, and only that call; starting the plugin touches no store.
 
 The live-context list is a row, written in the same transaction as the turn that
 changed it. A turn can point outside itself: a tool output too large for the
-conversation is stored whole in the cabinet, and the turn keeps a marked head of
-it, so the row still holds exactly what the model saw and the whole is reachable
-by the tool call id. **A stored value that is not a list of turn ids is refused
+conversation is stored whole in the cabinet, and the turn keeps a marked window
+of it, so the row still holds exactly what the model saw and the whole is
+reachable by the tool call id. **A stored value that is not a list of turn ids is refused
 rather than coerced**: `true` is an `int` and a mapping iterates its keys, so a
 damaged value would otherwise add a turn nobody named — and the append path would
 write the wrong id back for good.

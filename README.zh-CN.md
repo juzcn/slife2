@@ -359,7 +359,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 `slife2.yaml` 是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录或文件；文件无法加载时，启动会停止，并指出文件与错误。
 
-**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留头部并 dump 到文件）和 `live_context`（双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略）。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。`slife2.yaml` 中残留的 `agent.compact_at`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
+**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略）。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。`slife2.yaml` 中残留的 `agent.compact_at`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
 
 **一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）。它持有 `servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:`——一台机器一套插件 endpoint、一条隧道、一个 broker，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
@@ -442,11 +442,14 @@ tool_schema:
         autoload: [tool_search, tool_list, ...]  # 启动即加载、永不被逐出
 messages:
   tool_result:
-    policy: keep_head_dump
+    policy: keep_head_tail_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
-        bytes: 32768         # 保留头部，截断，完整输出 dump 到文件
+        bytes: 32768         # 只保留头部，截断，完整输出 dump 到文件
+      keep_head_tail_dump:
+        kind: keep_head_tail_dump
+        bytes: 32768         # 头尾平均保留，省略中部，完整输出 dump 到文件
   live_context:
     policy: dual_granularity
     policies:
@@ -637,7 +640,7 @@ unexpose_local_file(token)   -> the URL stops working
 
 替换是整篇文档；省略的 tag 或 period 会被清空。
 
-dump 是对对话而言过大的工具输出。它完整存储在它的文件中，以工具调用 id 为键；对话携带一个标有 marker 的开头，大小在选中 `messages.tool_result` policy 的 `bytes` 之内。`dump_read` 按行或按字符读取任意部分；`dump_grep` 在单行内查找字面量，并同时回答两个地址。
+dump 是对对话而言过大的工具输出。它完整存储在它的文件中，以工具调用 id 为键；对话携带一个标有 marker 的窗口，大小在选中 `messages.tool_result` policy 的 `bytes` 之内——`keep_head_tail_dump`（随附配置选中它）头尾各占一半、省略中部，`keep_head_dump` 只保留头部。`dump_read` 按行或按字符读取任意部分；`dump_grep` 在单行内查找字面量，并同时回答两个地址。
 
 已保存的文件用同一套读取器（`file_read`、`file_grep`）在其解码后的文本上读取和搜索。两者都流式处理，因此内存中存放的是窗口，而不是整个文件；文件永远不会被截断，`next` 请求下一个窗口。PDF、图片或压缩包会以其字节的有界转义渲染显示。
 
