@@ -993,6 +993,31 @@ def test_a_spawned_servers_log_is_written_as_utf8() -> None:
     assert "中文…" in runtime.tail_log(url)
 
 
+def test_a_spawned_server_reads_the_same_machine_config(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**The child's working directory is the runtime directory**, so it cannot
+    resolve a checkout's own `machine.yaml` the way its client did; the
+    resolved path is pinned into its environment instead.
+    """
+    machine = tmp_path / "checkout" / "machine.yaml"
+    machine.parent.mkdir()
+    machine.write_text("servers: {}\n", encoding="utf-8")
+    monkeypatch.setenv("SLIFE2_MACHINE_CONFIG", str(machine))
+    seen = tmp_path / "seen.txt"
+    probe = (
+        "import os, pathlib\n"
+        f"pathlib.Path(r'{seen}').write_text("
+        "os.environ['SLIFE2_MACHINE_CONFIG'], encoding='utf-8')\n"
+    )
+    proc = runtime.spawn(
+        [sys.executable, "-c", probe], url="http://127.0.0.1:24014/mcp"
+    )
+    proc.wait(timeout=30)  # timeouts: the value this test is built around
+
+    assert Path(seen.read_text(encoding="utf-8")).resolve() == machine.resolve()
+
+
 @pytest.mark.skipif(
     sys.platform != "win32", reason="breakaway is a Windows job-object flag"
 )

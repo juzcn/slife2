@@ -33,7 +33,14 @@ from urllib.parse import urlsplit
 
 import slife2.helpers.timeouts as _T
 from slife2.helpers.clock import now
-from slife2.libs.host.paths import digest, replace_file, runtime_dir, stage
+from slife2.libs.host.paths import (
+    MACHINE_ENV_VAR,
+    digest,
+    machine_config_path,
+    replace_file,
+    runtime_dir,
+    stage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1176,7 +1183,11 @@ def spawn(argv: list[str], *, url: str) -> subprocess.Popen:
     `--data-dir` its caller passes, since that is the argument that actually
     reaches a server — and it has to be absolute for exactly this reason:
     `slife2.libs.host.launcher._argv` resolves it, and a relative one would be re-resolved
-    against the `cwd` set here.
+    against the `cwd` set here.  The machine config travels the same way through
+    `SLIFE2_MACHINE_CONFIG`: the child's working directory is the runtime
+    directory, so it cannot resolve a checkout's own `machine.yaml` from its
+    cwd, and the path the spawning client resolved is pinned into its
+    environment.
     """
     log = log_path(url)
     truncate_if_huge(log)
@@ -1195,7 +1206,11 @@ def spawn(argv: list[str], *, url: str) -> subprocess.Popen:
             # characters — a masked credential's ellipsis, and any message in
             # the operator's own language, arrive unreadable.  Non-Python
             # children ignore the variable.
-            "env": {**os.environ, "PYTHONIOENCODING": "utf-8"},
+            "env": {
+                **os.environ,
+                "PYTHONIOENCODING": "utf-8",
+                MACHINE_ENV_VAR: str(machine_config_path().resolve()),
+            },
         }
         if sys.platform == "win32":
             base = subprocess.CREATE_NO_WINDOW

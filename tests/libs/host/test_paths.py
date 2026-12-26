@@ -18,6 +18,7 @@ import pytest
 
 from slife2.libs.host.paths import (
     DATA_ENV_VAR,
+    MACHINE_ENV_VAR,
     RUNTIME_ENV_VAR,
     agent_dir,
     agent_path,
@@ -30,6 +31,7 @@ from slife2.libs.host.paths import (
     in_home,
     known_homes,
     local_path,
+    machine_config_path,
     register_home,
     replace_file,
     runtime_dir,
@@ -152,6 +154,62 @@ def test_the_environment_overrides_both(
     monkeypatch.setenv(DATA_ENV_VAR, str(elsewhere))
 
     assert data_dir() == elsewhere
+
+
+def test_a_checkout_reads_its_own_machine_config(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**The development environment reads the checkout's `machine.yaml`.**
+
+    The file beside the checked-in `slife2.yaml` moves with the code that reads
+    it; paired with `~/.slife2/machine.yaml`, a checkout that dropped a machine
+    key would refuse the older copy an installation had seeded.
+    """
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "slife2"\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
+
+    assert machine_config_path() == tmp_path / "machine.yaml"
+
+
+def test_an_installation_reads_the_machines_machine_config(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
+    monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
+
+    assert machine_config_path() == tmp_path / "home" / ".slife2" / "machine.yaml"
+
+
+def test_a_subdirectory_of_a_checkout_reads_the_machines_machine_config(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "slife2"\n', encoding="utf-8"
+    )
+    nested = tmp_path / "slife2" / "libs"
+    nested.mkdir(parents=True)
+    monkeypatch.chdir(nested)
+    monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
+    monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
+
+    assert machine_config_path() == tmp_path / "home" / ".slife2" / "machine.yaml"
+
+
+def test_the_environment_overrides_the_machine_config(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "slife2"\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    elsewhere = tmp_path / "elsewhere" / "machine.yaml"
+    monkeypatch.setenv(MACHINE_ENV_VAR, str(elsewhere))
+
+    assert machine_config_path() == elsewhere
 
 
 def test_the_homes_parts_live_under_the_data_directory(

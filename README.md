@@ -197,7 +197,8 @@ configuration or context policy. The installer seeds both shipped files into a
 new home; a checkout uses the `slife2.yaml` and `context.yaml` beside its code.
 `AGENTS.md` is required too; the installer writes it, and a reinstall replaces
 it. The machine-level file `machine.yaml` is seeded beside the default home
-(`~/.slife2/machine.yaml`) only when absent.
+(`~/.slife2/machine.yaml`) only when absent; a checkout reads its own
+`machine.yaml`.
 
 ### Docker
 
@@ -554,7 +555,9 @@ read is refused at load. A leftover `agent:`, `agent-task:`, `context:`,
 described below.
 
 **A machine has one more configuration file**: `machine.yaml` at
-`~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names). It holds
+`~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names); in the
+development environment — the working directory is this checkout — the
+checkout's own `machine.yaml` is the one read. It holds
 the machine-singleton settings — `servers:`, `file-tunnel:` and
 `wsl_port_offset:` — one set of plugin endpoints, one tunnel, and the port shift
 for every home on the machine, because the plugins are shared by design. A home
@@ -1276,8 +1279,8 @@ a2a_subagent:
 ## Data locations
 
 A machine's one `machine.yaml` sits beside the default home, not inside one:
-`~/.slife2/machine.yaml`, or the path `SLIFE2_MACHINE_CONFIG` names. A data
-directory (a **home**) contains:
+`~/.slife2/machine.yaml`, or the path `SLIFE2_MACHINE_CONFIG` names; a checkout
+reads its own `machine.yaml` instead. A data directory (a **home**) contains:
 
 ```text
 <data>/

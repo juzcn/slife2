@@ -38,7 +38,7 @@ from slife2.libs.host.config import (
     post_refusal,
     resolve_secret,
 )
-from slife2.libs.host.paths import DATA_ENV_VAR, machine_config_path
+from slife2.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR, machine_config_path
 
 #: The real WSL mode reader, captured at import: the autouse `isolated_runtime`
 #: fixture replaces the module attribute with `lambda: False`, and the tests
@@ -2477,6 +2477,37 @@ def test_a_home_file_refuses_a_machine_level_section(tmp_path) -> None:
     machine_config_path().write_text("broker: {}\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="unknown key.*broker"):
         load(path)
+
+
+def test_a_checkout_reads_its_own_machine_file_not_the_machines_stale_copy(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**A checkout is never paired with an installation's stale machine file.**
+
+    Reading `~/.slife2/machine.yaml` from a checkout refused the next
+    checkout's keys at startup when an older installation had seeded a section
+    the code had since dropped (`broker:`, for one); the development
+    environment reads the checkout's own `machine.yaml` instead.
+    """
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text(
+        '[project]\nname = "slife2"\n', encoding="utf-8"
+    )
+    path = write(checkout, A_PROVIDER, machine=False)
+    (checkout / "machine.yaml").write_text(
+        "servers:\n  context:\n    port: 24111\n", encoding="utf-8"
+    )
+    stale = tmp_path / "home" / ".slife2"
+    stale.mkdir(parents=True)
+    (stale / "machine.yaml").write_text("broker: {}\n", encoding="utf-8")
+    monkeypatch.chdir(checkout)
+    monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
+    monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
+
+    config = load(path)
+
+    assert config.server("context").port == 24111
 
 
 def test_the_old_subagent_section_is_refused(tmp_path) -> None:

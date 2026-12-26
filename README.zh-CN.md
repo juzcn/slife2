@@ -147,7 +147,7 @@ uv run credstore set DEEPSEEK_API_KEY
 export DEEPSEEK_API_KEY=...
 ```
 
-`slife2.yaml` 和它旁边的 `context.yaml` 是必需的——没有内置配置或上下文策略。安装器把这两个随附文件放入新的 home；源码检出使用代码旁的 `slife2.yaml` 和 `context.yaml`。`AGENTS.md` 同样必需；它由安装器写入，重装会替换它。机器级文件 `machine.yaml` 由安装器播种到默认 home 旁（`~/.slife2/machine.yaml`），并随版本更新：旧的保留为 `machine-deprecated.yaml`。
+`slife2.yaml` 和它旁边的 `context.yaml` 是必需的——没有内置配置或上下文策略。安装器把这两个随附文件放入新的 home；源码检出使用代码旁的 `slife2.yaml` 和 `context.yaml`。`AGENTS.md` 同样必需；它由安装器写入，重装会替换它。机器级文件 `machine.yaml` 由安装器播种到默认 home 旁（`~/.slife2/machine.yaml`），并随版本更新：旧的保留为 `machine-deprecated.yaml`。源码检出读取自己的 `machine.yaml`。
 
 ### Docker
 
@@ -360,7 +360,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 **与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略）。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。`slife2.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
 
-**一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）。它只持有机器级单例配置——`servers:`、`file-tunnel:` 和 `wsl_port_offset:`——一台机器一套插件 endpoint、一条隧道、一个端口偏移，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
+**一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）；开发环境（工作目录即本检出）读取检出根目录的 `machine.yaml`。它只持有机器级单例配置——`servers:`、`file-tunnel:` 和 `wsl_port_offset:`——一台机器一套插件 endpoint、一条隧道、一个端口偏移，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
 升级带来变化的 `slife2.yaml` 时，安装器会把旧的更名为 `slife2-deprecated.yaml`，并装入随附的版本；`context.yaml` 遵循同一规则，被替换的文件保留为 `context-deprecated.yaml`。`machine.yaml` 与 `slife2.yaml` 一样随版本更新：旧文件更名为 `machine-deprecated.yaml`，随附版本就位。
 
@@ -775,7 +775,7 @@ a2a_subagent:
 
 ## 数据位置
 
-一台机器唯一的 `machine.yaml` 位于默认 home 旁，而不是某个 home 内：`~/.slife2/machine.yaml`，或 `SLIFE2_MACHINE_CONFIG` 点名的路径。一个数据目录（**home**）包含：
+一台机器唯一的 `machine.yaml` 位于默认 home 旁，而不是某个 home 内：`~/.slife2/machine.yaml`，或 `SLIFE2_MACHINE_CONFIG` 点名的路径；源码检出读取自己的 `machine.yaml`。一个数据目录（**home**）包含：
 
 ```text
 <data>/
