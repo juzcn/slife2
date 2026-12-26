@@ -73,10 +73,8 @@ def test_the_dual_granularity_policy_is_the_shipped_arithmetic() -> None:
 def test_the_dual_granularity_policy_renders_the_one_builder() -> None:
     rows = [_turn(1, "first"), _turn(2, "second")]
     head = {"role": "system", "content": "You are jack."}
-    assert DUAL_GRANULARITY.render(rows, head=head) == decisions.consistent(
-        decisions.messages_from_turns(
-            rows, head=head, message_id=DUAL_GRANULARITY.turn_message_id
-        )
+    assert DUAL_GRANULARITY.render(rows, head=head) == decisions.messages_from_turns(
+        rows, head=head, message_id=DUAL_GRANULARITY.turn_message_id
     )
 
 

@@ -1,10 +1,8 @@
-"""The pure half of the context decision: repairing a rebuilt message list.
+"""The pure half of the context decision: what a reply decides.
 
-`consistent` is the one function here whose failure is not a wrong answer but a
-turn no provider will accept, so its rules are stated as cases.  `instruction`
-renders the decision tool's system instruction, and its bound grammar is checked
-here too: the schema is the tool's `parameters`, and a copy in the template is
-a copy that drifts.
+`instruction` renders the decision tool's system instruction, and its bound
+grammar is checked here too: the schema is the tool's `parameters`, and a copy
+in the template is a copy that drifts.
 """
 
 from __future__ import annotations
@@ -18,7 +16,6 @@ from slife2.libs.turn.compact import live_schema
 from slife2.libs.turn.context import (
     RECALL_REPLY,
     SCREEN_REPLY,
-    consistent,
     conversation_text,
     decision_instruction,
     parse_live,
@@ -31,13 +28,11 @@ from slife2.libs.turn.context import (
     turn_interrupted_reason,
     without_decision_pairs,
 )
-from slife2.libs.turn.messages import UnreadableMessage
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
     CONTEXT_COMPACT_TEXT,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_TEXT,
-    INTERRUPTED,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
 )
@@ -205,83 +200,6 @@ def test_a_stringified_array_is_refused_with_the_type_it_should_be() -> None:
     assert decision is None
     assert "JSON array" in reason
     assert "[14, 15]" in reason
-
-
-def call(call_id: str, name: str = "search") -> dict:
-    return {
-        "role": "assistant",
-        "content": None,
-        "tool_calls": [
-            {
-                "id": call_id,
-                "type": "function",
-                "function": {"name": name, "arguments": "{}"},
-            }
-        ],
-    }
-
-
-def answer(call_id: str, text: str = "done") -> dict:
-    return {"role": "tool", "content": text, "tool_call_id": call_id}
-
-
-def repair(call_id: str) -> dict:
-    return {"role": "tool", "content": INTERRUPTED, "tool_call_id": call_id}
-
-
-def test_a_call_answered_later_in_the_same_turn_is_left_alone() -> None:
-    messages = [call("a"), answer("a")]
-
-    assert consistent(messages) == messages
-
-
-def test_an_unanswered_call_is_completed_after_its_own_message() -> None:
-    messages = [call("a")]
-
-    assert consistent(messages) == [call("a"), repair("a")]
-
-
-def test_a_result_in_an_earlier_turn_does_not_answer_a_later_call() -> None:
-    """**An id is one response's, and the answer has to follow its call.**
-
-    Two stored turns can carry the same call id — a local provider that numbers
-    per response, and nothing checks uniqueness across turns.  The old repair
-    collected every `tool_call_id` in the list before walking it, so the first
-    turn's result answered the second turn's call: the later turn kept an
-    assistant message whose call was never answered, the one history state
-    every provider rejects, and the repair that exists to prevent it was
-    skipped.
-    """
-    messages = [call("call_0"), answer("call_0"), call("call_0")]
-
-    repaired = consistent(messages)
-
-    assert repaired == [
-        call("call_0"),
-        answer("call_0"),
-        call("call_0"),
-        repair("call_0"),
-    ]
-
-
-def test_each_duplicate_id_gets_the_result_that_follows_it() -> None:
-    """A result answers the nearest call before it, not any call with the id."""
-    messages = [call("x"), answer("x", "first"), call("x"), answer("x", "second")]
-
-    assert consistent(messages) == messages
-
-
-def test_a_damaged_call_entry_is_refused_rather_than_skipped() -> None:
-    """A call that is not a mapping is damage, not a call to pass over.
-
-    The store refuses the message body that carries one, and a live list is
-    built by this build; skipping kept the unanswered call in a history the
-    provider then rejected, further from the cause.  The failure names it.
-    """
-    messages = [{"role": "assistant", "content": "hi", "tool_calls": ["oops"]}]
-
-    with pytest.raises(UnreadableMessage, match="not an object"):
-        consistent(messages)
 
 
 # --- the live selector's reply ----------------------------------------------
@@ -600,21 +518,6 @@ def test_a_recalled_turn_the_screen_dropped_is_visible_in_the_report() -> None:
         "keep in hand 1/1, recalled 1/346, final keep 1, "
         "estimated message tokens ~1,880 (0.3%)."
     )
-
-
-def test_one_result_does_not_answer_two_calls_with_one_id() -> None:
-    """**A result closes the nearest call, not every call that shares its id.**
-
-    Two stored rows from another build can repeat an id; a single result after
-    both used to be read as answering both, leaving the first assistant
-    message's call unanswered — the repair skipping the state it exists for.
-    """
-    messages = [call("x"), call("x"), answer("x")]
-
-    repaired = consistent(messages)
-
-    assert repaired == [call("x"), repair("x"), call("x"), answer("x")]
-    assert consistent(repaired) == repaired, "and the repair is idempotent"
 
 
 def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory() -> None:

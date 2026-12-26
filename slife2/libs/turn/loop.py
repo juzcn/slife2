@@ -121,9 +121,8 @@ def interrupted_results(
     in hand, and saying it was interrupted would be false.  It goes in
     **unfitted**, because a fit is an await and the interruption is in flight;
     the long result is the true one, and `_fit` is a size decision rather than a
-    truth one.  Every call that produced nothing says `INTERRUPTED`, the same
-    sentence a rebuilt list uses for an orphan
-    (`slife2.libs.turn.context.consistent`).
+    truth one.  Every call that produced nothing says `INTERRUPTED` — the one
+    sentence the loop writes for a call that never answered.
 
     `returned` belongs to `calls[0]`, because the loop hands over the tail that
     starts at the call it was working on.

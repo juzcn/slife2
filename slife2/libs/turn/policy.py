@@ -294,7 +294,8 @@ class DualGranularityPolicy:
 
     The rebuild half is the expression the rebuild used before the seam existed —
     `int(prompt_window * ceiling) - base_cost`, `fit_budget` for a question and
-    `fit_window` for a period, `consistent(messages_from_turns(...))` — and the
+    `fit_window` for a period, `messages_from_turns(...)` (one row is one whole
+    turn, so a rebuilt list is complete without repair) — and the
     compaction half is the expression the live view used: the conversation minus
     the hidden ids (`compact.view`), the due check and projection
     (`compact.due`), the whole-exchange rule (`split_exchanges` over the
@@ -340,10 +341,8 @@ class DualGranularityPolicy:
         *,
         head: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        return decisions.consistent(
-            decisions.messages_from_turns(
-                rows, head=head, message_id=self.turn_message_id
-            )
+        return decisions.messages_from_turns(
+            rows, head=head, message_id=self.turn_message_id
         )
 
     def turn_message_id(self, turn_id: int, index: int) -> str:

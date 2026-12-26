@@ -1089,46 +1089,6 @@ async def test_a_damaged_body_is_reported_and_never_read_as_empty() -> None:
     assert listed.data["entries"][0]["unreadable"] is True
 
 
-@pytest.mark.asyncio
-async def test_a_restore_repairs_an_orphaned_tool_call() -> None:
-    """The one history shape every provider rejects, fixed where it can appear.
-
-    A tool call with no result is a 400, and the repair is idempotent — running
-    it on a healthy list changes nothing — which is what makes it safe to run
-    unconditionally rather than only where a problem is suspected.
-    """
-
-    async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
-        await client.call_tool(
-            "remember",
-            {
-                "agent": "jack",
-                "messages": [
-                    {"role": "user", "content": "run it"},
-                    {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [
-                            {
-                                "id": "call_1",
-                                "type": "function",
-                                "function": {"name": "now", "arguments": "{}"},
-                            }
-                        ],
-                    },
-                ],
-            },
-        )
-        answer = await client.call_tool(
-            "restore", {"agent": "jack", "messages": [SYSTEM]}
-        )
-
-    roles = [m["role"] for m in answer.data["messages"]]
-    assert roles == ["system", "user", "assistant", "tool"]
-    assert answer.data["messages"][-1]["tool_call_id"] == "call_1"
-    assert "interrupted" in answer.data["messages"][-1]["content"]
-
-
 # --- rebuild: keep ∪ recall, one model call ------------------------------------
 
 

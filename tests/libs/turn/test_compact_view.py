@@ -98,9 +98,7 @@ def test_the_view_annotates_only_what_the_model_reads() -> None:
     assert got[3].thinking == "final thoughts", "a turn's closing reply is fixed"
     assert got[4].content == "c", "the opening is fixed and needs no id"
     assert first.content == "a", "the view is a copy"
-    at = opening(got)
-    assert at is not None
-    assert selectable(got, got[at].mid) == ["7.1", "7.2"]
+    assert selectable(got) == ["7.1", "7.2"]
 
 
 def test_a_message_with_no_text_is_not_given_one() -> None:
@@ -144,11 +142,8 @@ def test_the_system_and_every_turns_opening_are_not_selectable() -> None:
     now, tool = user("now"), result("c1")
 
     got = view([head, past, now, tool], [])
-    at = opening(got)
-    assert at is not None
-    opening_mid = got[at].mid
 
-    assert selectable(got, opening_mid) == ["cur.1"]
+    assert selectable(got) == ["cur.1"]
 
 
 def test_a_half_named_exchange_is_split_and_a_whole_one_is_not() -> None:
@@ -217,7 +212,7 @@ def test_an_exchange_without_thinking_is_named_by_the_one_before_rule() -> None:
     assert at is not None
 
     assert got[2].content is None, "no annotation is written into the assistant"
-    assert selectable(got, got[at].mid) == ["cur.1", "cur.2"]
+    assert selectable(got) == ["cur.1", "cur.2"]
 
 
 def test_an_id_the_view_did_not_offer_is_named() -> None:

@@ -378,12 +378,11 @@ LIVE_CONVERSATION_TOOLS = frozenset(
 )
 
 #: What a tool call that never produced an answer is recorded as.  **One
-#: spelling, two producers**: the loop completes a batch an interruption cut
-#: short with it (`AgentLoop.run_turn`), and a rebuilt list repairs an orphaned
-#: call with it (`slife2.libs.turn.context.consistent`).  The model reads it as
-#: the call's answer, so the two must not describe one interruption two ways.
-#: It is written as a plain sentence, because a person reads this transcript
-#: too.
+#: spelling, one writer**: the loop completes a batch an interruption cut
+#: short with it (`AgentLoop.run_turn`).  A stored turn is one row and every
+#: batch is written complete, so a rebuilt list has no unanswered call to
+#: repair.  It is written as a plain sentence, because a person reads this
+#: transcript too.
 INTERRUPTED = "(Tool execution interrupted)"
 
 

@@ -1354,13 +1354,12 @@ the turn's opening message). The selector is sent the same annotated view the
 turn's model reads. **Nothing is
 removed**: the live list, the turn's row, `covered` and the store's live-context
 list are the conversation, and the next turn starts from the full list. The
-annotated messages, a thinking message and, for a tool exchange, its assistant
-message are the model's to drop; a message the view cannot name (an empty
-exchange member with no id, such as a repaired placeholder) is never dropped,
-because the exchange rule **keeps a half-named exchange and applies the rest**
-(`policy.compact_apply`; the shipped kind uses `split_exchanges`) and holds an
-exchange with an unnameable member whole, so one unnamed member does not discard
-the ids the model did name and no orphan call or result is left behind. **A
+annotated messages and, for a tool exchange, its assistant message are the
+model's to drop; the exchange rule **keeps a half-named exchange and applies
+the rest** (`policy.compact_apply`; the shipped kind uses `split_exchanges`),
+so one unnamed member does not discard the ids the model did name. One stored
+row is one complete turn — every batch is written whole and every turn ends
+with an assistant message — so a rebuilt list needs no orphan repair. **A
 selection naming an id the view does not offer is refused whole** rather than
 filtered; an id an earlier compaction already hid is already applied. A decision that fails or cannot be read compacts
 nothing and the turn continues (Appendix C); one that keeps everything, fails, or

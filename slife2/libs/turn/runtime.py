@@ -242,8 +242,7 @@ def _message_list(payload: dict[str, Any]) -> list[Message]:
     reads a mapping; a string or a number in its place used to raise
     `AttributeError` out of the restore, which is an internal error rather than
     the sentence a build mismatch earns.  The whole list is checked before any
-    of it is adopted, so a damaged answer cannot half-replace a conversation
-    (`slife2.libs.turn.context.consistent` says the same for a stored one).
+    of it is adopted, so a damaged answer cannot half-replace a conversation.
     """
     raw = payload.get("messages")
     if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):

@@ -41,9 +41,10 @@ request start with an assistant message, which the Anthropic wire refuses (its
 first non-system message must be `user`).  A historical turn as a whole is
 dropped by `_context_rebuild`, which is the turn-granularity half; compaction
 only trims what lies between a turn's question and the running turn's opening.
-A tool exchange is dropped by naming both members (see :func:`split_exchanges`),
-and an exchange with a member the view cannot name is never dropped — its whole
-group stays rather than leaving an orphan call or an orphan result behind.
+A tool exchange is dropped by naming both members (see :func:`split_exchanges`);
+a half-named exchange stays whole and the rest of the selection applies.  One
+row is one complete turn, so every message of a historical turn carries its
+turn's id; an unbacked carried message carries none and is never a candidate.
 
 **The selection is the model's; the harness checks it against the view.**  The
 selector is asked which live messages this turn no longer needs, over the same
@@ -195,7 +196,7 @@ def _turn_position(mid: str) -> tuple[str, int] | None:
     """`(turn prefix, row index)` of a historical live id, or `None`.
 
     The running turn's `cur.N` ids are not historical positions, and an empty
-    id (system, an unbacked or repaired message) has no turn at all.
+    id (system, or an unbacked carried message) has no turn at all.
     """
     if not mid or mid.startswith(CURRENT_PREFIX):
         return None
@@ -278,12 +279,12 @@ def view(
             out.append(message)
             continue
         note = annotation(mid)
-        if index != at and message.role == "tool":
+        if message.role == "tool":
             out.append(
                 replace(message, content=with_note(message.content, note), mid=mid)
             )
             continue
-        if index != at and _has_thinking(message) and mid not in closing:
+        if _has_thinking(message) and mid not in closing:
             out.append(
                 replace(message, thinking=with_note(message.thinking, note), mid=mid)
             )
@@ -292,8 +293,8 @@ def view(
     return out
 
 
-def selectable(view: Sequence[Message], opening_mid: str) -> list[str]:
-    """The view's ids a selector may drop: the nameable messages but the opening.
+def selectable(view: Sequence[Message]) -> list[str]:
+    """The view's ids a selector may drop: the nameable, non-fixed messages.
 
     **A message is a candidate only when it can be named.**  Tool results
     carry an annotation (`view`), and so does an assistant message that carries
@@ -319,7 +320,6 @@ def selectable(view: Sequence[Message], opening_mid: str) -> list[str]:
         message.mid
         for message in view
         if message.mid
-        and message.mid != opening_mid
         and message.mid not in closing
         and (
             message.role == "tool"
@@ -339,10 +339,9 @@ def candidates(view: Sequence[Message]) -> list[str]:
     against it.  A view with no opening has nothing fixed to protect and is not
     a turn's view, so it offers nothing.
     """
-    at = opening(view)
-    if at is None:
+    if opening(view) is None:
         return []
-    return selectable(view, view[at].mid)
+    return selectable(view)
 
 
 def projection(
@@ -429,32 +428,27 @@ def split_exchanges(view: Sequence[Message], ids: Collection[str]) -> list[list[
     names both members — the assistant message and each result; a selection
     that names one without the others **keeps that exchange whole while the
     rest of the selection is applied**.  The harness does **not** complete a
-    half-named exchange: the safe direction is to keep the pair.  The harness
-    does **not** accept a member the view cannot name as the other half either:
-    an exchange whose assistant or any result carries no live id is never
-    droppable, because the view has no id to name that member with and hiding
-    the rest would leave an orphan tool call or tool result behind.  The
+    half-named exchange: the safe direction is to keep the pair.  Every
+    message of a historical turn carries the turn's id and a turn is stored
+    whole, so the exchange's members are all nameable; an unbacked carried
+    exchange carries no ids and is never named in the first place.  The
     returned groups are the ids that stayed; `compact_context` filters them out
     of the drop and records them in `Compacted.held`.
     """
     chosen = set(ids)
     split: list[list[str]] = []
     for index, message in enumerate(view):
-        if message.role != "assistant" or not message.tool_calls:
+        if message.role != "assistant" or not message.tool_calls or not message.mid:
             continue
         calls = {call.id for call in message.tool_calls}
-        members = [message]
+        group = {message.mid}
         for other in view[index + 1 :]:
             if other.role == "assistant":
                 break
-            if other.role == "tool" and other.tool_call_id in calls:
-                members.append(other)
-        group = {member.mid for member in members if member.mid}
+            if other.role == "tool" and other.tool_call_id in calls and other.mid:
+                group.add(other.mid)
         named = group & chosen
-        if not named:
-            continue
-        unnameable = any(not member.mid for member in members)
-        if unnameable or named != group:
+        if named and named != group:
             split.append(sorted(group))
     return split
 

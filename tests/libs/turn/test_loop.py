@@ -781,9 +781,8 @@ async def test_an_interrupted_batch_keeps_the_answers_it_already_had() -> None:
     so its answer is kept; the calls that never answered say so.  The assistant
     message is appended with a full set of results, which is what makes the
     list well formed *and* lets the next turn resume from the work that was
-    done.  The synthetic sentence is the one a rebuilt list uses for an orphan
-    (`slife2.libs.turn.context.consistent`), so the live list and a rebuilt one
-    describe the interruption the same way.
+    done.  The synthetic sentence is `INTERRUPTED` — the one wording the loop
+    writes for a call that never answered.
     """
     started = asyncio.Event()
 

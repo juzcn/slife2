@@ -77,12 +77,10 @@ from typing import Any
 from slife2.helpers.clock import now
 from slife2.helpers.timeutil import BOUND_GRAMMAR, can_place
 from slife2.libs.harness.markers import wrap
-from slife2.libs.turn.messages import UnreadableMessage
 from slife2.libs.turn.prompt import render_instruction
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
     CONTEXT_REBUILD,
-    INTERRUPTED,
     RECALL_SCREEN,
 )
 
@@ -1388,96 +1386,3 @@ def without_decision_pairs(
             continue
         kept.append(dict(message))
     return kept
-
-
-def consistent(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Repair orphaned tool calls, so the list is one a provider will accept.
-
-    **The one history state every provider rejects** is an assistant message
-    whose tool calls are only partly answered, and a rebuild is a place it can
-    appear from nothing: a selection is a subset of turns, and a subset's last
-    turn is only well formed by accident.  The repair is idempotent — running it
-    on a list that is already correct changes nothing — which is what makes it
-    safe to run unconditionally here rather than only where a problem is
-    suspected.
-
-    The placeholder is `INTERRUPTED`, and it has two producers: this function,
-    and the loop completing a batch an interruption cut short
-    (`slife2.libs.turn.loop`, which keeps the batch rather than dropping it).  They
-    share the one constant because both write the same sentence into a
-    conversation, and a model reading one must not see two descriptions of one
-    interruption.
-
-    **The one invariant deliberately absent** is a history ending on `user` or
-    `tool` getting a closing assistant line.  A new turn closes itself
-    (`turn_interrupted_note`), but a row written before that rule may still end
-    on `user` or `tool`, and a rebuilt list is handed straight to a loop that
-    appends the user's message to it before anything is sent, so a closing line
-    would be an assistant turn the user's message interrupts.
-
-    **A result answers the call before it, and no other.**  The scan keeps the
-    latest unanswered call per id, and a tool result closes that one: one result
-    cannot answer two calls that share an id, and a duplicate id repeated across
-    turns is repaired rather than silently covered.  Walking the list once also
-    keeps a result from answering a call that appears *after* it — the old
-    collect-all-ids-first walk did both badly, leaving the later turn's missing
-    answer unrepaired, the exact state this function exists to fix.  Duplicate
-    ids are not this build's writing (an id is one response's, and nothing
-    checks uniqueness across turns), but a rebuild is handed stored rows it did
-    not write.
-
-    **A call that is not an object is damage, and it fails here.**  The store
-    refuses a row that carries one
-    (`slife2.libs.store.db._readable_message`), so a live list that does is a
-    writer this build did not make; skipping it left the call unanswered and the
-    provider then rejected the history further from the cause.
-    `UnreadableMessage` names it instead.
-    """
-    # **A result answers the call nearest before it, and no other.**  The id
-    # alone is not enough: a rebuilt row from another build can repeat one id
-    # across turns, and a single result after two such calls used to answer
-    # both — leaving the first call unanswered, the state this function exists
-    # to repair.  The latest open call per id is what a result closes.
-    answered: set[tuple[int, int]] = set()
-    open_calls: dict[str, tuple[int, int]] = {}
-    for index, message in enumerate(messages):
-        role = message.get("role")
-        if role == "tool":
-            call_id = str(message.get("tool_call_id") or "")
-            closed = open_calls.pop(call_id, None) if call_id else None
-            if closed is not None:
-                answered.add(closed)
-            continue
-        if role != "assistant":
-            continue
-        for position, call in enumerate(message.get("tool_calls") or []):
-            if not isinstance(call, Mapping):
-                raise UnreadableMessage(
-                    "an assistant message carries a tool_calls entry that is "
-                    "not an object; the history is damaged"
-                )
-            call_id = str(call.get("id") or "")
-            if call_id:
-                open_calls[call_id] = (index, position)
-    repaired: list[dict[str, Any]] = []
-    for index, message in enumerate(messages):
-        repaired.append(dict(message))
-        if message.get("role") != "assistant":
-            continue
-        for position, call in enumerate(message.get("tool_calls") or []):
-            if not isinstance(call, Mapping):
-                raise UnreadableMessage(
-                    "an assistant message carries a tool_calls entry that is "
-                    "not an object; the history is damaged"
-                )
-            call_id = str(call.get("id") or "")
-            if not call_id or (index, position) in answered:
-                continue
-            repaired.append(
-                {
-                    "role": "tool",
-                    "content": INTERRUPTED,
-                    "tool_call_id": call_id,
-                }
-            )
-    return repaired
