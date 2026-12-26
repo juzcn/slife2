@@ -464,7 +464,10 @@ def test_the_state_is_the_kept_message_addresses_and_the_transient_fields() -> N
     assert isinstance(runtime, MessageGranularityRuntime)
     state = runtime.fresh_state()
     runtime.on_turn_saved(state, 4, [object(), object(), object()])
-    assert runtime.encode_state(state) == {"kept": ["4.0", "4.1", "4.2"]}
+    assert runtime.encode_state(state) == {
+        "kind": "message_granularity",
+        "state": {"kept": ["4.0", "4.1", "4.2"]},
+    }
     assert runtime.state_turns(state) == [4]
     decoded = runtime.decode_state({"kept": ["4.0", "4.2"]})
     assert isinstance(decoded, MGState) and decoded.kept == ["4.0", "4.2"]

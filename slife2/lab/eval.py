@@ -221,7 +221,7 @@ async def _run_case(
             record.turn_id: record.messages for record in records if not record.body_unreadable
         }
         state = runtime.initial_state(wanted, counts)
-        store.set_context(policy.kind, runtime.encode_state(state))
+        store.set_context(runtime.encode_state(state))
     answers: list[str] = []
     usages: list[dict[str, Any]] = []
     iterations = 0
@@ -246,11 +246,12 @@ async def _run_case(
     success, failed = evaluate_expectation(case.expect, answer)
     store = TurnStore(database_path(agent))
     stored_context = store.context()
-    final_context = (
-        runtime.state_turns(runtime.decode_state(stored_context.state))
-        if stored_context is not None and stored_context.kind == policy.kind
-        else []
-    )
+    final_context: list[int] = []
+    if stored_context is not None:
+        try:
+            final_context = runtime.state_turns(runtime.decode_state(stored_context))
+        except ValueError:
+            final_context = []
     records = _read_turns(store)
     history_set = set(history_ids)
     task_records = [record for record in records if record.turn_id not in history_set]

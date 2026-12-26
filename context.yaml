@@ -91,8 +91,8 @@ messages:
       # (`_context_select`, `_context_trim`, `context_usage`), so switching to it
       # also replaces `_context_rebuild` / `_context_compact` in `autoload`
       # above.  An existing conversation's live state is kind-stamped: restoring
-      # under another kind is refused — delete its turn store
-      # (`agents/**/turns.db`) and restart, or switch back.
+      # under another kind is refused — switch `context.yaml` back, or start a
+      # fresh conversation.
       # message_granularity:
       #   kind: message_granularity
       #   ceiling: 0.8

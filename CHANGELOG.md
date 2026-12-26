@@ -35,14 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **Schema change: delete `agents/**/turns.db` and restart.** A conversation's
-  live context is now stored as `context(kind, state)` instead of
-  `context.turn_ids`: the store keeps the writing kind and an opaque JSON
-  state, the kind's runtime codec reads it, a save advances it in the turn's
-  transaction (`LiveAppend` → `on_turn_saved`), and a restore or save under
-  another kind is refused with the switch-back/delete remedy. An old
-  `context(turn_ids)` table is refused as a stale schema, like an old `turn`
-  table.
+- A conversation's live context is now the `messages.live_context` kind's own
+  opaque JSON value (the schema and the `context.turn_ids` column are
+  unchanged — no file needs deleting, and the store stays policy-transparent).
+  The kind's codec stamps its kind beside its state
+  (`{"kind": ..., "state": ...}`): the store stores and returns the JSON value
+  without reading it, a save advances it in the turn's transaction
+  (`LiveAppend` → `on_turn_saved`), a restore or save under another kind is
+  refused with the remedy, and the dual kind's codec reads a pre-stamp bare
+  turn-id list as its own `{"turn_ids": [...]}` state, so existing turn stores
+  open with no migration.
 - The `messages.live_context` flow is the kind's runtime
   (`MessagesRuntime` in `slife2.libs.live_context.contract`): the live state
   codec and view (`present`, `live_id`), the turn-boundary calls

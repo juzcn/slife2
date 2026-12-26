@@ -111,7 +111,6 @@ from slife2.libs.host.context_config import TraceSettings
 from slife2.libs.host.paths import agents_dir, home, home_key
 from slife2.libs.live_context.contract import (
     DecisionMaterial,
-    MessagesPolicy,
     StoreServices,
     Unanswered,
     tool_for,
@@ -802,26 +801,6 @@ def build_server(
             logger=logger,
         )
 
-    def kind_mismatch(stored_kind: str, running_kind: str) -> ToolError:
-        """The refusal for a live context written by another policy kind."""
-        return ToolError(
-            f"this conversation's live context was written by policy kind "
-            f"{stored_kind!r} and this server runs {running_kind!r}: switch "
-            f"context.yaml back to {stored_kind!r}, or delete its turn store "
-            f"(agents/**/turns.db) and restart"
-        )
-
-    async def checked_context(
-        store: Any | None, policy: MessagesPolicy
-    ) -> Any | None:
-        """The store's persisted live state, refused when another kind wrote it."""
-        if store is None:
-            return None
-        stored = await off_loop(store.context)
-        if stored is not None and stored.kind != policy.kind:
-            raise kind_mismatch(stored.kind, policy.kind)
-        return stored
-
     def _strict_records(store: Any, turn_ids: list[int]) -> list[Any]:
         """Those rows, with a missing or damaged one as the tool's error."""
         try:
@@ -898,7 +877,10 @@ def build_server(
         runtime = kind_runtime(policy)
 
         def extend(payload: Any, turn_id: int, saved: list[dict[str, Any]]) -> Any:
-            state = runtime.decode_state(payload)
+            try:
+                state = runtime.decode_state(payload)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from None
             runtime.on_turn_saved(state, turn_id, saved)
             return runtime.encode_state(state)
 
@@ -915,7 +897,7 @@ def build_server(
             tags=tags,
             created_at=created_at,
             completed_at=completed_at,
-            live=LiveAppend(kind=policy.kind, extend=extend),
+            live=LiveAppend(extend=extend),
         )
         logger.info("stored turn %s for %s", turn_id, describe((agent, subagent)))
         return {"turn_id": turn_id, "database": str(store.path)}
@@ -1149,10 +1131,13 @@ def build_server(
         live: list[int] = []
         if exclude_context:
             policy_now = current().messages_policy
-            stored = await checked_context(store, policy_now)
+            stored = await off_loop(store.context)
             if stored is not None:
                 runtime = kind_runtime(policy_now)
-                live = runtime.state_turns(runtime.decode_state(stored.state))
+                try:
+                    live = runtime.state_turns(runtime.decode_state(stored))
+                except ValueError as exc:
+                    raise ToolError(str(exc)) from None
         ranked = (
             await store.recall(
                 query=query,
@@ -1294,8 +1279,9 @@ def build_server(
         key — which is the moment a process that restarted, or a loop that was
         reaped for being idle, finds out it is continuing something.
 
-        The selected kind's runtime renders the stored state (`store_restore`);
-        a state written by another kind is refused with the remedy.  A
+        The selected kind's runtime renders the stored value (`store_restore`);
+        the kind's codec decodes the opaque stored value and refuses one written
+        by another kind with the remedy.  A
         conversation whose context has never been recorded gets its own
         messages back unchanged, which is the honest answer for a key that is
         genuinely new.
@@ -1316,7 +1302,7 @@ def build_server(
         """
         policy = current().messages_policy
         store = await read_store_of(agent, subagent)
-        stored = await checked_context(store, policy)
+        stored = await off_loop(store.context) if store is not None else None
         services = await services_for(agent=agent, subagent=subagent, store=store)
         return await kind_runtime(policy).store_restore(services, stored, messages)
 
@@ -1411,7 +1397,6 @@ def build_server(
             """
             policy = current().messages_policy
             store = await store_of(agent, subagent)
-            await checked_context(store, policy)
             if prompt_window <= 0:
                 prompt_window = _configured_prompt_window(model)
             services = await services_for(
@@ -1472,7 +1457,6 @@ def build_server(
         """
         policy = current().messages_policy
         store = await store_of(agent, subagent)
-        await checked_context(store, policy)
         if prompt_window <= 0:
             if not model:
                 logger.info("recall_window_default_model")

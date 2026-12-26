@@ -476,10 +476,10 @@ CREATE TABLE IF NOT EXISTS index_meta (
     value TEXT NOT NULL
 );
 
--- The **live context**: the `messages.live_context` kind that wrote it and the
--- JSON state that describes the conversation's context.  It is a selection
--- over the turn log, not a property of any turn, which is why it is a second
--- table and not a column.
+-- The **live context**: an opaque JSON value describing which of this file's
+-- turns (or messages) the conversation is currently made of.  It is a
+-- selection over the turn log, not a property of any turn, which is why it is
+-- a second table and not a column.
 --
 -- **`id` is pinned to 1, and that is the schema saying what a file is.**  There
 -- is one conversation per file (the conversation id *is* the filename), so there is
@@ -487,20 +487,18 @@ CREATE TABLE IF NOT EXISTS index_meta (
 -- permit a second row, and a second row would be a conversation this file is
 -- not.  The `CHECK` makes that a constraint rather than a convention.
 --
--- **`kind` is the codec and `state` is opaque to the store.**  The kind that
--- wrote a state owns the codec that reads it; a restore under another kind is
--- refused rather than guessed at, and the state's shape is the kind's alone.
--- For `dual_granularity` the state is `{{"turn_ids": [...]}}` in the chosen
--- order; the order is the whole of the content — reads replay it as written
--- and never re-sort, because a rebuild's selection is not always contiguous.
+-- **The store is policy-transparent.**  `turn_ids` holds one JSON value and
+-- this module never reads its shape: the `messages.live_context` kind that
+-- wrote it owns the codec that reads it (and decides what a value from another
+-- kind or from the old shape means).  The column keeps its historical name and
+-- type, so an existing file opens unchanged.
 --
 -- An empty file, or one whose context has never been recorded, has no row: the
 -- reader gets `None`, the honest answer for a conversation whose context has
 -- never been recorded.
 CREATE TABLE IF NOT EXISTS context (
-    id    INTEGER PRIMARY KEY CHECK (id = 1),
-    kind  TEXT    NOT NULL,
-    state TEXT    NOT NULL
+    id       INTEGER PRIMARY KEY CHECK (id = 1),
+    turn_ids TEXT    NOT NULL DEFAULT '[]'
 );
 """
 
@@ -530,11 +528,6 @@ _TURN_COLUMNS = frozenset(
     }
 )
 
-#: The columns this build's `context` table declares.  A file whose live-context
-#: row predates the kind-stamped `(kind, state)` shape — the old `turn_ids`
-#: column — is refused the same way an older `turn` table is: there is no
-#: migration, and the file is not this build's to half-use.
-_CONTEXT_COLUMNS = frozenset({"kind", "state"})
 
 
 class StaleSchema(RuntimeError):
@@ -550,30 +543,16 @@ class StaleSchema(RuntimeError):
 
 
 @dataclass(frozen=True)
-class StoredContext:
-    """A conversation's persisted live-context state: its kind and JSON state.
-
-    `state` is opaque to this module — the kind that wrote it owns the codec
-    that reads it — but it is always the JSON value `context.state` holds.
-    """
-
-    kind: str
-    state: Any
-
-
-@dataclass(frozen=True)
 class LiveAppend:
     """What one save does to the live-context state, in the save's transaction.
 
-    `kind` is the kind the state belongs to (the running policy's kind);
-    `extend` decodes the stored state payload (None for a conversation with no
-    row yet) and answers the new state payload after *turn_id* joined the
-    conversation with the saved messages.  The store calls it inside the write
-    lock so the turn row and the live state cannot disagree about whether the
-    turn is in the context.
+    `extend` decodes the stored JSON value (None for a conversation with no row
+    yet) with the kind's codec and answers the new JSON value after *turn_id*
+    joined the conversation with the saved messages.  The store calls it inside
+    the write lock and never looks inside the value, so the turn row and the
+    live context cannot disagree about whether the turn is in the context.
     """
 
-    kind: str
     extend: Callable[[Any, int, list[dict[str, Any]]], Any]
 
 
@@ -1009,25 +988,6 @@ class TurnStore:
                     _legacy_reported.add(self.path)
                     logger.error("%s", message)
                 raise StaleSchema(message)
-        # The `context` table is held to this build's shape the same way: a file
-        # whose live context still holds the old `turn_ids` column is refused
-        # before the DDL touches it.
-        context_columns = {
-            str(row["name"])
-            for row in connection.execute("PRAGMA table_info(context)")
-        }
-        if context_columns:
-            missing = sorted(_CONTEXT_COLUMNS - context_columns)
-            if missing:
-                message = (
-                    f"{self.path} predates this build's `context` columns (no "
-                    f"{', '.join(missing)}); there is no migration — delete the file and "
-                    f"start afresh"
-                )
-                if self.path not in _legacy_reported:
-                    _legacy_reported.add(self.path)
-                    logger.error("%s", message)
-                raise StaleSchema(message)
 
     def _refuse_legacy_file(self, connection: sqlite3.Connection) -> None:
         """Refuse a file that keeps the previous schema's `turns` table.
@@ -1343,25 +1303,26 @@ class TurnStore:
 
     # --- the live context -----------------------------------------------------
 
-    def context(self) -> StoredContext | None:
-        """The persisted live-context state — its kind and JSON state — or None.
+    def context(self) -> Any | None:
+        """The persisted live-context value (parsed JSON), or None if none was recorded.
 
         `None` for a conversation whose context has never been recorded: the
-        honest answer for a fresh file, and the difference from an empty state
-        the reader must keep (`read_context`).
+        honest answer for a fresh file, and the difference from an empty value
+        the reader must keep (`read_context`).  The value's shape is the
+        writing kind's; the store never inspects it.
         """
         with self._connect() as connection:
             return read_context(connection)
 
-    def set_context(self, kind: str, state: Any) -> StoredContext:
-        """Replace the live-context state; answers with what was written.
+    def set_context(self, value: Any) -> Any:
+        """Replace the live-context value; answers with what was written.
 
-        The caller is the party that decided, and an empty state is one of the
+        The caller is the party that decided, and any JSON value is one of the
         things it may decide — see `write_context` for why this store does not
         refuse one.
         """
         with self._connect() as connection:
-            return write_context(connection, kind, state)
+            return write_context(connection, value)
 
     def fetch_turns(
         self, turn_ids: Sequence[int]
@@ -2071,59 +2032,44 @@ def _write_vectors(
 # --- the live context ---------------------------------------------------------
 
 
-def read_context(connection: sqlite3.Connection) -> StoredContext | None:
-    """The persisted live-context state, or `None` when none has been recorded.
+def read_context(connection: sqlite3.Connection) -> Any | None:
+    """The persisted live-context value, or `None` when none has been recorded.
 
-    **A damaged state is refused rather than read as absent.**  `None` means
-    "this conversation's context has not been recorded" — the honest answer for
-    a fresh file — and a damaged `state` read as absent would be
-    indistinguishable from it.  The difference is not academic: `append_context`
-    reads this state and advances it, so a damaged state read as absent becomes
-    a **one-turn context** on the next save, permanently and without a word.
+    **Policy-transparent.**  The column holds one JSON value; the kind that
+    wrote it owns its shape and its codec, and this module only refuses what
+    does not parse as JSON.  A damaged value is refused rather than read as
+    absent: `None` means "this conversation's context has not been recorded",
+    and the append path would turn a damaged value read as `None` into a
+    one-entry context on the next save, permanently and without a word.
     `_structural` is the refusal, and SDD Appendix C is the rule it follows.
-    The state's *shape* is the kind's to validate (the codec); this module
-    refuses only what is not JSON and a missing kind.
     """
-    row = connection.execute("SELECT kind, state FROM context WHERE id = 1").fetchone()
+    row = connection.execute("SELECT turn_ids FROM context WHERE id = 1").fetchone()
     if row is None:
         return None
-    kind = row["kind"]
-    if not isinstance(kind, str) or not kind:
-        raise ValueError(
-            f"a stored value did not read as a policy kind: context.kind ({kind!r})"
-        )
-    parsed = _structural(row["state"], what="context.state")
-    return StoredContext(kind=kind, state=parsed)
+    return _structural(row["turn_ids"], what="context.turn_ids")
 
 
-def write_context(
-    connection: sqlite3.Connection, kind: str, state: Any
-) -> StoredContext:
-    """Replace the live-context state, and answer with what was written.
+def write_context(connection: sqlite3.Connection, value: Any) -> Any:
+    """Replace the live-context value, and answer with what was written.
 
-    **One operation, not four.**  The caller already holds the whole state it
+    **One operation, not four.**  The caller already holds the whole value it
     wants next (a rebuild has the selection, a save its append), so the
-    operation is "this is the state now"; the save's *append* is the one
+    operation is "this is the value now"; the save's *append* is the one
     exception, and it lives in `append_context` where the transaction is.
 
-    **An empty state is a legitimate state.**  A guard protecting a *partial*
-    selection from being mistaken for a deliberate one has nothing to protect
-    against here: the caller has already made the decision — "none of them" is
-    one of the things a live state can say — and a store that second-guessed
-    it would turn the one explicit clear into an error.
-
-    The state is stored as JSON and is opaque to this module: the kind that
-    wrote it owns the codec that reads it.
+    **Any JSON value is legitimate.**  A guard protecting a *partial* selection
+    from being mistaken for a deliberate one has nothing to protect against
+    here: the caller has already made the decision, and a store that
+    second-guessed it would turn an explicit clear into an error.  The store
+    never reads the value's shape.
     """
-    if not isinstance(kind, str) or not kind:
-        raise ValueError(f"a live context needs a policy kind, not {kind!r}")
-    payload = json.dumps(state, ensure_ascii=False)
+    payload = json.dumps(value, ensure_ascii=False)
     connection.execute(
-        "INSERT INTO context (id, kind, state) VALUES (1, ?, ?)"
-        " ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, state = excluded.state",
-        (kind, payload),
+        "INSERT INTO context (id, turn_ids) VALUES (1, ?)"
+        " ON CONFLICT(id) DO UPDATE SET turn_ids = excluded.turn_ids",
+        (payload,),
     )
-    return StoredContext(kind=kind, state=json.loads(payload))
+    return json.loads(payload)
 
 
 def append_context(
@@ -2131,32 +2077,18 @@ def append_context(
     live: LiveAppend,
     turn_id: int,
     messages: list[dict[str, Any]],
-) -> StoredContext:
-    """Advance the live-context state on a save, read inside the write.
+) -> Any:
+    """Advance the live-context value on a save, read inside the write.
 
     Read-modify-write inside the caller's transaction rather than by the caller,
     because the two halves have to be one statement's worth of atomic: a caller
-    that read the state, and then wrote it back, would lose whatever a second
+    that read the value, and then wrote it back, would lose whatever a second
     writer appended in between — and the second writer is the ordinary case, not
     a race, since a queued turn's save can land while the next turn is being
     built.
-
-    The state is the kind's: `live.extend` decodes the stored payload (`None`
-    for a conversation with no row yet) and answers the new payload.  A stored
-    state written by another kind is refused here too — a conversation cannot
-    silently move from one kind's state to another's.
     """
-    stored = read_context(connection)
-    if stored is not None and stored.kind != live.kind:
-        raise ValueError(
-            f"the live context was written by policy kind {stored.kind!r} and "
-            f"this conversation runs {live.kind!r}; switch context.yaml back to "
-            f"{stored.kind!r}, or delete the turn store and start afresh"
-        )
-    state = live.extend(
-        None if stored is None else stored.state, int(turn_id), messages
-    )
-    return write_context(connection, live.kind, state)
+    value = live.extend(read_context(connection), int(turn_id), messages)
+    return write_context(connection, value)
 
 
 def _row_to_record(row: sqlite3.Row) -> TurnRecord:

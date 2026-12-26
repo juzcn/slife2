@@ -1239,9 +1239,9 @@ with an `AgentContext` (state, messages, identity, model, window, the turn
 runtime as transport), `TurnRuntime` is the transport (`context_tool`,
 `helper_reply`), and `slife2.lab.replay` asks it to replay an event. The live
 state is one runtime-owned object on `Loop`/`TaskTurn` (`live_state`), never a
-field shared code reads: the kind's codec encodes it, and `context` stores it
-as `(kind, state)` (§8.1). A restore or a save under another kind is refused
-with the switch-back/delete remedy.
+field shared code reads: the kind's codec encodes it (stamping its kind in the
+payload), and the store keeps that opaque JSON (§8.1). A restore or a save under
+another kind is refused with the switch-back remedy.
 
 The automatic path is a forced `_context_rebuild` call under §5.3's contract.
 Its input is the conversation's **text only** — footnotes kept, tool calls,
@@ -2056,18 +2056,24 @@ There is no migration layer. A new file gets the tables; a file this build
 cannot read is refused, not upgraded in place, because an upgrade path is a
 permanent second way to build the tables. A file whose `turn` table lacks a
 column this build declares is refused at open, with the file and the column
-named. A file that still holds the previous schema's `turns` table, or whose
-`context` table still holds the old `turn_ids` column, is refused the same way,
-before any DDL. A file this build refuses fails the call that uses it, and only
-that call; starting the plugin touches no store.
+named. A file that still holds the previous schema's `turns` table is refused
+the same way, before any DDL. A file this build refuses fails the call that
+uses it, and only that call; starting the plugin touches no store. The `context`
+table's shape did not change with the kind stamp, so a file predating it is not
+refused.
 
-The live context is one `context(kind, state)` row, written in the same
-transaction as the turn that changed it: `kind` names the `messages.live_context`
-kind whose codec reads `state`, and `state` is that kind's opaque JSON (the dual
-kind's `{"turn_ids": [...]}` in the chosen order; `message_granularity`'s
-`{"kept": [...]}`). The store keeps the state opaque; a save advances it through
-the kind's `on_turn_saved` (`LiveAppend`), and a restore or save under another
-kind is refused with the switch-back/delete remedy. A turn can point outside
+The live context is one `context` row, written in the same transaction as the
+turn that changed it. The schema is unchanged and **the store is
+policy-transparent**: `context.turn_ids` holds one opaque JSON value that this
+module only parses and writes, never reads the shape of. The
+`messages.live_context` kind whose state it is owns the codec: it stamps its
+kind beside its state (`{"kind": ..., "state": ...}`; the dual kind's state is
+`{"turn_ids": [...]}` in the chosen order, `message_granularity`'s
+`{"kept": [...]}`), so a payload written by another kind is refused with the
+remedy. A pre-stamp bare JSON list of turn ids is read by the dual kind's codec
+as its own state, validated and normalised as it always was, so an existing
+file opens with no migration and nothing is deleted. A save advances the value
+through the kind's `on_turn_saved` (`LiveAppend`). A turn can point outside
 itself: a tool output too large for the conversation is stored whole in the
 cabinet, and the turn keeps a marked window of it, so the row still holds
 exactly what the model saw and the whole is reachable by the tool call id. **A

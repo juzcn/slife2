@@ -167,29 +167,58 @@ class MessageGranularityRuntime:
         return MGState(kept=kept)
 
     def encode_state(self, state: MGState) -> dict[str, Any]:
-        """The persisted payload: `{"kept": [...]}` in the chosen order."""
-        return {"kept": [str(mid) for mid in state.kept]}
+        """The persisted payload: the kind stamp around `{"kept": [...]}`.
+
+        The store is policy-transparent, so the payload carries the writing kind
+        beside its state; the order of `kept` is the content.
+        """
+        return {
+            "kind": "message_granularity",
+            "state": {"kept": [str(mid) for mid in state.kept]},
+        }
 
     def decode_state(self, payload: Any) -> MGState:
-        """The live state a stored payload describes; a damaged one is a ValueError."""
+        """The live state a stored payload describes.
+
+        Accepts the kind-stamped envelope `{"kind": "message_granularity",
+        "state": {"kept": [...]}}` and the bare state object `{"kept": [...]}`
+        (a direct RPC caller's state).  A payload stamped for another kind is
+        refused with the remedy; anything else is damage.
+        """
         if payload is None:
             return MGState()
-        if not isinstance(payload, Mapping):
+        if isinstance(payload, Mapping) and (
+            "kind" in payload or "state" in payload
+        ):
+            if set(payload) != {"kind", "state"}:
+                raise ValueError(
+                    f"a stored live state envelope holds kind and state, not "
+                    f"{sorted(str(key) for key in payload)}"
+                )
+            kind = payload.get("kind")
+            if not isinstance(kind, str) or not kind:
+                raise ValueError(
+                    f"a stored live state envelope needs a policy kind, not {kind!r}"
+                )
+            if kind != self.policy.kind:
+                raise ValueError(
+                    f"this conversation's live context was written by policy "
+                    f"kind {kind!r} and this conversation runs "
+                    f"{self.policy.kind!r}; switch context.yaml back to "
+                    f"{kind!r}, or delete its turn store (agents/**/turns.db) "
+                    f"and restart"
+                )
+            payload = payload.get("state")
+        if not isinstance(payload, Mapping) or set(payload) != {"kept"}:
             raise ValueError(
                 f"a stored live state is one object holding kept, not {payload!r}"
-            )
-        extra = set(payload) - {"kept"}
-        if extra:
-            names = ", ".join(sorted(str(name) for name in extra))
-            raise ValueError(
-                f"a stored live state holds only kept, and also held {names}"
             )
         raw = payload.get("kept")
         if not isinstance(raw, list) or any(
             not isinstance(mid, str) or not _saved_address(mid) for mid in raw
         ):
             raise ValueError(
-                f"a stored value did not read as message ids: context.state kept "
+                f"a stored value did not read as message ids: live state kept "
                 f"({raw!r})"
             )
         return MGState(kept=normalise_mids(raw))
@@ -550,7 +579,10 @@ class MessageGranularityRuntime:
         """The `restore` RPC's answer: the kept messages replayed from their rows."""
         if stored is None:
             return self._empty_restore(messages)
-        state = self.decode_state(stored.state)
+        try:
+            state = self.decode_state(stored)
+        except ValueError as exc:
+            raise _tool_error(str(exc)) from None
         if not state.kept:
             return self._empty_restore(messages)
         turn_ids = self.state_turns(state)
@@ -613,7 +645,16 @@ class MessageGranularityRuntime:
         settings = self.policy.settings
         store = services.store
         usage_text, _pct = context_usage(services.context_tokens, services.prompt_window)
-        in_state = self.decode_state(state)
+        try:
+            in_state = self.decode_state(state)
+        except ValueError as exc:
+            raise _tool_error(str(exc)) from None
+        stored = await off_loop(store.context)
+        if stored is not None:
+            try:
+                self.decode_state(stored)
+            except ValueError as exc:
+                raise _tool_error(str(exc)) from None
         rows = rows_from_wire(messages, carried=carried)
         in_hand_turns = _turns_of(rows)
         outside = max(await off_loop(store.count) - len(in_hand_turns), 0)
@@ -734,9 +775,7 @@ class MessageGranularityRuntime:
         changed = list(final_ids) != list(in_state.kept)
         new_state = MGState(kept=list(final_ids))
         if publish:
-            await off_loop(
-                store.set_context, self.policy.kind, self.encode_state(new_state)
-            )
+            await off_loop(store.set_context, self.encode_state(new_state))
         recalled_set = {row.id for row in recalled_rows}
         in_hand_set = {row.id for row in rows}
         final_set = set(final_ids)
@@ -1025,6 +1064,10 @@ class MessageGranularityRuntime:
         The dropped ids are the new hidden ids; nothing is persisted.
         """
         settings = self.policy.settings
+        try:
+            self.decode_state(state)
+        except ValueError as exc:
+            raise _tool_error(str(exc)) from None
         hidden_set = set(hidden)
         rows = [
             row

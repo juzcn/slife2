@@ -341,7 +341,7 @@ async def test_rebuild_carries_the_running_turn_and_reports_the_decision() -> No
         "agent": "jack",
         "subagent": "",
         "messages": [message.to_wire() for message in messages],
-        "state": {"turn_ids": [7, 8]},
+        "state": {"kind": "dual_granularity", "state": {"turn_ids": [7, 8]}},
         "model": REF.reference,
         "carried": 1,
         "publish": True,

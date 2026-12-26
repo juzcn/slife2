@@ -171,20 +171,22 @@ async def test_a_saved_turn_joins_the_message_keep_list_and_restores() -> None:
         ids = await _seed(client, "jack", ("first", "one"), ("second", "two"))
         store = TurnStore(agent_dir("jack") / "turns.db")
         stored = store.context()
-        assert stored is not None and stored.kind == "message_granularity"
-        assert stored.state == {
-            "kept": [
-                f"{ids[0]}.0",
-                f"{ids[0]}.1",
-                f"{ids[1]}.0",
-                f"{ids[1]}.1",
-            ]
+        assert stored == {
+            "kind": "message_granularity",
+            "state": {
+                "kept": [
+                    f"{ids[0]}.0",
+                    f"{ids[0]}.1",
+                    f"{ids[1]}.0",
+                    f"{ids[1]}.1",
+                ]
+            },
         }
         answer = await client.call_tool(
             "restore", {"agent": "jack", "messages": [SYSTEM]}
         )
     data = answer.data
-    assert data["state"] == stored.state
+    assert data["state"] == stored
     user_texts = [m["content"] for m in data["messages"] if m["role"] == "user"]
     assert user_texts[0].startswith("first") and "[TURN:" in user_texts[0]
     assert [m["_mid"] for m in data["messages"][1:]] == [
@@ -203,7 +205,7 @@ async def test_a_restore_under_another_kind_is_refused_with_the_remedy() -> None
         await _seed(client, "jack", ("one", "1"))
     store = TurnStore(agent_dir("jack") / "turns.db")
     assert store.context() is not None
-    store.set_context("dual_granularity", {"turn_ids": [1]})
+    store.set_context({"kind": "dual_granularity", "state": {"turn_ids": [1]}})
 
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
         with pytest.raises(Exception, match="message_granularity"):
@@ -217,7 +219,7 @@ async def test_a_remember_under_another_kind_is_refused() -> None:
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("one", "1"))
     store = TurnStore(agent_dir("jack") / "turns.db")
-    store.set_context("dual_granularity", {"turn_ids": [1]})
+    store.set_context({"kind": "dual_granularity", "state": {"turn_ids": [1]}})
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
         with pytest.raises(Exception, match="message_granularity"):
             await client.call_tool(
@@ -253,7 +255,7 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
             },
         )
     data = answer.data
-    assert data["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"]
+    assert data["state"]["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"]
     assert data["changed"] is True
     roles = [(m["role"], m.get("_mid")) for m in data["messages"]]
     assert roles == [
@@ -267,7 +269,10 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
     assert texts[1] == "now", "the carried running opening survives"
     # Published: the restart replays the same keep-list.
     stored = TurnStore(agent_dir("jack") / "turns.db").context()
-    assert stored.state == {"kept": [f"{ids[1]}.0", f"{ids[1]}.1"]}
+    assert stored == {
+        "kind": "message_granularity",
+        "state": {"kept": [f"{ids[1]}.0", f"{ids[1]}.1"]},
+    }
     # The decision read the document, not the conversation array.
     document = ask.asked[0][-1]["content"]
     assert document.startswith("FIXED SYSTEM PROMPT")
@@ -300,7 +305,7 @@ async def test_an_unknown_keep_id_is_dropped_and_closure_keeps_the_opening() -> 
                 "prompt_window": 4000,
             },
         )
-    assert answer.data["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"], (
+    assert answer.data["state"]["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"], (
         "turn 2's opening is kept with its kept answer; the unknown id is ignored"
     )
 
@@ -329,7 +334,7 @@ async def test_an_unreadable_keep_list_keeps_the_in_hand_rows() -> None:
             },
         )
     data = answer.data
-    assert data["state"]["kept"] == [f"{ids[0]}.0", f"{ids[0]}.1"]
+    assert data["state"]["state"]["kept"] == [f"{ids[0]}.0", f"{ids[0]}.1"]
     assert data["changed"] is False
     assert "named no message" in data["decision"]
 
@@ -374,7 +379,7 @@ async def test_recall_adds_turns_and_the_screen_keeps_messages() -> None:
             },
         )
     data = answer.data
-    assert data["state"]["kept"] == [
+    assert data["state"]["state"]["kept"] == [
         f"{ids[0]}.0",
         f"{ids[0]}.1",
         f"{ids[2]}.0",
@@ -420,7 +425,7 @@ async def test_over_budget_whole_turns_are_trimmed_earliest_first() -> None:
         )
     data = answer.data
     assert data["trimmed"] >= 1
-    assert data["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"], (
+    assert data["state"]["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"], (
         "the earliest whole turn went first"
     )
     assert data["changed"] is True
@@ -463,7 +468,7 @@ async def test_pages_union_their_keeps_across_the_in_hand_turns() -> None:
             },
         )
     assert len(ask.asked) >= 2, "the rows were paged"
-    assert answer.data["state"]["kept"] == [
+    assert answer.data["state"]["state"]["kept"] == [
         f"{ids[0]}.0",
         f"{ids[0]}.1",
         f"{ids[1]}.0",

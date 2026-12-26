@@ -317,31 +317,35 @@ async def test_a_summary_update_takes_the_write_lock_before_it_reads(
 
 
 @pytest.mark.asyncio
-async def test_the_live_context_is_kind_stamped_and_round_trips(tmp_path) -> None:
-    """The stored state is `(kind, JSON state)`; the store keeps it opaque."""
+async def test_the_live_context_is_opaque_json_that_round_trips(tmp_path) -> None:
+    """The store keeps the value and never reads its shape — any JSON value."""
     store = TurnStore(tmp_path / "jack.turn.db")
     assert store.context() is None, "a fresh file has no live context recorded"
-    stored = store.set_context("dual_granularity", {"turn_ids": [3, 1]})
-    assert (stored.kind, stored.state) == ("dual_granularity", {"turn_ids": [3, 1]})
-    assert store.context() == stored
-    assert store.context().state["turn_ids"] == [3, 1], "the order is kept"
+    for value in (
+        {"kind": "any_kind", "state": {"anything": [1, 2]}},
+        [3, 1],
+        [],
+        {"nested": {"a": True}},
+    ):
+        assert store.set_context(value) == value
+        assert store.context() == value
 
 
 @pytest.mark.asyncio
 async def test_a_saved_turn_advances_the_live_state_in_the_save(tmp_path) -> None:
-    """The on-save hook runs inside the save's transaction with the turn id."""
+    """The on-save hook runs inside the save's transaction with the stored value."""
     path = tmp_path / "jack.turn.db"
     store = TurnStore(path)
     seen: list[tuple[object, int, list[dict]]] = []
 
     def extend(payload, turn_id, messages):
         seen.append((payload, turn_id, messages))
-        base = list((payload or {}).get("turn_ids", []))
-        return {"turn_ids": [*base, turn_id]}
+        base = list(payload or [])
+        return [*base, turn_id]
 
     from slife2.libs.store.db import LiveAppend
 
-    live = LiveAppend(kind="dual_granularity", extend=extend)
+    live = LiveAppend(extend=extend)
     first = await store.save_turn(
         messages=[{"role": "user", "content": "hi"}],
         embedder=EMBEDDER,
@@ -352,33 +356,40 @@ async def test_a_saved_turn_advances_the_live_state_in_the_save(tmp_path) -> Non
         embedder=EMBEDDER,
         live=live,
     )
-    assert store.context().kind == "dual_granularity"
-    assert store.context().state == {"turn_ids": [first, second]}
+    assert store.context() == [first, second]
     assert seen[0][0] is None, "a fresh conversation's first save builds the state"
-    assert seen[1][0] == {"turn_ids": [first]}, "the next save extends it"
+    assert seen[1][0] == [first], "the next save extends it"
     assert seen[0][1] == first
     assert seen[1][2] == [{"role": "user", "content": "again"}]
 
 
 @pytest.mark.asyncio
-async def test_a_save_under_another_kind_is_refused(tmp_path) -> None:
-    """A conversation cannot silently move from one kind's state to another's."""
+async def test_a_refused_live_append_rolls_the_save_back(tmp_path) -> None:
+    """The turn row, its index and the live value are one transaction.
+
+    An extend hook that refuses (a damaged state, a kind mismatch) stores
+    nothing: no turn row and the live value as it was.
+    """
     from slife2.libs.store.db import LiveAppend
 
     path = tmp_path / "jack.turn.db"
     store = TurnStore(path)
-    store.set_context("message_granularity", {"kept": ["1.0"]})
-    live = LiveAppend(kind="dual_granularity", extend=lambda _s, _t, _m: {"turn_ids": []})
-    with pytest.raises(ValueError, match="message_granularity") as raised:
+    await store.save_turn(
+        messages=[{"role": "user", "content": "hi"}], embedder=EMBEDDER
+    )
+    store.set_context({"kept": "as it was"})
+
+    def refuse(payload, turn_id, messages):
+        raise ValueError("the live context was written by another kind")
+
+    with pytest.raises(ValueError, match="another kind"):
         await store.save_turn(
-            messages=[{"role": "user", "content": "hi"}],
+            messages=[{"role": "user", "content": "again"}],
             embedder=EMBEDDER,
-            live=live,
+            live=LiveAppend(extend=refuse),
         )
-    assert "dual_granularity" in str(raised.value)
-    assert "delete the turn store" in str(raised.value)
-    assert store.context().kind == "message_granularity", "nothing was written"
-    assert store.count() == 0, "the refused save stored no turn"
+    assert store.context() == {"kept": "as it was"}
+    assert store.count() == 1, "the refused save stored no turn"
 
 
 @pytest.mark.asyncio
@@ -391,87 +402,38 @@ async def test_a_save_without_a_live_hook_leaves_the_context_untouched(tmp_path)
     assert store.context() is None
 
 
-def test_a_file_with_the_old_context_table_is_refused(tmp_path) -> None:
-    """A `context(turn_ids)` file predates the kind-stamped state: no migration."""
-    path = tmp_path / "jack.turn.db"
-    with sqlite3.connect(path) as connection:
-        connection.execute(
-            "CREATE TABLE context (id INTEGER PRIMARY KEY CHECK (id = 1),"
-            " turn_ids TEXT NOT NULL DEFAULT '[]')"
-        )
-    with pytest.raises(StaleSchema, match="context"):
-        TurnStore(path)
+def test_a_legacy_turn_ids_row_reads_back_as_the_stored_json(tmp_path) -> None:
+    """The schema is unchanged: an old bare `turn_ids` list is read as JSON.
 
-
-def test_a_damaged_context_state_is_refused_not_read_as_absent(tmp_path) -> None:
-    """A state that is not JSON is damage, not an unrecorded context."""
+    The store is policy-transparent — it returns the bare list as it was
+    written; the kind's codec is what reads it as that kind's state, so an
+    existing file opens with no migration and nothing is deleted.
+    """
     path = tmp_path / "jack.turn.db"
     store = TurnStore(path)
     with sqlite3.connect(path) as connection:
-        connection.execute(
-            "INSERT INTO context (id, kind, state) VALUES (1, 'dual_granularity', 'not json')"
-        )
-    with pytest.raises(ValueError, match="context.state"):
+        connection.execute("INSERT INTO context (id, turn_ids) VALUES (1, '[1, 2]')")
+    assert store.context() == [1, 2]
+
+    store.set_context({"kind": "dual_granularity", "state": {"turn_ids": [2]}})
+    with sqlite3.connect(path) as connection:
+        raw = connection.execute(
+            "SELECT turn_ids FROM context WHERE id = 1"
+        ).fetchone()[0]
+    assert json.loads(raw) == {
+        "kind": "dual_granularity",
+        "state": {"turn_ids": [2]},
+    }, "the same column now holds the kind-stamped value the codec wrote"
+
+
+def test_a_damaged_context_value_is_refused_not_read_as_absent(tmp_path) -> None:
+    """A value that is not JSON is damage, not an unrecorded context."""
+    path = tmp_path / "jack.turn.db"
+    store = TurnStore(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("INSERT INTO context (id, turn_ids) VALUES (1, 'not json')")
+    with pytest.raises(ValueError, match="context.turn_ids"):
         store.context()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "damaged",
-    [
-        # `bool` is an `int`, so this coerces to turn 1.
-        "[true]",
-        # A mapping iterates its keys, so this coerces to turn 5.
-        '{"5": true}',
-        # A float truncates to a plausible id.
-        "[1.5]",
-        # A numeric string is not what this column's writer writes.
-        '["7"]',
-    ],
-)
-async def test_a_damaged_live_state_is_refused_rather_than_coerced(
-    tmp_path, damaged
-) -> None:
-    """A parsed value is not yet a list of turn ids.
-
-    `normalise_ids` coerces whatever it is handed, and the coercions that
-    produce a *plausible* id are the dangerous ones: `[true]` becomes `[1]` and
-    `{"5": true}` becomes `[5]`, so a damaged list silently adds a turn nobody
-    named to the live conversation — and the next save writes it back, making
-    the wrong id permanent.  The kind's codec refuses anything that is not a
-    list of whole ints.
-    """
-    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-    from slife2.libs.live_context.registry import kind_runtime
-
-    path = tmp_path / "jack.turn.db"
-    store = TurnStore(path)
-    store.set_context("dual_granularity", {"turn_ids": json.loads(damaged)})
-
-    with pytest.raises(ValueError, match="turn ids"):
-        kind_runtime(DUAL_GRANULARITY).decode_state(store.context().state)
-
-
-@pytest.mark.asyncio
-async def test_a_live_context_id_no_row_can_have_is_dropped(tmp_path) -> None:
-    """An integer past SQLite's range is not a turn id, and it used to raise.
-
-    No row can hold the id, so it is the registered drop-and-count case — and
-    dropping it in the decoder keeps the next save from writing it back.
-    """
-    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-    from slife2.libs.live_context.registry import kind_runtime
-
-    path = tmp_path / "jack.turn.db"
-    store = TurnStore(path)
-    await _turn(store, "the question", "the answer", at=now())
-    store.set_context(
-        "dual_granularity", {"turn_ids": [1, 9223372036854775808]}
-    )
-
-    runtime = kind_runtime(DUAL_GRANULARITY)
-    assert runtime.decode_state(store.context().state).turn_ids == [1]
-    assert [record.turn_id for record in store.turns_by_ids([1])] == [1]
 
 
 @pytest.mark.asyncio

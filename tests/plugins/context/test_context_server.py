@@ -233,15 +233,14 @@ async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list
 
 
 def _context_turns(store: TurnStore) -> list[int]:
-    """The dual live context's stored turn ids (the store holds opaque state)."""
-    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    """The dual live context's stored turn ids (the store holds opaque JSON)."""
     from slife2.libs.live_context.registry import kind_runtime
 
     stored = store.context()
     if stored is None:
         return []
     runtime = kind_runtime(DUAL_GRANULARITY)
-    return runtime.decode_state(stored.state).turn_ids  # type: ignore[attr-defined]
+    return runtime.decode_state(stored).turn_ids  # type: ignore[attr-defined]
 
 
 def _set_context_turns(store: TurnStore, turn_ids: list[int]) -> None:
@@ -251,7 +250,6 @@ def _set_context_turns(store: TurnStore, turn_ids: list[int]) -> None:
 
     runtime = kind_runtime(DUAL_GRANULARITY)
     store.set_context(
-        "dual_granularity",
         runtime.encode_state(DualLiveState(turn_ids=list(turn_ids))),  # type: ignore[arg-type]
     )
 
@@ -2368,7 +2366,7 @@ async def test_a_context_list_that_cannot_be_written_fails_the_rebuild(
     the tolerance it named — a busy or full disk raised out of `rebuild` anyway.
     """
 
-    def refuse(self, kind, state, **kwargs):
+    def refuse(self, value, **kwargs):
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(TurnStore, "set_context", refuse)

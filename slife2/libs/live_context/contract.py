@@ -559,11 +559,20 @@ class MessagesRuntime(Protocol):
         ...
 
     def encode_state(self, state: Any) -> Any:
-        """The persisted JSON payload of *state* — what `context.state` stores."""
+        """The persisted JSON payload of *state* — what `context.turn_ids` stores.
+
+        The store is policy-transparent and keeps the value opaque, so a kind
+        stamps its own kind inside the payload (with its state) and refuses a
+        payload stamped for another kind in `decode_state`.
+        """
         ...
 
     def decode_state(self, payload: Any) -> Any:
-        """The live state a persisted payload describes; a damaged one is a ValueError."""
+        """The live state a persisted payload describes; a damaged one is a ValueError.
+
+        A payload written by another kind is refused here with its remedy
+        (`ValueError`), never guessed at.
+        """
         ...
 
     def new_turn(self, state: Any) -> None:

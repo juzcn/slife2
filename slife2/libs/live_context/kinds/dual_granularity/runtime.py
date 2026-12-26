@@ -178,38 +178,77 @@ class DualRuntime:
         return DualLiveState(turn_ids=[int(turn_id) for turn_id in turn_ids])
 
     def encode_state(self, state: DualLiveState) -> dict[str, Any]:
-        """The persisted payload: `{"turn_ids": [...]}` in the chosen order."""
-        return {"turn_ids": [int(turn_id) for turn_id in state.turn_ids]}
+        """The persisted payload: the kind stamp around `{"turn_ids": [...]}`.
+
+        The store is policy-transparent, so the payload carries the writing
+        kind beside its state; the order of `turn_ids` is the content.
+        """
+        return {
+            "kind": "dual_granularity",
+            "state": {"turn_ids": [int(turn_id) for turn_id in state.turn_ids]},
+        }
 
     def decode_state(self, payload: Any) -> DualLiveState:
         """The live state a stored payload describes.
 
-        **A damaged state is refused rather than coerced.**  A parsed value that
-        is not `{"turn_ids": [whole ints]}` would otherwise silently add turns
-        nobody chose; `bool` is excluded (`true` would become turn 1), floats
-        truncate, and a mapping iterates its keys.  An integer past SQLite's
-        signed 64-bit range names no row that can exist: it is dropped and
-        counted, the registered answer for an unaddressable id.
+        Accepts the kind-stamped envelope `{"kind": "dual_granularity", "state":
+        {"turn_ids": [...]}}`, the bare state object `{"turn_ids": [...]}` (a
+        direct RPC caller's state), and a bare JSON list of turn ids — the
+        shape written before the kind stamp, read as this kind's state so an
+        existing store opens unchanged.  A payload stamped for another kind is
+        refused with the remedy.
+
+        **A damaged state is refused rather than coerced.**  A value that is
+        not whole ints would otherwise silently add turns nobody chose; `bool`
+        is excluded (`true` would become turn 1), floats truncate, and a
+        mapping iterates its keys.  An integer past SQLite's signed 64-bit
+        range names no row that can exist: it is dropped and counted, the
+        registered answer for an unaddressable id.
         """
         if payload is None:
             return DualLiveState()
-        if not isinstance(payload, Mapping):
+        if isinstance(payload, Mapping) and (
+            "kind" in payload or "state" in payload
+        ):
+            if set(payload) != {"kind", "state"}:
+                raise ValueError(
+                    f"a stored live state envelope holds kind and state, not "
+                    f"{sorted(str(key) for key in payload)}"
+                )
+            kind = payload.get("kind")
+            if not isinstance(kind, str) or not kind:
+                raise ValueError(
+                    f"a stored live state envelope needs a policy kind, not {kind!r}"
+                )
+            if kind != self.policy.kind:
+                raise ValueError(
+                    f"this conversation's live context was written by policy "
+                    f"kind {kind!r} and this conversation runs "
+                    f"{self.policy.kind!r}; switch context.yaml back to "
+                    f"{kind!r}, or delete its turn store (agents/**/turns.db) "
+                    f"and restart"
+                )
+            payload = payload.get("state")
+        if isinstance(payload, list):
+            raw: Any = payload
+        elif isinstance(payload, Mapping):
+            extra = set(payload) - {"turn_ids"}
+            if extra:
+                names = ", ".join(sorted(str(name) for name in extra))
+                raise ValueError(
+                    f"a stored live state holds only turn_ids, and also held {names}"
+                )
+            raw = payload.get("turn_ids")
+        else:
             raise ValueError(
                 f"a stored live state is one object holding turn_ids, not "
                 f"{payload!r}"
             )
-        extra = set(payload) - {"turn_ids"}
-        if extra:
-            names = ", ".join(sorted(str(name) for name in extra))
-            raise ValueError(
-                f"a stored live state holds only turn_ids, and also held {names}"
-            )
-        raw = payload.get("turn_ids")
         if not isinstance(raw, list) or any(
             isinstance(value, bool) or not isinstance(value, int) for value in raw
         ):
             raise ValueError(
-                f"a stored value did not read as turn ids: context.state turn_ids "
+                f"a stored value did not read as turn ids: live state turn_ids "
                 f"({raw!r})"
             )
         bindable = [value for value in raw if _row_id(value) is not None]
@@ -985,7 +1024,10 @@ class DualRuntime:
         """The `restore` RPC's answer: the stored list replayed verbatim."""
         if stored is None:
             return _empty_restore(messages)
-        turn_ids = self.decode_state(stored.state).turn_ids
+        try:
+            turn_ids = self.decode_state(stored).turn_ids
+        except ValueError as exc:
+            raise _tool_error(str(exc)) from None
         if not turn_ids:
             return _empty_restore(messages)
         rows, missing = await off_loop(_rows, services.store, turn_ids)
@@ -1197,7 +1239,16 @@ class DualRuntime:
         prompt_window = services.prompt_window
         context_tokens = services.context_tokens
         logger_now = services.logger
-        in_hand_ids = self.decode_state(state).turn_ids
+        try:
+            in_hand_ids = self.decode_state(state).turn_ids
+        except ValueError as exc:
+            raise _tool_error(str(exc)) from None
+        stored = await off_loop(store.context)
+        if stored is not None:
+            try:
+                self.decode_state(stored)
+            except ValueError as exc:
+                raise _tool_error(str(exc)) from None
         turn_ids = list(in_hand_ids)
 
         async def ask_model(
@@ -1590,7 +1641,6 @@ class DualRuntime:
             # disagreeing.
             await off_loop(
                 store.set_context,
-                policy.kind,
                 self.encode_state(DualLiveState(turn_ids=list(target))),
             )
         logger_now.info(
