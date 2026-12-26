@@ -1,8 +1,8 @@
 """The live view: what a turn's model is sent, and what it may drop.
 
-The projection is the whole mechanism: the list the loop advances, the turn's
-saved row and the store's `covered` are the record, and a compaction only ever
-changes the list a model call is handed.  These cases are about the three
+The projection is the whole mechanism: the list the loop advances and the
+turn's saved row are the record, and a compaction only ever changes the list a
+model call is handed.  These cases are about the three
 questions that decide it — where the turn opens, what is fixed, and whether a
 compaction already happened.
 """

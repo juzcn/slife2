@@ -431,11 +431,10 @@ class TaskTurn:
     #: media part is gated on these the same way `attach_image` is.
     accepts_documents: bool = False
     accepts_audio: bool = False
-    #: The turns `messages` is made of, and how many of them the prefix accounts
-    #: for.  The restored live-context list; a private `_context_rebuild`
-    #: replaces them, and the opening after `covered` is the carried tail.
+    #: The turns `messages` is made of: the restored live-context list.  A
+    #: private `_context_rebuild` replaces them and carries the turn running
+    #: (from its opening user message on) verbatim.
     turn_ids: list[int] = field(default_factory=list)
-    covered: int = 0
     #: Whether this task's one automatic `_context_rebuild` has been tried —
     #: set before the call, because a failed hub hop never reaches the body.
     rebuilt: bool = False
@@ -982,7 +981,6 @@ def build_server(
             prompt_window=settings.prompt_window,
             policy=current.messages_policy,
             turn_ids=restored.turn_ids,
-            covered=restored.covered,
             context_tokens=restored.context_tokens,
         )
 

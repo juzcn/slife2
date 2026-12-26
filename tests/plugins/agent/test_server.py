@@ -2376,17 +2376,17 @@ async def test_a_turn_that_follows_an_unrecorded_one_keeps_it_in_the_context(
     """**The turn after a failed one keeps it in the conversation, once.**
 
     A failed turn stays in the live list and its row is written; the rebuild
-    carries the turn running's own messages verbatim (`len(messages) - covered`),
-    so reading that count off the wrong end would re-append a list the log had
-    just rebuilt it into and silently drop the message the mechanism exists to
-    keep.
+    carries the turn running's own messages — from its opening user message on
+    — verbatim, so reading the carried count off the wrong end would re-append
+    a list the log had just rebuilt it into and silently drop the message the
+    mechanism exists to keep.
 
     **And the interrupted turn's write is settled at the next turn's start**
-    (`settle_record`), so `covered` and `turn_ids` stay in step: a turn that is
-    not claimed is unaddressable *and* recallable — the store holds its row and
-    a recall would render it from the row beside the live copy, so the same
-    exchange appears twice.  The recall below names the recorded turn and the
-    same conversation is asserted to come out of it once.
+    (`settle_record`), so the turn is claimed and `turn_ids` stays in step: a
+    turn that is not claimed is unaddressable *and* recallable — the store
+    holds its row and a recall would render it from the row beside the live
+    copy, so the same exchange appears twice.  The recall below names the
+    recorded turn and the same conversation is asserted to come out of it once.
 
     Asserted through the model, which is the only reader that matters: the third
     turn is sent the whole conversation, in order, once.

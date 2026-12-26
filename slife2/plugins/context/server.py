@@ -2067,8 +2067,8 @@ def build_server(
         # that the tail is at the end.**  Nothing here can check that: the ids
         # and the messages arrive as two shapes and are joined by neither.
         # `AgentCore.context_rebuild` passes a nonzero `carried` for the turn
-        # running, whose messages follow the backed prefix (`Loop.covered`
-        # equals its opening index), so the tail is always the end of the list.
+        # running — its messages from the opening user message on — so the
+        # tail is always the end of the list.
         # An agent task's own `context_rebuild` carries its opening the same
         # way with `publish=False`; it records nothing, but it still has a turn.
         if carried > 0:

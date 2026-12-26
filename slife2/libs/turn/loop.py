@@ -608,8 +608,8 @@ class AgentLoop:
             await self._retool()
             # **The projection is the model's, the list is the record's.**  A
             # turn that compacted hides messages here and nowhere else; the
-            # list the loop appends to, the turn's saved row and the store's
-            # `covered` are all the same list they were before.
+            # list the loop appends to and the turn's saved row are all the
+            # same list they were before.
             stream = self._backend.stream(
                 messages if self._present is None else self._present(messages),
                 self._tools.specs,

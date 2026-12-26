@@ -373,10 +373,9 @@ class Recorder:
         claimed id**, and it is here — at the start of the next turn, inside
         the lock — because the record of an interrupted turn is detached
         (`AgentCore.send_message`'s handler says why), so its id is only
-        knowable once somebody can wait for that write.  Only the back half of
-        that turn is unsettled: everything it owned follows the backed prefix
-        (`covered`), so claiming the id addresses it before restore, rebuild or
-        the model read the list.
+        knowable once somebody can wait for that write.  The interrupted
+        turn's messages are the tail its opening began, so claiming the id
+        addresses them before restore, rebuild or the model read the list.
 
         Nothing appends to `messages` between the turn and this.  **A refused
         write is a hard failure**: the turn was not recorded, so its messages
@@ -411,7 +410,6 @@ class Recorder:
             self.roll_back(loop, pending.outcome)
             return
         self.address_turn(loop, pending.outcome, pending.item, turn_id)
-        loop.covered = len(loop.messages)
 
     def address_turn(
         self, loop: Loop, outcome: Outcome, item: Pending, turn_id: int

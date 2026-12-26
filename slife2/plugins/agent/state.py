@@ -246,8 +246,9 @@ class Loop:
     injected: list[Pending] = field(default_factory=list)
     #: The live ids this turn's compaction has hidden from its own later model
     #: calls.  **Turn-scoped, and never part of the record**: the loop's list,
-    #: the saved row and the store's `covered` are the full conversation; this
-    #: is only the projection the model runs on, rendered by the selected
+    #: the saved row and the store's live-context list are the full
+    #: conversation; this is only the projection the model runs on, rendered by
+    #: the selected
     #: policy (`slife2.libs.turn.compact`).
     #: Ids rather than message objects, so hiding one does not renumber the rest
     #: and a rebuilt list addresses the same messages.  Cleared when a turn
@@ -286,23 +287,6 @@ class Loop:
     #: answers with its replacement, and the two must be the same list or a
     #: keep-list would name turns the messages do not have.
     turn_ids: list[int] = field(default_factory=list)
-    #: How many of `messages` those ids account for — the system prompt, then
-    #: each turn in the list, in order.  What follows is the **carried tail**:
-    #: the turn running's own messages (its opening and anything appended so
-    #: far), which no turn in `turn_ids` covers yet and a rebuild takes back
-    #: verbatim rather than reconstructing.
-    #:
-    #: **The ids have to describe a *prefix*.**  `_context_rebuild`'s body hands
-    #: `len(messages) - covered` to the store as "how many messages at the end
-    #: no turn accounts for", and the store re-appends `messages[-carried:]`.
-    #: While a turn runs `covered` equals `turn_opening` (both set at the turn's
-    #: start and moved together by a rebuild's prefix replacement), so the tail
-    #: is exactly that turn's own messages.  A turn claims its id at its end
-    #: (`covered = len(messages)`); an interrupted turn's write is pending in
-    #: `record_pending` and settled at the next turn's start before anything
-    #: reads `turn_ids` or `covered`.  **A write that is refused is a hard
-    #: failure**: the turn's messages are rolled back to this prefix.
-    covered: int = 0
     #: The write of a turn whose caller could not wait for it, kept until the
     #: turn that follows can take up the id it answered with — see
     #: `Recorder.settle_record`.
@@ -403,10 +387,13 @@ class Loop:
     kept_images: dict[str, str] = field(default_factory=dict)
 
     #: The index in `messages` where this turn's opening sits.  **The record's
-    #: slice, and the prefix rule's boundary**, and the reason it is a field
-    #: rather than the local it used to be: `_context_rebuild` can replace the
-    #: historical prefix under a running turn, which moves the opening.  The
-    #: tool body updates this; `run_turn_into` slices the record from it.
+    #: slice, and the boundary between the backed turns and the carried tail**:
+    #: the opening user message and everything after it are the running turn's
+    #: own messages — one message at the first boundary, more as the turn
+    #: appends — which `_context_rebuild` carries verbatim.  A field rather than
+    #: a local because `_context_rebuild` can replace the historical prefix
+    #: under a running turn, which moves the opening; the tool body updates
+    #: this, and `run_turn_into` slices the record from it.
     turn_opening: int = 0
     #: Whether this turn's automatic `_context_rebuild` has been tried.  It is
     #: set at the first boundary *before* the harness's call, because a hub hop

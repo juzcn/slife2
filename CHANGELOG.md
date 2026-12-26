@@ -87,6 +87,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   thinking is not annotated and it is not a drop candidate. A historical turn
   is dropped whole by `_context_rebuild`; compaction trims only the middle of a
   turn.
+- The carried tail is one rule for both rebuild triggers: the running turn's
+  messages from its opening user message on (`compact.opening`). The harness's
+  automatic `_context_rebuild` right after a user message carries that one
+  message; the agent's own mid-turn call carries the opening and everything
+  appended since — only the message count differs, not the handling. `covered`
+  as a stored loop/restore/view field is removed; the rebuilt list's `covered`
+  (the opening's index in it) is the only count and drives `turn_opening`.
 
 ### Removed
 

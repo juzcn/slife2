@@ -921,9 +921,6 @@ class AgentCore:
             messages=messages,
             lock=asyncio.Lock(),
             last_used=time.monotonic(),
-            # The head is what an empty list covers, so a conversation that
-            # restores nothing carries nothing either.
-            covered=len(messages),
         )
         logger.debug(
             "started %s on %s",
@@ -975,7 +972,6 @@ class AgentCore:
         )
         loop.messages = restored.messages
         loop.turn_ids = restored.turn_ids
-        loop.covered = restored.covered
         # **The status bar's figure, taken from the turn it restored.**  A window
         # that has only restored has run no turn of its own, so `context_tokens`
         # would otherwise be 0 while the bar (which reads the same column,
@@ -1074,8 +1070,8 @@ class AgentCore:
         below therefore sits in a `finally` of its own, so it runs even as that
         cancellation unwinds past it; otherwise the caller's handler would find
         an empty `outcome.messages`, record nothing, and re-raise — a completed
-        turn with no row, and the loop's `covered`/`turn_ids` out of step with a
-        list the model is still sent.  The `finally` comments say the rest.
+        turn with no row, and the loop's `turn_ids` out of step with a list the
+        model is still sent.  The `finally` comments say the rest.
         """
 
         #: The loop opened for this turn, or None until it is.  Declared here
@@ -1587,7 +1583,7 @@ class AgentCore:
                         loop.messages[0] = refreshed[0]
                     else:
                         loop.messages.insert(0, refreshed[0])
-                        loop.covered += 1
+                        loop.turn_opening += 1
         try:
             # **The loop is opened inside the turn's own `try`.**  It is the
             # turn's first step and it asks the hub for the tool list
@@ -2016,7 +2012,7 @@ class AgentCore:
                 # sees `None` and this message runs its own turn instead of
                 # being handed an answer the conversation no longer holds.  It
                 # also has to precede the restore and rebuild, which read
-                # `turn_ids` and `covered` (`Recorder.settle_record`).
+                # `turn_ids` (`Recorder.settle_record`).
                 await self.recorder.settle_record(loop)
                 # **The turn that just released the lock may have taken this
                 # message with it**, folding it in at one of its iteration
@@ -2064,12 +2060,12 @@ class AgentCore:
                 # that died before it could be.
                 tap: Tap | None = None
                 # **The opening's index, set before anything in the turn can
-                # fail.**  `covered` is the list length a backed prefix ends
-                # at, so before a turn starts the two are the same number; a
-                # turn that dies before `run_turn_into` (a restore that cannot
-                # be made) still claims its opening message against this
-                # boundary.  A successful restore replaces the list and
-                # resets `covered`, so the index is taken again below.
+                # fail.**  Before a turn starts every message is backed, so the
+                # backed prefix ends at the list length; a turn that dies
+                # before `run_turn_into` (a restore that cannot be made) still
+                # claims its opening message against this boundary.  A
+                # successful restore replaces the list, so the index is taken
+                # again below.
                 loop.turn_opening = len(loop.messages)
                 try:
                     # **Inside the lock, and here rather than when the loop is
@@ -2176,10 +2172,9 @@ class AgentCore:
                     # before its announcement has no tap to tell.
                     if tap is not None:
                         tap.writing = written
-                    # **The id is claimed to the end of the list.**  `covered`
-                    # was the list length when the turn opened and moved with a
-                    # rebuild's prefix replacement, so the messages after it are
-                    # exactly this turn's own; claiming advances it to the end.
+                    # **The id covers the turn's own messages**: those after
+                    # `turn_opening`, which started at the list end and moved
+                    # with a rebuild's prefix replacement.
                     if isinstance(exc, Exception):
                         # **A failure waits for its own row.**  A store or
                         # cabinet refusal is a hard failure: the turn is
@@ -2206,7 +2201,6 @@ class AgentCore:
                                 self.watching.drop_if(key, tap)
                         else:
                             if turn_id is not None:
-                                loop.covered = len(loop.messages)
                                 self.recorder.address_turn(loop, outcome, item, turn_id)
                     else:
                         # **An interruption is claimed once its row lands.**
@@ -2258,16 +2252,11 @@ class AgentCore:
                         raise
                     # The store has this turn now, and `record_into` has put its
                     # id on the tap — where a watcher's snapshot decision reads
-                    # it.  The local `turn_id` is what `covered` and
-                    # `address_turn` below are built from.  **The id covers
-                    # exactly what follows the backed prefix**: `covered` was
-                    # the list length when the turn opened (or the rebuild's
-                    # opening index afterwards, moved with it), so the messages
-                    # after it are this turn's own; claiming advances `covered`
-                    # to the end and makes the turn addressable — a keep-list
-                    # can name it from then on.
+                    # it.  The local `turn_id` is what `address_turn` below is
+                    # built from: claiming makes the turn addressable — a
+                    # keep-list can name it from then on — and its messages are
+                    # the ones after `turn_opening`.
                     if turn_id is not None:
-                        loop.covered = len(loop.messages)
                         self.recorder.address_turn(loop, outcome, item, turn_id)
         finally:
             # On every path, including a cancellation while queued: the turn

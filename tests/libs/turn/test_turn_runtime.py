@@ -102,7 +102,7 @@ async def test_restore_reports_the_conversation_and_its_size() -> None:
 
     assert [message.role for message in restored.messages] == ["system", "user"]
     assert restored.turn_ids == [7]
-    assert restored.covered == 2, "a restore carries nothing in front of it"
+    assert [message.role for message in restored.messages] == ["system", "user"]
     assert restored.context_tokens == 1200
     assert store.calls == [
         (
@@ -237,11 +237,14 @@ async def test_restore_refuses_a_damage_report_it_cannot_read(damage: Any) -> No
 # ── rebuild ──────────────────────────────────────────────────────────────────
 
 
-async def test_rebuild_carries_the_unbacked_tail_and_reports_the_decision() -> None:
-    """`carried` is the run no turn covers, and the counts are the decision.
+async def test_rebuild_carries_the_running_turn_and_reports_the_decision() -> None:
+    """`carried` is the running turn's messages from its opening user message on.
 
-    The store rebuilds from its snapshot and re-appends the caller's tail
-    verbatim; the returned `covered` counts the rebuilt turns only.
+    A rebuild triggered by the user's message at the first boundary carries
+    that message alone; one the agent triggers mid-turn carries the opening and
+    everything appended since — the same rule.  The store rebuilds from its
+    snapshot and re-appends that tail verbatim; the returned `covered` counts
+    the rebuilt list before it.
     """
     store = Store(
         rebuild={
@@ -268,20 +271,19 @@ async def test_rebuild_carries_the_unbacked_tail_and_reports_the_decision() -> N
         Message(role="system", content="sys"),
         Message(role="user", content="old"),
         Message(role="assistant", content="old answer"),
-        Message(role="user", content="unbacked"),
+        Message(role="user", content="now"),
     ]
 
     rebuilt = await wired(store).rebuild(
         IDENTITY,
         messages,
         [7, 8],
-        2,
         REF.reference,
         context_tokens=1234,
         prompt_window=8192,
     )
 
-    assert rebuilt.covered == 1, "three rebuilt messages minus the two carried"
+    assert rebuilt.covered == 2, "three rebuilt messages minus the carried user"
     assert rebuilt.turn_ids == [7, 8]
     assert (
         rebuilt.changed,
@@ -304,7 +306,7 @@ async def test_rebuild_carries_the_unbacked_tail_and_reports_the_decision() -> N
         "messages": [message.to_wire() for message in messages],
         "turn_ids": [7, 8],
         "model": REF.reference,
-        "carried": 2,
+        "carried": 1,
         "publish": True,
         "context_tokens": 1234,
         "prompt_window": 8192,
@@ -362,7 +364,7 @@ async def test_rebuild_carries_the_live_ids_and_channels_back_unchanged() -> Non
     ]
 
     rebuilt = await wired(store).rebuild(
-        IDENTITY, messages, [7], 3, REF.reference, publish=False
+        IDENTITY, messages, [7], REF.reference, publish=False
     )
 
     _name, arguments = store.calls[0]
@@ -402,7 +404,6 @@ async def test_a_private_rebuild_asks_for_no_write_and_adopts_its_own_answer() -
         IDENTITY,
         [Message(role="system", content="sys")],
         [],
-        0,
         REF.reference,
         publish=False,
     )
@@ -533,7 +534,7 @@ async def test_rebuild_refuses_an_answer_it_cannot_read(
 ) -> None:
     """A reply missing the counts is not a rebuild of zero of each."""
     with pytest.raises(UnreadableAnswer, match=sentence):
-        await wired(Store(rebuild=answer)).rebuild(IDENTITY, [], [], 0, REF.reference)
+        await wired(Store(rebuild=answer)).rebuild(IDENTITY, [], [], REF.reference)
 
 
 @pytest.mark.parametrize("turn_ids", [[True], ["8"], [3.9]])
@@ -555,7 +556,7 @@ async def test_rebuild_refuses_a_turn_id_that_is_not_one(
         "decision": "",
     }
     with pytest.raises(UnreadableAnswer, match="turn-id list"):
-        await wired(Store(rebuild=answer)).rebuild(IDENTITY, [], [], 0, REF.reference)
+        await wired(Store(rebuild=answer)).rebuild(IDENTITY, [], [], REF.reference)
 
 
 @pytest.mark.parametrize(("kept", "recalled"), [(True, 0), ("2", 1), (0, 2.0)])
@@ -582,7 +583,7 @@ async def test_rebuild_refuses_counts_that_are_not_ints(
         "decision": "",
     }
     with pytest.raises(UnreadableAnswer, match="counts"):
-        await wired(Store(rebuild=answer)).rebuild(IDENTITY, [], [], 0, REF.reference)
+        await wired(Store(rebuild=answer)).rebuild(IDENTITY, [], [], REF.reference)
 
 
 async def test_a_malformed_rebuild_leaves_the_callers_list_alone() -> None:
@@ -603,7 +604,7 @@ async def test_a_malformed_rebuild_leaves_the_callers_list_alone() -> None:
     messages = [Message(role="system", content="sys")]
 
     with pytest.raises(UnreadableAnswer, match="counts"):
-        await wired(store).rebuild(IDENTITY, messages, [], 0, REF.reference)
+        await wired(store).rebuild(IDENTITY, messages, [], REF.reference)
 
     assert messages == [Message(role="system", content="sys")]
 
@@ -658,7 +659,6 @@ class View:
     def __init__(self, messages: list[Message]) -> None:
         self.messages = messages
         self.turn_ids: list[int] = []
-        self.covered = 0
         self.hidden: set[str] = set()
         self.compact_hold = False
         self.policy = DUAL_GRANULARITY

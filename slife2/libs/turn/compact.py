@@ -14,7 +14,7 @@ does not annotate them cannot be compacted — a kind that keeps this contract
 must keep all of it.
 
 **A compaction never touches the conversation.**  The live list is the record's
-source and the store's accounting (`covered`, `turn_ids`, `carried`): a message
+source and the store's accounting (`turn_ids`, `carried`): a message
 removed from it would be a message the next rebuild puts back, and on a failed
 turn a tail read from the wrong end.  So a compaction is a *projection* —
 :func:`view` builds the list the model is sent, from the list the conversation

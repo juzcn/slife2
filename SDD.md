@@ -867,9 +867,9 @@ conversation's **prompt budget** — the model's window minus the completion
 request it carries (`max_tokens`), because a provider counts both against one
 window — or by the model itself. A compaction that dropped something leaves the
 automated pass live; one that kept everything or failed stops it for that turn
-(`Loop.compact_hold`), and a later successful call resumes it. The turn's row,
-`covered` and the store never see the view; the next turn starts from the full
-list (§5.5).
+(`Loop.compact_hold`), and a later successful call resumes it. The turn's row
+and the store never see the view; the next turn starts from the full list
+(§5.5).
 
 **A final model call that answers with no text and no tool call is a failed
 turn.** A provider can legitimately stop without saying anything, but that
@@ -1352,8 +1352,8 @@ on the person's and the tool's messages and on an assistant message's thinking,
 never on the assistant's own content or on the fixed two (the system prompt and
 the turn's opening message). The selector is sent the same annotated view the
 turn's model reads. **Nothing is
-removed**: the live list, the turn's row, `covered` and the store's live-context
-list are the conversation, and the next turn starts from the full list. The
+removed**: the live list, the turn's row and the store's live-context list are
+the conversation, and the next turn starts from the full list. The
 annotated messages and, for a tool exchange, its assistant message are the
 model's to drop; the exchange rule **keeps a half-named exchange and applies
 the rest** (`policy.compact_apply`; the shipped kind uses `split_exchanges`),

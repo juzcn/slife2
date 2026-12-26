@@ -17,8 +17,8 @@ rebuild — and hands the answer over.  What this supplies is the I/O every such
 turn makes, and the strict reading of the context store's answers.
 
 **The store is the server's.**  `restore` and `rebuild` take the
-conversation's messages, turn ids and covered count and answer with
-replacements; adopting them is the server's step, because the object that holds
+conversation's messages and turn ids and answer with replacements; adopting
+them is the server's step, because the object that holds
 them is the server's — the agent's `Loop`, or a task's local list.  Nothing
 here knows how a conversation is keyed beyond the `(agent, subagent)` every hop
 carries, and nothing here records or delivers: those are the policies the two
@@ -103,15 +103,12 @@ class ModelRef:
 class Restored:
     """A conversation put back on the context it had when it last stopped.
 
-    `covered` is every message, because a restore carries nothing in front of
-    it: the stored list is the whole conversation it answers with.
     `context_tokens` is the last restored turn's own figure — the number a
     status bar would show — or 0 when no size was measured.
     """
 
     messages: list[Message]
     turn_ids: list[int]
-    covered: int
     context_tokens: int
 
 
@@ -119,9 +116,10 @@ class Restored:
 class Rebuilt:
     """What a turn runs on after the decision was made.
 
-    `covered` counts the rebuilt turns; what follows them is the caller's
-    carried tail — the turn running's own messages — which the store
-    re-appended verbatim.  The decision's own
+    `covered` counts the rebuilt turns (the system prompt among them); what
+    follows them is the caller's carried tail — the turn running's messages,
+    from its opening user message on — which the store re-appended verbatim.
+    The decision's own
     counts and statuses travel here rather than as an event: the call is a
     harness tool's, and the pair it writes is what reports it.
     """
@@ -196,7 +194,6 @@ class LiveView(Protocol):
 
     messages: list[Message]
     turn_ids: list[int]
-    covered: int
     hidden: set[str]
     compact_hold: bool
     #: The context policy this conversation started on.  The compaction half
@@ -817,7 +814,6 @@ class TurnRuntime:
         return Restored(
             messages=restored,
             turn_ids=turn_ids,
-            covered=len(restored),
             context_tokens=context_tokens,
         )
 
@@ -923,7 +919,6 @@ class TurnRuntime:
         identity: ConversationId,
         messages: list[Message],
         turn_ids: list[int],
-        covered: int,
         model: str,
         *,
         publish: bool = True,
@@ -943,12 +938,13 @@ class TurnRuntime:
         are carried so the decision's instruction prints the same one.
 
         `carried` is what the message list holds beyond the turns in
-        `turn_ids`: **the turn running's own messages** — its opening and
-        anything appended so far.  It is exactly `len(messages) - covered`
-        because `covered` counts a prefix and equals the opening's index while
-        a turn runs.  The store puts those messages back verbatim, so a
-        rebuild replaces the *turns* without destroying the message that opened
-        the turn it is running on.
+        `turn_ids`: **the turn running's own messages, from its opening user
+        message on** — exactly `len(messages) - compact.opening(messages)`.  At
+        the first boundary after the user's message that is the message alone;
+        a call the agent makes mid-turn carries the opening and everything
+        appended since — the same rule, only the message count differs.  The
+        store puts those messages back verbatim, so a rebuild replaces the
+        *turns* without destroying the turn it is running on.
 
         **`publish=False` is the clone an agent task runs on.**  The decision is
         that turn's own and is not written back: a task records nothing, so its
@@ -962,7 +958,8 @@ class TurnRuntime:
         reason no decision was made are part of the same shape, and an
         unrecognised one still reaches the window, which is where its words live.
         """
-        carried = max(len(messages) - covered, 0)
+        opening = compact.opening(messages)
+        carried = len(messages) - opening if opening is not None else 0
         arguments: dict[str, Any] = {
             "agent": identity[0],
             "subagent": identity[1],
@@ -1384,15 +1381,13 @@ class TurnRuntime:
         index is returned for the agent server to keep, and the compaction view
         starts over — a history edit is the moment a per-turn projection ends.
         """
-        at = compact.opening(view.messages)
-        if at is None:
+        if compact.opening(view.messages) is None:
             return None
         selection = decisions.rebuild_selection(keep, recall)
         rebuilt = await self.rebuild(
             identity,
             view.messages,
             view.turn_ids,
-            view.covered,
             model,
             publish=publish,
             context_tokens=context_tokens,
@@ -1400,16 +1395,15 @@ class TurnRuntime:
             selection=selection,
         )
         # **The prefix moves; the suffix does not.**  `carried` is everything
-        # from the opening on, and its length is what the new index preserves.
-        carried = len(view.messages) - at
+        # from the opening on, and the rebuilt list's `covered` is where the
+        # same suffix begins in the new list — the opening's new index.
         view.messages[:] = rebuilt.messages
         view.turn_ids = rebuilt.turn_ids
-        view.covered = rebuilt.covered
         view.hidden.clear()
         view.compact_hold = False
         return Applied(
             rebuilt=rebuilt,
-            opening=len(rebuilt.messages) - carried,
+            opening=rebuilt.covered,
             text=_rebuild_answer(view.messages, rebuilt, prompt_window),
         )
 
