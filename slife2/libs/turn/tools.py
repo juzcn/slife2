@@ -293,7 +293,8 @@ CONTEXT_COMPACT_HELPER = "__context_compact_helper"
 
 #: The model-facing description of `_context_compact`, and the decision call's
 #: tool description — **one text for both callers**, for `CONTEXT_REBUILD_TEXT`'s
-#: reason.  **The rules are the schema's** (`slife2.libs.turn.context.LIVE_REPLY`):
+#: reason.  **The rules are the schema's** (`MessagesPolicy.compact_schema`; the
+#: shipped kind builds it in `slife2.libs.turn.compact.live_schema`):
 #: the model's own call sees this description and the parameters, never the
 #: template.
 CONTEXT_COMPACT_TEXT = (

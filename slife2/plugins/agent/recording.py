@@ -433,16 +433,16 @@ class Recorder:
         **The live ids go with them**, because the two readers answer the same
         question from two sides: the decision model names a turn by its
         `[TURN:…]` footnote, and a compaction names one message by its
-        `[MESSAGE:{"id": …}]` annotation.  The ids are what
-        `messages_from_turns` derives from a row, assigned here in the same
-        order and with the same `{turn_id}.{index}` spelling, so the live list
+        `[MESSAGE:{"id": …}]` annotation.  The ids are the policy's scheme
+        (`loop.policy.turn_message_id`), the same one `messages_from_turns`
+        derives from a row, assigned here in the same order, so the live list
         and a rebuilt one address every message identically — without this the
         newest turns were the only ones a compaction could not reach.
         """
         loop.turn_ids.append(turn_id)
         annotate_turn(outcome, item, turn_id)
         for index, message in enumerate(outcome.messages):
-            message.mid = f"{turn_id}.{index}"
+            message.mid = loop.policy.turn_message_id(turn_id, index)
 
 
 def unanswer_folded(outcome: Outcome) -> None:

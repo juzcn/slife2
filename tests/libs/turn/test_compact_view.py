@@ -153,25 +153,49 @@ def test_a_half_named_exchange_is_split_and_a_whole_one_is_not() -> None:
     assert split_exchanges(got, []) == []
 
 
-def test_the_selector_view_annotates_the_assistant_of_an_exchange() -> None:
-    """The selector has to read both ids to drop a pair.
+def test_a_thinking_assistant_message_carries_its_id_in_its_thinking() -> None:
+    """**Thinking is annotated; the assistant's own content never is.**
 
-    The turn's own view leaves the assistant message unannotated; the selector's
-    copy (`projection`) writes its id, because an exchange is dropped by naming
-    both members.
+    The model reads its previous thinking back, so the id goes there — the
+    answer text stays exactly what the model wrote, and a message that carries
+    thinking is nameable and droppable.  The selector reads the same view the
+    turn's model does (one annotation rule for both).
     """
-    exchange = Message(
+    thinking = Message(
         role="assistant",
         content=None,
+        thinking="weighing the options",
         tool_calls=[ToolCall(id="c1", name="fake__echo")],
         mid="7.1",
     )
     result = Message(role="tool", content="ok", tool_call_id="c1", mid="7.2")
 
-    projected, candidates = projection([system(), user("now"), exchange, result], set())
+    projected, candidates = projection([system(), user("now"), thinking, result], set())
 
-    assert projected[2].content == '[MESSAGE:{"id": "7.1"}]'
+    assert projected[2].thinking == 'weighing the options [MESSAGE:{"id": "7.1"}]'
+    assert projected[2].content is None, "the model's own words stay untouched"
+    assert projected[3].content == 'ok [MESSAGE:{"id": "7.2"}]'
     assert candidates == ["7.1", "7.2"]
+
+
+def test_an_exchange_without_thinking_is_named_by_the_one_before_rule() -> None:
+    """An assistant message with no thinking and no content carries no
+    annotation; the schema names its id as the one before the first result's,
+    and it is still a candidate because the exchange is its unit."""
+    exchange = Message(
+        role="assistant",
+        content=None,
+        tool_calls=[ToolCall(id="c1", name="fake__echo")],
+        mid="cur.1",
+    )
+    result = Message(role="tool", content="ok", tool_call_id="c1", mid="cur.2")
+
+    got = view([system(), user("now"), exchange, result], set())
+    at = opening(got)
+    assert at is not None
+
+    assert got[2].content is None, "no annotation is written into the assistant"
+    assert selectable(got, got[at].mid) == ["cur.1", "cur.2"]
 
 
 def test_an_id_the_view_did_not_offer_is_named() -> None:

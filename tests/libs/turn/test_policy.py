@@ -74,8 +74,36 @@ def test_the_dual_granularity_policy_renders_the_one_builder() -> None:
     rows = [_turn(1, "first"), _turn(2, "second")]
     head = {"role": "system", "content": "You are jack."}
     assert DUAL_GRANULARITY.render(rows, head=head) == decisions.consistent(
-        decisions.messages_from_turns(rows, head=head)
+        decisions.messages_from_turns(
+            rows, head=head, message_id=DUAL_GRANULARITY.turn_message_id
+        )
     )
+
+
+def test_the_policy_owns_the_message_id_scheme() -> None:
+    """**The live ids are the policy's, not a caller's convention.**
+
+    A message's id on a saved turn, the id the running turn's events carry,
+    the `_context_compact` schema that describes the annotation, the ids the
+    view offers and the view-check of a selection all answer from the one
+    selected definition."""
+    assert DUAL_GRANULARITY.turn_message_id(7, 3) == "7.3"
+    messages = [
+        Message(role="system", content="sys"),
+        Message(role="user", content="old", mid="7.0"),
+        Message(role="user", content="now"),
+        Message(role="tool", content="ok", tool_call_id="c1"),
+    ]
+    assert DUAL_GRANULARITY.live_id(messages, 1) == "7.0"
+    assert DUAL_GRANULARITY.live_id(messages, 2) == "cur.0"
+    assert DUAL_GRANULARITY.live_id(messages, 3) == "cur.1"
+    assert DUAL_GRANULARITY.live_id(messages, 4) == "cur.2"
+    schema = DUAL_GRANULARITY.compact_schema()
+    assert schema == compact.live_schema()
+    assert schema == DUAL_GRANULARITY.compact_schema()
+    view = DUAL_GRANULARITY.compact_view(messages, set())
+    assert DUAL_GRANULARITY.compact_selectable(view) == ["7.0", "cur.1"]
+    assert DUAL_GRANULARITY.compact_unknown(["7.0", "cur.1"], ["7.0", "9.9"]) == ["9.9"]
 
 
 def test_the_dual_granularity_policy_compacts_with_the_shipped_view_rules() -> None:

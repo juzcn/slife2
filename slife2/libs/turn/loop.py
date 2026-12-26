@@ -24,7 +24,6 @@ from slife2.libs.harness.async_tasks import Deliver, schedule, started
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.model.base import Chunk, LLMBackend
 from slife2.libs.plugin.audience import ConversationKey
-from slife2.libs.turn import compact
 from slife2.libs.turn.events import (
     NULL_OBSERVER,
     MessageCutIn,
@@ -77,23 +76,6 @@ def timed_out(name: str, bound: float) -> str:
     `Error: TimeoutError: ` with neither fact in it.
     """
     return f"Error: Tool '{name}' timed out ({bound}s)."
-
-
-def live_id(messages: Sequence[Message], index: int) -> str:
-    """The live view id of the message at *index*, including one not appended yet.
-
-    **One spelling with `compact.view`**: a message carrying a historical id
-    keeps it, and a message of the turn running is `cur.{index - opening}`.
-    Future indices — an assistant answer and its tool results are appended as
-    one batch after the calls return — count the same way, so the event can
-    name the message a compaction will later hide.
-    """
-    at = compact.opening(messages)
-    if at is None or index < at:
-        return ""
-    if index < len(messages) and messages[index].mid:
-        return messages[index].mid
-    return f"cur.{index - at}"
 
 
 def harness_call(name: str, arguments: dict[str, Any] | None = None) -> ToolCall:
@@ -237,6 +219,7 @@ class AgentLoop:
         ]
         | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
+        live_id: Callable[[Sequence[Message], int], str] | None = None,
         background_scope: ConversationKey | None = None,
         background: bool = True,
     ) -> None:
@@ -315,6 +298,14 @@ class AgentLoop:
         #: later calls is the server's state (`slife2.libs.turn.compact`).  None
         #: means nothing was hidden, which is the ordinary turn.
         self._present = present
+        #: The live message-id scheme the loop's events name messages with, or
+        #: None for a loop with none.  **Handed in for `present`'s reason and
+        #: one further**: the view a compaction hides is the selected policy's
+        #: (`messages.live_context`), and an event's `mid` must be the id that
+        #: view annotates and a selection names.  The servers pass their
+        #: conversation policy's `live_id`; a bare loop (a test) names none and
+        #: its events carry no mid.
+        self._live_id = live_id
         #: The bill for the turn in flight, and the last completed call's own.
         #: Kept on the loop because **a cancellation has no return value to
         #: carry them**: `run_turn` updates these after each model call and
@@ -337,6 +328,12 @@ class AgentLoop:
         #: task, so its event rides this list and the loop emits it in the task
         #: that holds the observer (`view_changed`).
         self._view_events: list[TurnEvent] = []
+
+    def _mid(self, messages: Sequence[Message], index: int) -> str:
+        """The live id the policy gives the message at *index*, or `""`."""
+        if self._live_id is None:
+            return ""
+        return self._live_id(messages, index)
 
     def view_changed(self, event: TurnEvent) -> None:
         """Queue a live-view change for this turn's observer.
@@ -575,8 +572,8 @@ class AgentLoop:
                     )
                 )
                 pair_mids = (
-                    live_id(messages, len(messages) - 2),
-                    live_id(messages, len(messages) - 1),
+                    self._mid(messages, len(messages) - 2),
+                    self._mid(messages, len(messages) - 1),
                 )
                 if took and folded_commit is not None:
                     folded_commit(injected() if injected is not None else 0)
@@ -754,8 +751,8 @@ class AgentLoop:
                 # **The live ids the exchange will carry once the batch is
                 # appended.**  The suffix is preserved across a rebuild, so the
                 # offset from the opening stays the same while the calls run.
-                assistant_mid = live_id(messages, len(messages))
-                result_mid = live_id(messages, len(messages) + 1 + index)
+                assistant_mid = self._mid(messages, len(messages))
+                result_mid = self._mid(messages, len(messages) + 1 + index)
                 try:
                     text, _ok = await self._one(
                         call,

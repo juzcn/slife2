@@ -395,13 +395,15 @@ async def _ask_selector(
 
     **The forced tool is `_context_compact`** — the name, description and schema
     the model already calls in a turn.  **The ids are already on the messages.**
-    The live view writes each message's `[MESSAGE:{"id": …}]` annotation before
-    the request, so this call adds nothing: the selector reads the ids the
-    turn's own model reads.  The instruction states the task, the marker and the
+    The live view writes each addressable message's `[MESSAGE:{"id": …}]`
+    annotation (`MessagesPolicy.compact_view`) before the request — the same
+    view the turn's own model reads — so this call adds nothing.  The
+    instruction states the task, the marker and the
     context figure the caller measured — the same figure the status bar and the
-    turn prompt show; the rules (the fixed two, the tool-exchange legality) are
-    the schema's, `decisions.LIVE_REPLY`.  The call rules are `_ask_tool`'s, and
-    the answer is unchecked: `_context_compact` checks it.
+    turn prompt show; the rules (the fixed two, the tool-exchange legality, the
+    id annotation) are the schema's, the selected `messages.live_context`
+    policy's `compact_schema`.  The call rules are `_ask_tool`'s, and the answer
+    is unchecked: `_context_compact` checks it.
 
     `selectable` is the seam's candidate set, handed to an injected selector
     so a test can script an answer against it; the instruction does not list it,
@@ -417,7 +419,7 @@ async def _ask_selector(
         messages,
         tool_name=CONTEXT_COMPACT,
         tool_text=CONTEXT_COMPACT_TEXT,
-        parameters=decisions.LIVE_REPLY,
+        parameters=config.messages_policy.compact_schema(),
         instruction=decisions.decision_instruction(usage, CONTEXT_COMPACT),
         kind="compactor",
     )

@@ -26,6 +26,7 @@ import slife2.libs.harness.async_tasks as async_tasks
 from slife2.libs.harness.async_tasks import cancel_async
 from slife2.libs.model.base import Chunk, ToolCallDelta
 from slife2.libs.turn import attachments
+from slife2.libs.turn.compact import live_id
 from slife2.libs.turn.events import (
     PREVIEW_CHARS,
     MessageCutIn,
@@ -272,9 +273,9 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
 
     observer = ListObserver()
     messages: list[Message] = []
-    result = await AgentLoop(backend, ToolRegistry(harness_tools)).run_turn(
-        messages, "one", observer, auto=auto
-    )
+    result = await AgentLoop(
+        backend, ToolRegistry(harness_tools), live_id=live_id
+    ).run_turn(messages, "one", observer, auto=auto)
 
     assert result.text == "It is 4."
     # Called once, with no arguments: there is nothing for the harness to choose.
@@ -358,9 +359,9 @@ async def test_a_failed_argument_assembly_writes_the_pair_without_running_the_to
             return AutoCall("_context_rebuild", failure=failure)
         return None
 
-    result = await AgentLoop(backend, ToolRegistry(harness_tools)).run_turn(
-        messages, "one", observer, auto=auto
-    )
+    result = await AgentLoop(
+        backend, ToolRegistry(harness_tools), live_id=live_id
+    ).run_turn(messages, "one", observer, auto=auto)
 
     assert result.text == "done"
     assert called == [], "the tool did not run on an empty call"
@@ -408,9 +409,9 @@ async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
     async def compress(_call: ToolCall, _text: str) -> str:
         return "the fitted head"
 
-    await AgentLoop(backend, ToolRegistry(harness_tools), compress=compress).run_turn(
-        messages, "one", observer, auto=auto
-    )
+    await AgentLoop(
+        backend, ToolRegistry(harness_tools), compress=compress, live_id=live_id
+    ).run_turn(messages, "one", observer, auto=auto)
 
     answered = [m for m in messages if m.role == "tool" and m.channel == "tui"]
     assert [m.content for m in answered] == ["the fitted head"]
@@ -482,7 +483,9 @@ async def test_a_message_the_model_takes_early_is_the_same_cut_in() -> None:
     observer = ListObserver()
     messages: list[Message] = []
 
-    result = await AgentLoop(backend, ToolRegistry(harness_tools)).run_turn(
+    result = await AgentLoop(
+        backend, ToolRegistry(harness_tools), live_id=live_id
+    ).run_turn(
         messages,
         "start",
         observer,

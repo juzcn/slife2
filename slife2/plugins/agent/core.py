@@ -92,7 +92,6 @@ from slife2.libs.plugin.vocabulary import (
 )
 from slife2.libs.turn import attachments, compact, plan
 from slife2.libs.turn.context import (
-    LIVE_REPLY,
     RECALL_REPLY,
     failure_text,
     turn_failed_note,
@@ -776,6 +775,7 @@ class AgentCore:
             # advances, the record and the store never see that view.  The
             # conversation's policy snapshot renders the view.
             present=lambda messages: loop.policy.compact_view(messages, loop.hidden),
+            live_id=loop.policy.live_id,
         )
 
     def reap(self) -> None:
@@ -3066,8 +3066,13 @@ class AgentCore:
         )
         return {"answered": True, "text": ""}
 
-    def register_tools(self, mcp: FastMCP) -> None:
-        """Serve the conversation surface and the tools an agent calls on it."""
+    def register_tools(self, mcp: FastMCP, config: Config) -> None:
+        """Serve the conversation surface and the tools an agent calls on it.
+
+        `config` is the server's startup config, used for the compaction
+        schema only: a tool's declared parameters are fixed when the server is
+        built, and `current()` would read the per-call source for it.
+        """
         for tool in (
             FunctionTool.from_function(
                 self.attach_image, name=ATTACH_IMAGE, meta=FOR_THE_MODEL
@@ -3080,8 +3085,11 @@ class AgentCore:
             ),
             # **The selection schemas, not the signatures.**  The methods take
             # the fields so the call can carry them; the schema the model reads
-            # is the decision reply's (`RECALL_REPLY`/`LIVE_REPLY`), so the
-            # model's own call and the automatic decision answer to one shape.
+            # is the decision reply's (`RECALL_REPLY`), so the model's own call
+            # and the automatic decision answer to one shape.  The compaction's
+            # schema is the selected `messages.live_context` policy's: it
+            # describes that policy's message-id scheme, which a compaction is
+            # defined in terms of.
             FunctionTool.from_function(
                 self.context_rebuild,
                 name=CONTEXT_REBUILD,
@@ -3093,7 +3101,9 @@ class AgentCore:
                 name=CONTEXT_COMPACT,
                 description=CONTEXT_COMPACT_TEXT,
                 meta=FOR_THE_MODEL,
-            ).model_copy(update={"parameters": LIVE_REPLY}),
+            ).model_copy(
+                update={"parameters": config.messages_policy.compact_schema()}
+            ),
             FunctionTool.from_function(
                 self.context_usage,
                 name=CONTEXT_USAGE,

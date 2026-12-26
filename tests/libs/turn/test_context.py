@@ -14,8 +14,8 @@ import json
 import pytest
 
 from slife2.helpers.timeutil import BOUND_GRAMMAR
+from slife2.libs.turn.compact import live_schema
 from slife2.libs.turn.context import (
-    LIVE_REPLY,
     RECALL_REPLY,
     SCREEN_REPLY,
     consistent,
@@ -298,7 +298,7 @@ def test_the_live_decision_keeps_its_rules_in_the_schema() -> None:
     """
     text = " ".join(instruction(tool=CONTEXT_COMPACT).split())
     intent = " ".join(CONTEXT_COMPACT_TEXT.split())
-    schema = json.dumps(LIVE_REPLY)
+    schema = json.dumps(live_schema())
 
     # The forced call's overlay.
     assert "12,345 (1.2%)" in text

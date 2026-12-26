@@ -1168,15 +1168,10 @@ class TurnRuntime:
         `hidden` is the turn's own state and is mutated here; the caller's
         `present` callback reads it, and the turn's saved row never does.
         """
-        at = compact.opening(messages)
-        if at is None:
-            return compact.Compacted(seen=0, dropped=0)
         if policy is None:
             policy = self.current().messages_policy
         view = policy.compact_view(messages, hidden)
-        at_view = compact.opening(view)
-        opening_mid = view[at_view].mid if at_view is not None else ""
-        candidates = compact.selectable(view, opening_mid)
+        candidates = policy.compact_selectable(view)
         if not candidates:
             return compact.Compacted(seen=len(view), dropped=0)
         if selection is None:
@@ -1205,7 +1200,7 @@ class TurnRuntime:
                 dropped=0,
                 refused=f"the selection could not be read: {refusal}",
             )
-        unknown = compact.unknown_ids(candidates, drop, hidden)
+        unknown = policy.compact_unknown(candidates, drop, hidden)
         if unknown:
             return compact.Compacted(
                 seen=len(view),
@@ -1215,8 +1210,9 @@ class TurnRuntime:
                     + ", ".join(repr(mid) for mid in unknown)
                     + ", which this turn's view does not offer — the system "
                     "prompt and the opening message are fixed, and every other "
-                    "id is one its [MESSAGE:…] annotation shows or a tool "
-                    "exchange's assistant message"
+                    "id is one its [MESSAGE:…] annotation shows (in a message "
+                    "or its thinking), or the assistant message of a tool "
+                    "exchange that carries none"
                 ),
             )
         # **The policy hides its selection; the harness owns the view.**  A
@@ -1436,6 +1432,7 @@ class TurnRuntime:
         ]
         | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
+        live_id: Callable[[Sequence[Message], int], str] | None = None,
         background: bool = True,
     ) -> AgentLoop:
         """Build the loop a turn runs in.
@@ -1465,6 +1462,9 @@ class TurnRuntime:
             compress=compress,
             media=media,
             present=present,
+            # The same policy's message-id scheme the view annotates with, so
+            # an event names the message a compaction would hide.
+            live_id=live_id,
             # **The conversation, for the two async tools.**  A task id is not
             # a capability: a model that learns another conversation's id must
             # not be able to poll or cancel that call (`Task.scope`).  Taken

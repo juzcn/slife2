@@ -131,6 +131,15 @@ class NoRecallPolicy:
     ) -> list[dict[str, Any]]:
         return DUAL_GRANULARITY.render(rows, head=head)
 
+    def turn_message_id(self, turn_id: int, index: int) -> str:
+        return DUAL_GRANULARITY.turn_message_id(turn_id, index)
+
+    def live_id(self, messages: Sequence[Message], index: int) -> str:
+        return DUAL_GRANULARITY.live_id(messages, index)
+
+    def compact_schema(self) -> dict[str, Any]:
+        return DUAL_GRANULARITY.compact_schema()
+
     def compact_view(
         self,
         messages: Sequence[Message],
@@ -141,6 +150,9 @@ class NoRecallPolicy:
         return DUAL_GRANULARITY.compact_view(
             messages, hidden, annotate_assistant=annotate_assistant
         )
+
+    def compact_selectable(self, view: Sequence[Message]) -> list[str]:
+        return DUAL_GRANULARITY.compact_selectable(view)
 
     def compact_due(
         self,
@@ -160,6 +172,14 @@ class NoRecallPolicy:
             compact_at=compact_at,
             held=held,
         )
+
+    def compact_unknown(
+        self,
+        selectable: Collection[str],
+        ids: Collection[str],
+        hidden: Collection[str] = (),
+    ) -> list[str]:
+        return DUAL_GRANULARITY.compact_unknown(selectable, ids, hidden)
 
     def compact_apply(
         self,

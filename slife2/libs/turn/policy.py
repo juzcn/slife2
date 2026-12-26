@@ -29,8 +29,14 @@ surfaces, and each surface independently owns its selectable policies.**
   compaction's judgement is the live selector; its mechanical half is when the
   pass is due, how the view is rendered with its live ids, which selected
   messages the turn hides, and what the view it leaves is estimated to cost.
-  Both halves are values here so the live path and the offline replay
-  (`slife2.lab.replay`) run the *same* code instead of two copies.
+  **The message-id scheme is the policy's too**: compaction is defined in terms
+  of the live ids the view annotates (`[MESSAGE:{"id": …}]`), so a policy names
+  a saved turn's messages (`turn_message_id`), derives the running turn's ids
+  (`live_id`), offers the candidates, checks a selection against them, and
+  advertises the `_context_compact` schema whose rules describe that scheme
+  (`compact_schema`) — a kind that does not annotate the ids cannot be
+  compacted.  Both halves are values here so the live path and the offline
+  replay (`slife2.lab.replay`) run the *same* code instead of two copies.
 
 **The same kind may be defined more than once with different parameters** —
 `dual_granularity` and `dual_granularity_tight` are two selectable, comparable
@@ -174,6 +180,35 @@ class MessagesPolicy(Protocol):
         """The messages the selected turns contribute to the context."""
         ...
 
+    def turn_message_id(self, turn_id: int, index: int) -> str:
+        """The live id of a saved turn's message at *index*.
+
+        The same scheme `render` stamps onto a rebuilt row and `address_turn`
+        stamps when a live turn joins the list, so a historical message is
+        addressed identically before and after a rebuild.
+        """
+        ...
+
+    def live_id(self, messages: Sequence[Message], index: int) -> str:
+        """The live id of the message at *index*, including one not appended yet.
+
+        A message carrying a historical id keeps it; one of the turn running is
+        the policy's own running-turn spelling, counted from the turn's opening.
+        The loop's events, the view and the selector's candidates all name
+        messages with this one answer.
+        """
+        ...
+
+    def compact_schema(self) -> dict[str, Any]:
+        """The `_context_compact` tool schema, describing this policy's id scheme.
+
+        The annotation format, which messages carry one, the inference for an
+        exchange's unannotated assistant message, the fixed two and the exchange
+        rule are the schema's because the model fills it; a policy whose ids
+        differ presents them here.
+        """
+        ...
+
     def compact_view(
         self,
         messages: Sequence[Message],
@@ -181,7 +216,18 @@ class MessagesPolicy(Protocol):
         *,
         annotate_assistant: bool = False,
     ) -> list[Message]:
-        """The messages the model is sent: the conversation minus what was hidden."""
+        """The messages the model is sent: the conversation minus what was hidden.
+
+        The view writes each addressable message's live-id annotation
+        (`[MESSAGE:{"id": …}]`) into what the model reads — a person's or tool's
+        content, an assistant message's thinking — and never into an assistant
+        message's content (`annotate_assistant` is the silent selector's view,
+        where a thinking-less exchange leader's content carries its id).
+        """
+        ...
+
+    def compact_selectable(self, view: Sequence[Message]) -> list[str]:
+        """The ids a rendered view offers a selection; none when it has no opening."""
         ...
 
     def compact_due(
@@ -200,6 +246,19 @@ class MessagesPolicy(Protocol):
         `settings.compact_at` snapshotted when it started — so the policy
         decides whether the last measured call crosses it, and which messages
         the selector is shown and may name.
+        """
+        ...
+
+    def compact_unknown(
+        self,
+        selectable: Collection[str],
+        ids: Collection[str],
+        hidden: Collection[str] = (),
+    ) -> list[str]:
+        """The selected ids this view does not offer, in selection order.
+
+        `selectable` is `compact_selectable`'s answer and `hidden` is what this
+        turn has already dropped; an id already hidden asks for the same view.
         """
         ...
 
@@ -238,8 +297,14 @@ class DualGranularityPolicy:
     compaction half is the expression the live view used: the conversation minus
     the hidden ids (`compact.view`), the due check and projection
     (`compact.due`), the whole-exchange rule (`split_exchanges` over the
-    selection), and the estimate of the view left (`view_usage`).  A definition
-    selecting it changes nothing an agent or an operator can observe.
+    selection), and the estimate of the view left (`view_usage`).  **The
+    message-id scheme is this kind's too** (`compact.turn_message_id`,
+    `compact.live_id`, `compact.live_schema`): the `{turn_id}.{index}` /
+    `cur.{index}` spelling, the `[MESSAGE:{"id": …}]` annotation and the
+    `_context_compact` schema all come from `slife2.libs.turn.compact`, so the
+    view, the events, a rebuilt row and the tool's schema cannot disagree about
+    which id names which message.  A definition selecting it changes nothing an
+    agent or an operator can observe.
     """
 
     name: str = "dual_granularity"
@@ -274,7 +339,20 @@ class DualGranularityPolicy:
         *,
         head: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        return decisions.consistent(decisions.messages_from_turns(rows, head=head))
+        return decisions.consistent(
+            decisions.messages_from_turns(
+                rows, head=head, message_id=self.turn_message_id
+            )
+        )
+
+    def turn_message_id(self, turn_id: int, index: int) -> str:
+        return compact.turn_message_id(turn_id, index)
+
+    def live_id(self, messages: Sequence[Message], index: int) -> str:
+        return compact.live_id(messages, index)
+
+    def compact_schema(self) -> dict[str, Any]:
+        return compact.live_schema()
 
     def compact_view(
         self,
@@ -284,6 +362,9 @@ class DualGranularityPolicy:
         annotate_assistant: bool = False,
     ) -> list[Message]:
         return compact.view(messages, hidden, annotate_assistant=annotate_assistant)
+
+    def compact_selectable(self, view: Sequence[Message]) -> list[str]:
+        return compact.candidates(view)
 
     def compact_due(
         self,
@@ -303,6 +384,14 @@ class DualGranularityPolicy:
             compact_at=compact_at,
             held=held,
         )
+
+    def compact_unknown(
+        self,
+        selectable: Collection[str],
+        ids: Collection[str],
+        hidden: Collection[str] = (),
+    ) -> list[str]:
+        return compact.unknown_ids(selectable, ids, hidden)
 
     def compact_apply(
         self,

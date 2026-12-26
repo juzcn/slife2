@@ -31,8 +31,8 @@ from slife2.libs.host.paths import agent_dir, register_home, subagent_path
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.store.db import EMBED_TEXT_VERSION, TurnStore
 from slife2.libs.store.index import MAX_PAGE
+from slife2.libs.turn.compact import live_schema
 from slife2.libs.turn.context import (
-    LIVE_REPLY,
     RECALL_REPLY,
     SCREEN_REPLY,
     turn_footnote,
@@ -2916,7 +2916,7 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
     ]
 
     answer = await context_server._ask_selector(
-        object(), {}, asyncio.Lock(), "jack", "", "m", hold, ["cur.0"]
+        default_config(), {}, asyncio.Lock(), "jack", "", "m", hold, ["cur.0"]
     )
     assert answer == '{"compact": [1]}'
     call = seen[0]
@@ -2929,7 +2929,7 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
     tool = call["tools"][0]["function"]
     assert tool["name"] == CONTEXT_COMPACT
     assert tool["description"] == CONTEXT_COMPACT_TEXT
-    assert tool["parameters"] == LIVE_REPLY
+    assert tool["parameters"] == live_schema()
     assert call["tool_choice"] == CONTEXT_COMPACT
     assert call["thinking"] == "disabled"
 
@@ -2992,7 +2992,7 @@ async def test_the_selector_drops_past_decision_pairs_from_its_view(
     ]
 
     await context_server._ask_selector(
-        object(), {}, asyncio.Lock(), "jack", "", "m", hold, ["1.3"]
+        default_config(), {}, asyncio.Lock(), "jack", "", "m", hold, ["1.3"]
     )
 
     assert seen[0][:-1] == [SYSTEM, hold[1], hold[4], hold[5]]

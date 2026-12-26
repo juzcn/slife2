@@ -61,6 +61,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `context.yaml`'s `eval:` defaults, the context lab, replay provenance and the
   eval report now name the policy `dual_granularity` and record `compact_at` in
   their settings.
+- The message-id scheme is part of the `messages.live_context` policy: a
+  policy owns `turn_message_id`, `live_id`, `compact_schema`,
+  `compact_selectable` and `compact_unknown` beside its compaction methods, and
+  the loop's events, agent recording, the rebuild renderer, the servers and the
+  `_context_compact` tool schema take the ids from the selected policy.
+  `context.LIVE_REPLY` moves into the policy (`compact.live_schema` for the
+  shipped kind). A compaction is defined in terms of the annotated live ids, so
+  a policy kind that keeps this contract keeps the annotation too.
+- An assistant message's thinking now carries its live id — `[MESSAGE:{"id": …}]`
+  appended to the thinking text the model reads back, never to the assistant's
+  own content — so a thinking message is addressed and can be dropped: a
+  standalone thinking message on its own, or a tool exchange by naming its
+  thinking-carrying assistant message and every result. Empty-content tool
+  results are annotated too (the note is their content), so every exchange
+  member is nameable; an exchange with a member the view cannot name (a
+  repaired placeholder with no live id) is held whole instead of leaving an
+  orphan call or result behind. The selector's view keeps annotating a
+  thinking-less exchange leader's content so a pair stays readable directly.
 
 ### Removed
 

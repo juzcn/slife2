@@ -466,6 +466,55 @@ async def test_the_model_fills_the_compaction_itself(tmp_path, monkeypatch) -> N
 
 
 @pytest.mark.asyncio
+async def test_the_model_names_a_thinking_exchange_from_its_own_view(
+    tmp_path, monkeypatch
+) -> None:
+    """**The thinking annotation is what makes the exchange droppable.**
+
+    The model reads the exchange's assistant id in its own previous thinking
+    and the tool result's in its content; naming both drops the whole exchange
+    from its next call, and its own answer text stayed untouched.  Without the
+    annotation the assistant's id was only inferable, and the model's selection
+    of the result alone left the exchange in the view.
+    """
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over()
+    base = calling("fake__echo", {"text": OLD}, "c1")
+    first = replace(base, result=replace(base.result, thinking="I should echo"))
+    backend = FakeBackend(
+        first,
+        # The turn opens with the automatic `_context_rebuild` pair (cur.1,
+        # cur.2), so the echo exchange the model names is cur.3 and cur.4.
+        calling("_context_compact", {"compact": ["cur.3", "cur.4"]}, "c2"),
+        answered("done"),
+    )
+
+    answer = await run_turn(cfg, backend, no_drop)
+
+    assert answer.data["text"] == "done"
+    asked = [
+        message
+        for message in backend.calls[1][0]
+        if message.role == "assistant"
+        and message.tool_calls
+        and any(call.name == "fake__echo" for call in message.tool_calls)
+    ]
+    assert asked, "the echo exchange is in the model's second request"
+    assert asked[0].thinking == 'I should echo [MESSAGE:{"id": "cur.3"}]'
+    assert asked[0].content is None, "the model's own words are not annotated"
+    final = backend.calls[-1][0]
+    assert not any(
+        message.role == "tool" and without_id(message.content) == OLD
+        for message in final
+    ), "the whole exchange left the view"
+    assert not any(
+        message.role == "assistant"
+        and any(call.name == "fake__echo" for call in message.tool_calls)
+        for message in final
+    ), "the thinking message left with its result"
+
+
+@pytest.mark.asyncio
 async def test_the_model_fills_the_rebuild_itself(tmp_path, monkeypatch) -> None:
     """The automatic rebuild decides once; the model's own call carries its args."""
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))

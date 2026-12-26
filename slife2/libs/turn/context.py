@@ -44,10 +44,14 @@ a lazy keep-all); forcing every answer to name its turn ids removes both.
 
 **The live selection is the same decision, one question later.**  `_context_compact`
 asks which of the running turn's messages it no longer needs; `parse_live` reads
-that answer into the live message ids to drop, and `LIVE_REPLY` is its schema.
-The same call and failure rules apply (`slife2.plugins.context.server`; SDD
-§5.3): the harness calls the tool with the selector's raw arguments, and the
-tool checks them.  Its answer edits a view, never the history.
+that answer into the live message ids to drop.  The ids, the annotation the view
+writes and the schema `_context_compact` advertises belong to the selected
+`messages.live_context` policy (`MessagesPolicy.compact_schema`; the shipped
+`dual_granularity` builds it in `slife2.libs.turn.compact.live_schema`), because
+a compaction is defined in terms of those ids.  The same call and failure rules
+apply (`slife2.plugins.context.server`; SDD §5.3): the harness calls the tool
+with the selector's raw arguments, and the tool checks them.  Its answer edits a
+view, never the history.
 
 **Two annotations, one for a turn that ran and one for the turn running.**
 `turn_note` is the `[TURN:{…}]` footnote rebuilt turns carry: it is derived from
@@ -65,7 +69,7 @@ a copy of it.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -94,47 +98,6 @@ DECISION_TEMPLATES = {
     CONTEXT_REBUILD: "context_rebuild.j2",
     CONTEXT_COMPACT: "context_compact.j2",
     RECALL_SCREEN: "recall_screen.j2",
-}
-
-#: The live selector's tool schema: the decision call's `parameters`, so the
-#: live message ids are a typed argument rather than a sentence (`RECALL_REPLY`
-#: states the same for the decision model).  **The rules are here and not in
-#: the instruction** — the ids, the tool-exchange legality, the selection policy
-#: and the no-change answer are what the model fills, and the model's own call
-#: sees this schema but never a template (SDD §2.3).
-LIVE_REPLY: dict[str, Any] = {
-    "type": "object",
-    "description": "The live messages this turn's later calls no longer need.",
-    "additionalProperties": False,
-    "required": ["compact"],
-    "properties": {
-        "compact": {
-            "description": (
-                "The live message ids to drop: the ids the "
-                '`[MESSAGE:{"id": …}]` annotations show, historical or current. '
-                "Name only ids this view offers: the annotated ones, and — for "
-                "a tool exchange — the assistant message's id, which carries no "
-                "annotation of its own. That id is the one immediately before "
-                "the first result's in the same numbering (`cur.N` for the "
-                "running turn, `<turn_id>.N` for an earlier one); it is the "
-                "only id to write without an annotation, and any other id the "
-                "view does not offer is refused. A JSON array of "
-                "strings, never a string containing one; `[]` drops nothing, "
-                "and an empty object is not a decision. "
-                "Drop only what is completely irrelevant — a search or report "
-                "the turn has already used is the ordinary candidate. When the "
-                "context is not tight, prefer keeping a message later turns "
-                "might use; when it is filling up, keep only what this turn "
-                "still needs. A tool exchange goes as a whole: to drop one, "
-                "name both the assistant message of a tool exchange and every "
-                "result of its calls; a half-named exchange stays in the view "
-                "and the rest of the selection applies. An id this turn already "
-                "hid asks for the same view."
-            ),
-            "type": "array",
-            "items": {"type": "string"},
-        }
-    },
 }
 
 #: The `keep` field both rebuild decisions answer: the first over the turns in
@@ -264,8 +227,8 @@ RECALL_REPLY: dict[str, Any] = {
 #: out; `[]` keeps none.  **No action word and no `recall` half**: the complete
 #: context carries the first decision's own `_context_rebuild` call, and an
 #: ids-only reply cannot be copied from it.  The rules are here and not in the
-#: template for `LIVE_REPLY`'s reason: the schema is what the model fills, and
-#: the model's own call never sees a template.
+#: template for the live selector schema's reason: the schema is what the model
+#: fills, and the model's own call never sees a template.
 SCREEN_REPLY: dict[str, Any] = {
     "type": "object",
     "description": (
@@ -720,7 +683,8 @@ def decision_instruction(usage: str, tool: str) -> str:
     `recall_screen.j2` on purpose: the decisions need different emphases, and a
     shared envelope made a calibration of one move the other.  Each template
     names its own tool and carries its own task; the field rules stay in its
-    schema (`RECALL_REPLY` / `LIVE_REPLY` / `SCREEN_REPLY`).
+    schema (`RECALL_REPLY` / the selected policy's `compact_schema` /
+    `SCREEN_REPLY`).
 
     **The call is the whole answer.**  The model must not continue the
     conversation's own tool calls or answer in prose; it names the tool and
@@ -1285,7 +1249,10 @@ def without_lead(content: Any, note: str) -> Any:
 
 
 def messages_from_turns(
-    turns: Sequence[Mapping[str, Any]], *, head: Mapping[str, Any] | None = None
+    turns: Sequence[Mapping[str, Any]],
+    *,
+    head: Mapping[str, Any] | None = None,
+    message_id: Callable[[int, int], str] | None = None,
 ) -> list[dict[str, Any]]:
     """The **one** turn→messages builder, shared by restore and the rebuild.
 
@@ -1298,12 +1265,17 @@ def messages_from_turns(
     it would be this module deciding something it was not asked about.
 
     Each turn contributes a footnote-carrying copy of its first message followed
-    by the rest of the row verbatim, and every message carries its **live id**
-    (`_mid`) — `{turn_id}.{index}` — so the view can annotate it the way the
-    `[TURN:]` footnote annotates the turn.  **The first message is copied and not
-    mutated**, because the row a caller handed in is the row as stored: a builder
-    that wrote a footnote into it would corrupt the very thing it is reading, and
-    the second turn of a rebuild would carry two.
+    by the rest of the row verbatim.  `message_id` is the selected policy's
+    live-id scheme (`MessagesPolicy.turn_message_id`): when it is handed in,
+    every message carries its **live id** (`_mid`) as `message_id(turn_id,
+    index)` — `{turn_id}.{index}` for the shipped kind — so the view can
+    annotate it the way the `[TURN:]` footnote annotates the turn.  It is the
+    policy's and not spelled here, because the ids a rebuild derives and the ids
+    a live turn's own messages get must be one scheme; a caller with no view to
+    annotate (the recall screen) passes none.  **The first message is copied and
+    not mutated**, because the row a caller handed in is the row as stored: a
+    builder that wrote a footnote into it would corrupt the very thing it is
+    reading, and the second turn of a rebuild would carry two.
     """
     built: list[dict[str, Any]] = [dict(head)] if head else []
     for turn in turns:
@@ -1318,13 +1290,15 @@ def messages_from_turns(
             str(turn.get("channel") or ""),
         )
         first = dict(messages[0])
-        first["_mid"] = f"{turn_id}.0"
+        if message_id is not None:
+            first["_mid"] = message_id(turn_id, 0)
         if note:
             first["content"] = with_note(first.get("content"), note)
         built.append(first)
         for index, message in enumerate(messages[1:], start=1):
             carried = dict(message)
-            carried["_mid"] = f"{turn_id}.{index}"
+            if message_id is not None:
+                carried["_mid"] = message_id(turn_id, index)
             built.append(carried)
     return built
 

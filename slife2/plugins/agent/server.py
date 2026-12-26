@@ -202,7 +202,7 @@ def build_server(
     mcp: FastMCP = house_server(
         SERVER_NAME, instructions=INSTRUCTIONS, lifespan=lifespan
     )
-    core.register_tools(mcp)
+    core.register_tools(mcp, config)
     model_tools.register_tools(mcp, core)
     membership.register_tools(mcp, core, mesh_client=mesh_client)
     return mcp

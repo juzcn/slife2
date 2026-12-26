@@ -75,7 +75,6 @@ from slife2.libs.plugin.vocabulary import NOTHING_WAITING
 from slife2.libs.store.db import TurnStore
 from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
-    LIVE_REPLY,
     RECALL_REPLY,
     TURN_PREFIX,
     TURN_PROMPT_PREFIX,
@@ -482,7 +481,10 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     # paths.
     by_name = {tool.name: tool for tool in tools}
     assert by_name["_context_rebuild"].input_schema == RECALL_REPLY
-    assert by_name["_context_compact"].input_schema == LIVE_REPLY
+    assert (
+        by_name["_context_compact"].input_schema
+        == default_config().messages_policy.compact_schema()
+    )
 
 
 @pytest.mark.asyncio

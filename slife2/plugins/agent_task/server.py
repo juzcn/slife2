@@ -1073,6 +1073,7 @@ def build_server(
             # whole exchange, and the answer the task hands back is its own.
             # The task's policy snapshot renders the view.
             present=lambda messages: turn.policy.compact_view(messages, turn.hidden),
+            live_id=turn.policy.live_id,
             background=False,
         )
         # **The loop, for the one tool that reads its bill.**  The registry was

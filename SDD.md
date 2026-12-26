@@ -1009,8 +1009,9 @@ ordinary declared tools whose calls the harness writes into the conversation.
 itself, and both edit what the turn runs on without touching the record.
 
 **Both carry the decision's schema.** `_context_rebuild`'s `parameters` are
-`RECALL_REPLY` and `_context_compact`'s are `LIVE_REPLY`: a call with those
-arguments is a selection, checked by the tool before it is applied (§5.5). The
+`RECALL_REPLY` and `_context_compact`'s are the selected `messages.live_context`
+policy's `compact_schema` (the shipped kind's `compact.live_schema`): a call with
+those arguments is a selection, checked by the tool before it is applied (§5.5). The
 automatic call asks the tool's helper (`__context_rebuild_helper` /
 `__context_compact_helper`) for the raw arguments, then calls the tool with them;
 **a call with no selection is refused**, never answered by running a decision
@@ -1296,14 +1297,23 @@ Rules:
 - **A rebuilt turn carries a footnote** naming its id, channel, and span
   (`turn_note`). The newest turn is annotated after saving with the same
   timestamps and channel, so live and rebuilt spelling are byte-identical.
-- **Every addressable message carries a live id**: `{turn_id}.{index}`
-  historical, `cur.{index}` for the running turn. The view writes it as
-  `[MESSAGE:{"id": …}]` on the messages the model did not write — the person's
-  and the tool's — and keeps it on the others for the exchange rule. It is never
-  stored; a turn's ids enter the live list when its id arrives, with the same
-  spelling a rebuild derives from the row. The selector's view annotates a tool
-  exchange's assistant message too; the model's own view does not, so the schema
-  tells it that message's id is the one immediately before the first result's. A
+- **Every addressable message carries a live id, in the selected
+  `messages.live_context` policy's scheme**: `{turn_id}.{index}` historical,
+  `cur.{index}` for the running turn (the opening is `cur.0`), the shipped
+  kind's spelling. The policy owns the scheme — `turn_message_id`, `live_id`,
+  `compact_schema`, `compact_selectable`, `compact_unknown` — so the view, the
+  events, a rebuilt row and the tool's schema name a message identically. The
+  view writes the id as `[MESSAGE:{"id": …}]` on what the model is reading: the
+  person's message and the tool result in their content, and an assistant
+  message's thinking when it carries thinking. An assistant message's content is
+  never annotated — a marker there is a sentence the model never wrote and it
+  copies it into the next answer (a live session showed the `cur.N` chain
+  growing once per call). The annotation is never stored; a turn's ids enter the
+  live list when its id arrives, with the same spelling a rebuild derives from
+  the row. **A message is a drop candidate only when it can be named**: the
+  annotated messages and, for a tool exchange, its assistant message even
+  without an annotation (its id is the one immediately before the first
+  result's, which the schema states). A plain assistant answer is not offered. A
   compaction's ids are the ones `_context_compact` accepts.
 - **The turn running carries a prompt, not a footnote.** `[TURN-PROMPT:{…}]`
   is added before the turn and removed before it is saved (`without_lead`), so
@@ -1317,25 +1327,27 @@ Rules:
 
 **The context compaction is a view, not an edit.** `_context_compact` hides the
 live ids this turn no longer needs from the list the rest of the turn is sent.
-The selected `messages.live_context` policy's compaction half renders that view and decides the exchange
-rule (`libs/turn/policy.py`); the shipped kind's pure rules live in
-`libs/turn/compact.py`. A call with `compact` is a selection checked against
-the view; a call with no `compact` is refused, and the harness asks
-`__context_compact_helper` first under §5.3's contract. The annotation is on the
-person's and the tool's
-messages alone: an assistant message's content is what the model said, and a
-marker there is a sentence it never wrote that it copies into the next answer (a
-live session showed the `cur.N` chain growing once per call). **Nothing is
+The selected `messages.live_context` policy's compaction half renders that view,
+its annotations and its candidates and decides the exchange rule
+(`libs/turn/policy.py`); the shipped kind's pure rules — the message-id scheme
+included — live in `libs/turn/compact.py`. A call with `compact` is a selection
+checked against the view; a call with no `compact` is refused, and the harness
+asks `__context_compact_helper` first under §5.3's contract. The annotation is
+on the person's and the tool's messages and on an assistant message's thinking,
+never on the assistant's own content or on the fixed two (the system prompt and
+the turn's opening message). The selector is sent the same annotated view the
+turn's model reads. **Nothing is
 removed**: the live list, the turn's row, `covered` and the store's live-context
 list are the conversation, and the next turn starts from the full list. The
-system message and the turn's opening message are the fixed two; the annotated
-messages — and, for a tool exchange, its assistant message — are the model's to
-drop. The exchange rule is the schema's, and the harness **keeps a half-named
-exchange and applies the rest** (`policy.compact_apply`; the shipped kind uses
-`split_exchanges`), so one unnamed member does
-not discard the ids the model did name. **A selection naming an id the view does
-not offer is refused whole** rather than filtered; an id an earlier compaction
-already hid is already applied. A decision that fails or cannot be read compacts
+annotated messages, a thinking message and, for a tool exchange, its assistant
+message are the model's to drop; a message the view cannot name (an empty
+exchange member with no id, such as a repaired placeholder) is never dropped,
+because the exchange rule **keeps a half-named exchange and applies the rest**
+(`policy.compact_apply`; the shipped kind uses `split_exchanges`) and holds an
+exchange with an unnameable member whole, so one unnamed member does not discard
+the ids the model did name and no orphan call or result is left behind. **A
+selection naming an id the view does not offer is refused whole** rather than
+filtered; an id an earlier compaction already hid is already applied. A decision that fails or cannot be read compacts
 nothing and the turn continues (Appendix C); one that keeps everything, fails, or
 is refused stops the automated pass for the rest of the turn. The model can
 still call `_context_compact`, and a later successful call resumes the pass. **The
@@ -1394,8 +1406,12 @@ dotted path.
 **Each surface owns the mechanical half of its policy.** The `messages` kind is
 the contract between a turn-granularity rebuild and a message-granularity
 compaction: rebuild methods price a turn, compute the recall budget, fit the
-candidates and render the selected turns; compaction methods render the live
-view (`compact_view`), decide whether the threshold is due and project the
+candidates, render the selected turns and name each historical message
+(`turn_message_id`); the policy also owns the live id of a running-turn message
+(`live_id`), the `_context_compact` schema describing those ids
+(`compact_schema`), the candidates a view offers (`compact_selectable`) and the
+view check of a selection (`compact_unknown`); compaction methods render the
+live view (`compact_view`), decide whether the threshold is due and project the
 selector's view and candidates (`compact_due`), hide the selected messages
 under the policy's exchange rule (`compact_apply`), and price the view left
 (`compact_usage`) (`slife2.libs.turn.policy`). The decision model's
