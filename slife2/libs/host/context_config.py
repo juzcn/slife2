@@ -59,24 +59,26 @@ from slife2.libs.host.section import (
     read_text,
     refuse_unknown,
 )
+from slife2.libs.live_context import (
+    MessagesPolicy,
+    MessagesSettings,
+    build_messages_policy,
+    messages_policy_kinds,
+    shipped_messages_policy,
+)
 from slife2.libs.turn.policy import (
     AUTOLOAD_UNLOAD,
     DEFAULT_TOOL_RESULT_BYTES,
-    DUAL_GRANULARITY,
     KEEP_HEAD_DUMP,
     KEEP_HEAD_TAIL_DUMP,
     MIN_TOOL_RESULT_BYTES,
     REQUIRED_AUTOLOAD,
-    MessagesPolicy,
-    MessagesSettings,
     ToolLoadPolicy,
     ToolLoadSettings,
     ToolResultPolicy,
     ToolResultSettings,
-    build_messages_policy,
     build_tool_load_policy,
     build_tool_result_policy,
-    messages_policy_kinds,
     tool_load_policy_kinds,
     tool_result_policy_kinds,
 )
@@ -509,14 +511,15 @@ def _layout(
     raw_eval = raw.get("eval")
     settings = parse_section(raw_eval, "eval", EvalSettings(), _EVAL_FIELDS)
     messages = surfaces["messages.live_context"].policies
+    shipped = shipped_messages_policy()
     # **An absent `eval.policies` follows the definitions when
     # `dual_granularity` is not one of them.**  The default stays
     # `dual_granularity` when the home defines it; a home that names its
     # definitions otherwise must load without writing an `eval:` section it
     # never asked for.
     if not (isinstance(raw_eval, dict) and "policies" in raw_eval):
-        if DUAL_GRANULARITY.name in messages:
-            settings = replace(settings, policies=(DUAL_GRANULARITY.name,))
+        if shipped.name in messages:
+            settings = replace(settings, policies=(shipped.name,))
         else:
             settings = replace(settings, policies=tuple(sorted(messages)))
     defined = ", ".join(sorted(messages))
@@ -559,6 +562,7 @@ def builtin_context_config() -> ContextConfig:
     working surface selection without writing a home.  A home file is always
     loaded from disk; no real home falls back to this.
     """
+    shipped = shipped_messages_policy()
     return ContextConfig(
         path=None,
         surfaces={
@@ -577,8 +581,8 @@ def builtin_context_config() -> ContextConfig:
             ),
             "messages.live_context": Surface(
                 path="messages.live_context",
-                selected=DUAL_GRANULARITY.name,
-                policies={DUAL_GRANULARITY.name: DUAL_GRANULARITY},
+                selected=shipped.name,
+                policies={shipped.name: shipped},
             ),
         },
         trace=TraceSettings(enabled=False),

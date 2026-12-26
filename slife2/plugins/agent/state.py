@@ -15,9 +15,9 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from slife2.libs.live_context.contract import MessagesPolicy
 from slife2.libs.turn.loop import AgentLoop, TurnResult
 from slife2.libs.turn.messages import Message, Usage
-from slife2.libs.turn.policy import MessagesPolicy
 
 
 @dataclass(eq=False)

@@ -70,6 +70,8 @@ from slife2.libs.host.config import Config
 from slife2.libs.host.paths import home, subagent_file
 from slife2.libs.host.runtime import STAFFING_ATTENDED, post_of, staffing_of
 from slife2.libs.host.subagents import SubagentSpec, subagent_spec
+from slife2.libs.live_context.kinds.dual_granularity import compact
+from slife2.libs.live_context.kinds.dual_granularity.decisions import RECALL_REPLY
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
     ConversationId,
@@ -90,9 +92,8 @@ from slife2.libs.plugin.vocabulary import (
     NOTHING_WAITING,
     TRANSCRIPT,
 )
-from slife2.libs.turn import attachments, compact, plan
+from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
-    RECALL_REPLY,
     failure_text,
     turn_failed_note,
     turn_interrupted_note,
@@ -2806,7 +2807,9 @@ class AgentCore:
         """
         # The parameter shadows the module for this body; the view helpers are
         # this alias, and `compact` is the selection the model named.
-        from slife2.libs.turn import compact as compact_view
+        from slife2.libs.live_context.kinds.dual_granularity import (
+            compact as compact_view,
+        )
 
         conversation_id = request_conversation(ctx)
         if not conversation_id:

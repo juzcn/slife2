@@ -118,6 +118,8 @@ from slife2.libs.host.config import (
 from slife2.libs.host.paths import home_key, subagent_file
 from slife2.libs.host.runtime import post_of
 from slife2.libs.host.subagents import subagent_spec
+from slife2.libs.live_context.contract import MessagesPolicy
+from slife2.libs.live_context.kinds.dual_granularity import compact
 from slife2.libs.model.base import LLMBackend
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
@@ -149,7 +151,7 @@ from slife2.libs.plugin.vocabulary import (
 from slife2.libs.plugin.vocabulary import (
     AGENT_TASK_MARKER as MARKER_PREFIX,
 )
-from slife2.libs.turn import attachments, compact, plan
+from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
     failure_text,
     turn_prompt_lead,
@@ -163,7 +165,6 @@ from slife2.libs.turn.events import (
 )
 from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.policy import MessagesPolicy
 from slife2.libs.turn.prompt import opening_messages, render_instruction
 from slife2.libs.turn.runtime import (
     ModelRef,

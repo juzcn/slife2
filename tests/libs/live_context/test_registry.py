@@ -1,0 +1,63 @@
+"""The `messages.live_context` registry: sorted kinds, lazy imports, the shipped default."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+from slife2.libs.live_context import (
+    SHIPPED_MESSAGES_KIND,
+    MessagesSettings,
+    build_messages_policy,
+    messages_policy_kinds,
+    shipped_messages_policy,
+)
+from slife2.libs.live_context.kinds.dual_granularity import (
+    DUAL_GRANULARITY,
+    DualGranularityPolicy,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def _fresh_python(code: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", "-c", code],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+def test_the_kind_package_is_imported_only_when_a_definition_selects_it() -> None:
+    """**A home running one kind never imports another kind's package.**
+
+    The registry names kinds by string and imports the package inside the
+    builder; importing `slife2.libs.live_context` alone must stay free of any
+    `kinds` package.  Asserted in a fresh interpreter, because this one has
+    already imported the kind to test it.
+    """
+    result = _fresh_python(
+        "import sys, slife2.libs.live_context as lc; "
+        "print(any(m.startswith('slife2.libs.live_context.kinds') for m in sys.modules))"
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "False"
+
+
+def test_the_shipped_kind_is_the_one_the_registry_builds() -> None:
+    assert SHIPPED_MESSAGES_KIND == "dual_granularity"
+    assert messages_policy_kinds() == ("dual_granularity",)
+    assert isinstance(shipped_messages_policy(), DualGranularityPolicy)
+    assert shipped_messages_policy().name == DUAL_GRANULARITY.name
+
+
+def test_a_named_definition_keeps_its_name_over_the_kind() -> None:
+    policy = build_messages_policy(
+        "dual_granularity_tight", "dual_granularity", MessagesSettings(ceiling=0.6)
+    )
+    assert policy.name == "dual_granularity_tight"
+    assert policy.kind == "dual_granularity"
+    assert policy.settings.ceiling == 0.6

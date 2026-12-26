@@ -107,6 +107,9 @@ from slife2.libs.host.config import (
 )
 from slife2.libs.host.context_config import TraceSettings
 from slife2.libs.host.paths import agents_dir, home, home_key
+from slife2.libs.live_context.contract import MessagesPolicy, MessagesSettings
+from slife2.libs.live_context.kinds.dual_granularity import decisions
+from slife2.libs.live_context.kinds.dual_granularity.decisions import Decision
 from slife2.libs.paging import page_window
 from slife2.libs.plugin.audience import FOR_THE_MODEL
 from slife2.libs.plugin.protocol import (
@@ -131,10 +134,8 @@ from slife2.libs.store.db import (
 )
 from slife2.libs.store.index import MAX_PAGE, Embedder, page_limit, time_window
 from slife2.libs.store.textindex import EmptyQuery, terms
-from slife2.libs.turn import context as decisions
-from slife2.libs.turn.context import Decision
+from slife2.libs.turn.context import context_usage, failure_text, messages_from_turns
 from slife2.libs.turn.messages import StreamChatResult, ToolSpec, Usage
-from slife2.libs.turn.policy import MessagesPolicy, MessagesSettings
 from slife2.libs.turn.tokens import estimate_message_tokens, estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
@@ -714,7 +715,7 @@ def build_server(
             )
         except Exception as exc:  # noqa: BLE001 — instrumentation, not the work
             logger.warning(
-                "context_trace_failed reason=%s", decisions.failure_text(exc)
+                "context_trace_failed reason=%s", failure_text(exc)
             )
 
     #: Files whose indexes have been brought up to date, once per process.  A
@@ -1504,9 +1505,9 @@ def build_server(
             logger.info("%s_unanswered reason=%s", subject, exc.reason)
             return {"arguments": "", "failure": exc.reason}
         except Exception as exc:  # noqa: BLE001 — a fallback, not a failure mode
-            logger.info("%s_failed reason=%s", subject, decisions.failure_text(exc))
+            logger.info("%s_failed reason=%s", subject, failure_text(exc))
             logger.debug("the %s call raised", who, exc_info=True)
-            return {"arguments": "", "failure": decisions.failure_text(exc)}
+            return {"arguments": "", "failure": failure_text(exc)}
 
     @mcp.tool(name=CONTEXT_REBUILD_HELPER)
     async def context_rebuild_helper(
@@ -1542,7 +1543,7 @@ def build_server(
         """
         if prompt_window <= 0:
             prompt_window = _configured_prompt_window(model)
-        usage, _used = decisions.context_usage(context_tokens, prompt_window)
+        usage, _used = context_usage(context_tokens, prompt_window)
         return await helper_answer(
             "recall_decision",
             "decision",
@@ -1588,7 +1589,7 @@ def build_server(
             subagent: Which of that agent's conversations; empty for its own.
             context_tokens: The last call's measured size.
         """
-        usage, _used = decisions.context_usage(context_tokens, prompt_window)
+        usage, _used = context_usage(context_tokens, prompt_window)
         return await helper_answer(
             "live_selector",
             "selector",
@@ -1742,7 +1743,7 @@ def build_server(
         # **The conversation is the input.**  The rebuild runs at the first
         # boundary, after the turn's message was appended (or mid-turn, after a
         # cut-in); there is no separate prompt to pass.
-        usage, _used = decisions.context_usage(context_tokens, prompt_window)
+        usage, _used = context_usage(context_tokens, prompt_window)
         if selection is not None:
             # **The caller's selection** — the model's own call, or the harness
             # carrying the selection the decision model returned.  A refusal is
@@ -1848,7 +1849,7 @@ def build_server(
             except Exception as exc:  # noqa: BLE001 — instrumentation, not the work
                 logger.debug(
                     "context_trace_costs_failed reason=%s",
-                    decisions.failure_text(exc),
+                    failure_text(exc),
                 )
                 return []
             return [
@@ -2400,7 +2401,7 @@ def build_server(
         try:
             scored = await embedding_for().rerank(ask, documents, top_n=len(documents))
         except Exception as exc:  # noqa: BLE001 — an optional stage's failure
-            logger.info("recall_rerank_failed reason=%s", decisions.failure_text(exc))
+            logger.info("recall_rerank_failed reason=%s", failure_text(exc))
             logger.debug("the rerank call raised", exc_info=True)
             return order, "failed", []
         if scored is None:
@@ -2454,7 +2455,7 @@ def build_server(
         """
         shown = decisions.union(base, recalled)
         records = await off_loop(_strict_records, store, shown)
-        context = decisions.messages_from_turns(
+        context = messages_from_turns(
             [record.to_wire() for record in records], head=_head(messages)
         )
         if carried > 0:
@@ -2469,7 +2470,7 @@ def build_server(
         except Exception as exc:  # noqa: BLE001 — an optional stage's failure
             logger.info(
                 "recall_screen_failed reason=%s fallback=recall",
-                decisions.failure_text(exc),
+                failure_text(exc),
             )
             logger.debug("the recall screen call raised", exc_info=True)
             return shown, "failed"

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.turn.compact import (
+from slife2.libs.live_context.kinds.dual_granularity.compact import (
     Compacted,
     due,
     opening,
@@ -373,7 +373,9 @@ def test_a_task_report_claims_no_record() -> None:
 def test_the_two_compaction_refusals_are_one_sentence_each() -> None:
     """Both servers that serve `_context_compact` read these; the copies they each
     carried were model-facing text that could drift."""
-    from slife2.libs.turn import compact as compact_module
+    from slife2.libs.live_context.kinds.dual_granularity import (
+        compact as compact_module,
+    )
 
     assert compact_module.NO_SELECTION.startswith("a compaction needs a selection")
     assert (

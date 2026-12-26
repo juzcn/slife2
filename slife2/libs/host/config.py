@@ -156,8 +156,8 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from slife2.libs.host.context_config import ContextConfig
+    from slife2.libs.live_context.contract import MessagesPolicy
     from slife2.libs.turn.policy import (
-        MessagesPolicy,
         ToolLoadPolicy,
         ToolResultPolicy,
     )

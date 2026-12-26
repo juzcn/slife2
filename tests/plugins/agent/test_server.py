@@ -64,6 +64,7 @@ from slife2.libs.host.config import (
     default_config,
 )
 from slife2.libs.host.paths import agents_dir, subagent_dirs, subagent_file
+from slife2.libs.live_context.kinds.dual_granularity.decisions import RECALL_REPLY
 from slife2.libs.model.base import Chunk, Stream
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
@@ -75,7 +76,6 @@ from slife2.libs.plugin.vocabulary import NOTHING_WAITING
 from slife2.libs.store.db import TurnStore
 from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
-    RECALL_REPLY,
     TURN_PREFIX,
     TURN_PROMPT_PREFIX,
     TURN_SUFFIX,

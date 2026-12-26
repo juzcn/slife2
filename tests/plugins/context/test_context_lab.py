@@ -16,12 +16,12 @@ from fastmcp.exceptions import ToolError
 from slife2.lab.trace import read_events, trace_file
 from slife2.libs.host.config import default_config
 from slife2.libs.host.context_config import TraceSettings
-from slife2.libs.turn.messages import Message
-from slife2.libs.turn.policy import (
+from slife2.libs.live_context import MessagesSettings
+from slife2.libs.live_context.kinds.dual_granularity import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
-    MessagesSettings,
 )
+from slife2.libs.turn.messages import Message
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.plugins.context.server import build_server
 from tests.fakes import StubEmbedder

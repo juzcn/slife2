@@ -28,13 +28,15 @@ import slife2.plugins.context.server as context_server
 from slife2.helpers.timeutil import BOUND_GRAMMAR
 from slife2.libs.host.config import default_config, load_cached
 from slife2.libs.host.paths import agent_dir, register_home, subagent_path
+from slife2.libs.live_context.kinds.dual_granularity.compact import live_schema
+from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+    RECALL_REPLY,
+    SCREEN_REPLY,
+)
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.store.db import EMBED_TEXT_VERSION, TurnStore
 from slife2.libs.store.index import MAX_PAGE
-from slife2.libs.turn.compact import live_schema
 from slife2.libs.turn.context import (
-    RECALL_REPLY,
-    SCREEN_REPLY,
     turn_footnote,
     turn_note,
 )
@@ -3332,7 +3334,10 @@ def test_a_keep_list_of_stringly_ids_is_coerced_rather_than_refused() -> None:
     `recall` beside the keep-list was ignored in silence.  What an id is, is
     `normalise_ids`'s to decide, and the two now read as one rule.
     """
-    from slife2.libs.turn.context import Decision, parse_with_reason
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        Decision,
+        parse_with_reason,
+    )
 
     def parse(reply: str) -> Decision | None:
         """The decision half of the one reader — `parse` was superseded by
@@ -3371,7 +3376,10 @@ def test_a_recall_carries_sentences_as_separate_questions() -> None:
     six-word sentence asked for exactly matches nothing.  Blank sentences are
     nothing asked, and a value that is not a list of strings is a reply the
     build does not obey."""
-    from slife2.libs.turn.context import Decision, parse_with_reason
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        Decision,
+        parse_with_reason,
+    )
 
     def parse(reply: str) -> Decision | None:
         """The decision half of the one reader — `parse` was superseded by
@@ -3406,7 +3414,9 @@ def test_a_refusal_names_the_field_a_repair_has_to_fix() -> None:
     the field is and what shape it takes — "unparsed" would be a repair with
     nothing to act on.
     """
-    from slife2.libs.turn.context import parse_with_reason
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        parse_with_reason,
+    )
 
     for reply, fragment in (
         ("no object here", "not one JSON object"),

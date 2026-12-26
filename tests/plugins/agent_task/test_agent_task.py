@@ -61,6 +61,7 @@ from slife2.libs.host.config import (
     default_config,
 )
 from slife2.libs.host.paths import home_key, subagent_file
+from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
 from slife2.libs.model.base import Chunk
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
@@ -77,7 +78,6 @@ from slife2.libs.turn.events import (
     TurnFinished,
 )
 from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife2.libs.turn.policy import DUAL_GRANULARITY
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,

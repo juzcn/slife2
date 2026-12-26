@@ -24,9 +24,9 @@ from fakes import (
 
 import slife2.libs.harness.async_tasks as async_tasks
 from slife2.libs.harness.async_tasks import cancel_async
+from slife2.libs.live_context.kinds.dual_granularity.compact import live_id
 from slife2.libs.model.base import Chunk, ToolCallDelta
 from slife2.libs.turn import attachments
-from slife2.libs.turn.compact import live_id
 from slife2.libs.turn.events import (
     PREVIEW_CHARS,
     MessageCutIn,

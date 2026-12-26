@@ -7,28 +7,31 @@ from typing import Any
 import pytest
 
 from slife2.libs.harness import dumps
-from slife2.libs.turn import compact
-from slife2.libs.turn import context as decisions
+from slife2.libs.live_context import (
+    MessagesSettings,
+    build_messages_policy,
+    messages_policy_kinds,
+)
+from slife2.libs.live_context.kinds.dual_granularity import (
+    DUAL_GRANULARITY,
+    DualGranularityPolicy,
+    compact,
+)
+from slife2.libs.turn.context import messages_from_turns
 from slife2.libs.turn.messages import Message, ToolCall
 from slife2.libs.turn.policy import (
     AUTOLOAD_UNLOAD,
-    DUAL_GRANULARITY,
     KEEP_HEAD_DUMP,
     KEEP_HEAD_TAIL_DUMP,
-    MESSAGES_POLICY_KINDS,
     TOOL_LOAD_POLICY_KINDS,
     TOOL_RESULT_POLICY_KINDS,
     AutoloadUnloadPolicy,
-    DualGranularityPolicy,
     KeepHeadDumpPolicy,
     KeepHeadTailDumpPolicy,
-    MessagesSettings,
     ToolLoadSettings,
     ToolResultSettings,
-    build_messages_policy,
     build_tool_load_policy,
     build_tool_result_policy,
-    messages_policy_kinds,
     tool_load_policy_kinds,
     tool_result_policy_kinds,
 )
@@ -73,7 +76,7 @@ def test_the_dual_granularity_policy_is_the_shipped_arithmetic() -> None:
 def test_the_dual_granularity_policy_renders_the_one_builder() -> None:
     rows = [_turn(1, "first"), _turn(2, "second")]
     head = {"role": "system", "content": "You are jack."}
-    assert DUAL_GRANULARITY.render(rows, head=head) == decisions.messages_from_turns(
+    assert DUAL_GRANULARITY.render(rows, head=head) == messages_from_turns(
         rows, head=head, message_id=DUAL_GRANULARITY.turn_message_id
     )
 
@@ -180,8 +183,11 @@ def test_a_definition_carries_a_name_kind_and_settings() -> None:
 
 
 def test_the_registry_names_and_builds_kinds() -> None:
-    assert MESSAGES_POLICY_KINDS == {"dual_granularity": DualGranularityPolicy}
-    assert "dual_granularity" in messages_policy_kinds()
+    assert messages_policy_kinds() == ("dual_granularity",)
+    assert isinstance(
+        build_messages_policy("p", "dual_granularity", MessagesSettings()),
+        DualGranularityPolicy,
+    )
     assert TOOL_LOAD_POLICY_KINDS == {"autoload_unload": AutoloadUnloadPolicy}
     assert tool_load_policy_kinds() == ("autoload_unload",)
     assert TOOL_RESULT_POLICY_KINDS == {

@@ -21,12 +21,12 @@ from slife2.libs.host.config import (
     TOOLHUB_SERVER_NAME,
     default_config,
 )
+from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+from slife2.libs.live_context.kinds.dual_granularity.compact import report
+from slife2.libs.live_context.kinds.dual_granularity.compact import view as compact_view
 from slife2.libs.plugin.protocol import UnreadableAnswer, unreadable
-from slife2.libs.turn.compact import report
-from slife2.libs.turn.compact import view as compact_view
 from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.messages import Message, ToolCall, Usage
-from slife2.libs.turn.policy import DUAL_GRANULARITY
 from slife2.libs.turn.runtime import (
     HelperArguments,
     ModelRef,

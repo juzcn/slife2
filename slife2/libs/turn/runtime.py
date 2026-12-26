@@ -51,6 +51,8 @@ from slife2.libs.host.config import (
     Config,
     for_the_call,
 )
+from slife2.libs.live_context.contract import MessagesPolicy
+from slife2.libs.live_context.kinds.dual_granularity import compact, decisions
 from slife2.libs.model.base import LLMBackend
 from slife2.libs.plugin.audience import (
     ConversationId,
@@ -63,11 +65,10 @@ from slife2.libs.plugin.protocol import (
     tool_payload,
     unreadable,
 )
-from slife2.libs.turn import compact
-from slife2.libs.turn import context as decisions
+from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.loop import AgentLoop, AutoCall
 from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.policy import MessagesPolicy, ToolResultPolicy
+from slife2.libs.turn.policy import ToolResultPolicy
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
@@ -409,7 +410,7 @@ def _rebuild_answer(
     messages: list[Message], rebuilt: Rebuilt, prompt_window: int
 ) -> str:
     """The model-facing report after a rebuild, sized from the list it left."""
-    tokens = decisions.context_usage(
+    tokens = context_usage(
         estimate_turn_tokens([message.to_record() for message in messages]),
         prompt_window,
     )[0]

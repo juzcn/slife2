@@ -68,10 +68,10 @@ from slife2.libs.host.context_config import (
     ContextConfigError,
     load_context_config,
 )
+from slife2.libs.live_context.contract import MessagesPolicy
+from slife2.libs.live_context.kinds.dual_granularity import decisions
 from slife2.libs.store.db import TurnStore
 from slife2.libs.store.index import MAX_PAGE
-from slife2.libs.turn import context as decisions
-from slife2.libs.turn.policy import MessagesPolicy
 from slife2.libs.turn.tokens import (
     estimate_message_tokens,
     estimate_text_tokens,

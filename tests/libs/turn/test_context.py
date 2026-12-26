@@ -12,8 +12,8 @@ import json
 import pytest
 
 from slife2.helpers.timeutil import BOUND_GRAMMAR
-from slife2.libs.turn.compact import live_schema
-from slife2.libs.turn.context import (
+from slife2.libs.live_context.kinds.dual_granularity.compact import live_schema
+from slife2.libs.live_context.kinds.dual_granularity.decisions import (
     RECALL_REPLY,
     SCREEN_REPLY,
     conversation_text,
@@ -22,11 +22,13 @@ from slife2.libs.turn.context import (
     parse_screen,
     parse_with_reason,
     rebuild_report,
+    without_decision_pairs,
+)
+from slife2.libs.turn.context import (
     turn_failed_error,
     turn_failed_note,
     turn_interrupted_note,
     turn_interrupted_reason,
-    without_decision_pairs,
 )
 from slife2.libs.turn.tools import (
     CONTEXT_COMPACT,
@@ -125,7 +127,9 @@ def test_the_paired_rebuild_arguments_map_to_the_internal_selection() -> None:
     first order); an action word (`clear`/`keep`/`ids`), a missing `turn_ids`,
     an unknown key in `keep`, or a missing half is a refusal the tool reports.
     """
-    from slife2.libs.turn.context import rebuild_selection
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        rebuild_selection,
+    )
 
     assert rebuild_selection({"turn_ids": [3, 1, 3]}, {}) == {
         "context": [3, 1],
@@ -178,7 +182,9 @@ def test_an_assembly_failure_names_its_reason_and_the_outcome() -> None:
     The failure is attributed to the tool the agent knows — not to the
     agent-invisible helper — and says what the fallback left the turn with.
     """
-    from slife2.libs.turn.context import assembly_failure
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        assembly_failure,
+    )
 
     assert assembly_failure(
         "RuntimeError: down", "nothing was rebuilt, and the context in hand is kept"
