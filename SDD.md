@@ -2990,11 +2990,10 @@ each defining and selecting its own policy (§5.5):
 | `organization:` | The agent server (the prompt), `slife2-a2a` (the card, the roster and the remote mesh namespace), and the CLI (`--post`) |
 
 **The machine file is `~/.slife2/machine.yaml`**, or the path
-`SLIFE2_MACHINE_CONFIG` names; in the development environment (§11.3) it is the
-checkout's own `machine.yaml`, so the file moves with the code that reads it.
-The launcher pins the resolved path into each server it spawns, whose working
-directory is the runtime directory. It holds the sections whose reader is one
-shared set of plugins, so they cannot differ per home:
+`SLIFE2_MACHINE_CONFIG` names; a home that is a checkout (§11.3) reads the
+checkout's own `machine.yaml`, so the file moves with the code that reads it. It
+holds the sections whose reader is one shared set of plugins, so they cannot
+differ per home:
 
 | Machine section | Reader |
 |---|---|
@@ -3154,9 +3153,12 @@ this project; every other working directory is production and uses `~/.slife2`,
 and a subdirectory of a checkout is production too. A marker that cannot be read
 is refused rather than read as an installation.
 
-The machine config follows the same rule: a checkout reads its own
-`machine.yaml`, so it is never paired with the copy an older installation seeded
-in `~/.slife2` (a key the checkout dropped would refuse startup).
+The machine config follows the home: one that is a checkout reads the checkout's
+own `machine.yaml` beside `slife2.yaml` — the same `checkout_root` test, asked of
+the home rather than of the working directory, so a client and the servers it
+spawns (whose home arrives as `--data-dir`) resolve one file. A checkout is
+therefore never paired with the copy an older installation seeded in
+`~/.slife2` (a key the checkout dropped would refuse startup).
 
 ### 11.4 Runtime directory
 

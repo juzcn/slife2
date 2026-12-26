@@ -2502,6 +2502,7 @@ def test_a_checkout_reads_its_own_machine_file_not_the_machines_stale_copy(
     stale.mkdir(parents=True)
     (stale / "machine.yaml").write_text("broker: {}\n", encoding="utf-8")
     monkeypatch.chdir(checkout)
+    monkeypatch.delenv(DATA_ENV_VAR, raising=False)
     monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
 

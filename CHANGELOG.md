@@ -21,12 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- The development environment reads the checkout's `machine.yaml` instead of
-  `~/.slife2/machine.yaml`, by the same working-directory rule as `slife2.yaml`;
-  the launcher pins the resolved path into every server it spawns, whose working
-  directory is the runtime directory. A checkout that renamed or dropped a
-  machine key could otherwise be refused at startup by the older copy an
-  installation had seeded.
+- A home that is a checkout reads its own `machine.yaml` instead of
+  `~/.slife2/machine.yaml`, by the same `checkout_root` test as `data_dir` asked
+  of the home — so a client and the servers it spawns (whose home arrives as
+  `--data-dir`) resolve one file. A checkout that renamed or dropped a machine
+  key could otherwise be refused at startup by the older copy an installation
+  had seeded.
 - Context engineering is a tree of surfaces in `context.yaml` (format version
   2); there is no overall context policy. Each leaf surface defines its own
   named policies (`kind` + that surface's parameters) and selects one with

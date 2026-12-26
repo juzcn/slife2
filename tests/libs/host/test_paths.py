@@ -169,15 +169,40 @@ def test_a_checkout_reads_its_own_machine_config(
         '[project]\nname = "slife2"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(DATA_ENV_VAR, raising=False)
     monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
 
     assert machine_config_path() == tmp_path / "machine.yaml"
+
+
+def test_a_server_whose_home_is_a_checkout_reads_its_machine_config(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**The home, not the working directory, is what a spawned server has.**
+
+    A server runs with its working directory at the runtime directory and its
+    home arrives as `--data-dir`; the same `checkout_root` test finds the
+    checkout through that home, so the client and its servers resolve one file.
+    """
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text(
+        '[project]\nname = "slife2"\n', encoding="utf-8"
+    )
+    runtime = tmp_path / "home" / ".slife2" / "runtime"
+    runtime.mkdir(parents=True)
+    monkeypatch.chdir(runtime)
+    monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
+    monkeypatch.setenv(DATA_ENV_VAR, str(checkout))
+
+    assert machine_config_path() == checkout / "machine.yaml"
 
 
 def test_an_installation_reads_the_machines_machine_config(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(DATA_ENV_VAR, raising=False)
     monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
 
@@ -193,6 +218,7 @@ def test_a_subdirectory_of_a_checkout_reads_the_machines_machine_config(
     nested = tmp_path / "slife2" / "libs"
     nested.mkdir(parents=True)
     monkeypatch.chdir(nested)
+    monkeypatch.delenv(DATA_ENV_VAR, raising=False)
     monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
 
@@ -206,6 +232,7 @@ def test_the_environment_overrides_the_machine_config(
         '[project]\nname = "slife2"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(DATA_ENV_VAR, raising=False)
     elsewhere = tmp_path / "elsewhere" / "machine.yaml"
     monkeypatch.setenv(MACHINE_ENV_VAR, str(elsewhere))
 

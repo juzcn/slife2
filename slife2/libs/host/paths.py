@@ -73,11 +73,11 @@ that is this checkout is the development environment and keeps its data beside
 itself, so the checked-in `slife2.yaml` is the one in use and the databases are
 directories you can open; every other working directory is production and keeps
 its home at `~/.slife2`, per-user and independent of wherever it was started
-from.  See `data_dir`.  The machine config follows the same rule
-(`machine_config_path`), so a checkout never loads an older installation's copy.
-The machine's runtime is `~/.slife2/runtime` either way, and a checkout and an
-installation on one machine share one set of daemons while their endpoint tables
-agree.
+from.  See `data_dir`.  The machine config follows the home too
+(`machine_config_path`): a home that is a checkout reads the checkout's own
+`machine.yaml`, so a checkout never loads an older installation's copy.  The
+machine's runtime is `~/.slife2/runtime` either way, and a checkout and an
+installation on one machine share one set of daemons.
 
 **The homes are listed, and that list is how a shared daemon finds them.**  No
 server holds a registry of agents: the schedule plugin finds a home's ledgers by
@@ -308,26 +308,23 @@ def machine_config_path() -> Path:
     per home is the disagreement the split exists to prevent.
 
     **In the development environment it is the checkout's own `machine.yaml`**,
-    by the same working-directory rule as `data_dir`: the file checked in beside
-    `slife2.yaml` moves with the code that reads it.  Pointed at
-    `~/.slife2/machine.yaml` instead, a checkout that renamed or dropped a
-    machine key loaded the copy an older installation had seeded and was refused
-    at startup — the two versions are not independent when only one of them is
-    the checkout's.  Every other working directory is production and reads the
-    machine's file; a subdirectory of a checkout is production too.
+    by the same `checkout_root` test as `data_dir` — asked of the **home**
+    rather than of the process's working directory.  That is one answer for the
+    client and the servers it spawns: a daemon's working directory is the
+    runtime directory, and its home reaches it as `--data-dir`.  The file
+    checked in beside `slife2.yaml` moves with the code that reads it; read from
+    `~/.slife2` instead, a checkout that renamed or dropped a machine key would
+    load the copy an older installation had seeded and be refused at startup.
 
-    `SLIFE2_MACHINE_CONFIG` overrides both.  The launcher pins the resolved
-    path into every server it spawns (`slife2.libs.host.runtime.spawn`),
-    because a daemon's working directory is the runtime directory rather than
-    the checkout and it would otherwise resolve the production file.
-
-    A missing file is the built-in defaults; this never creates it.
+    `SLIFE2_MACHINE_CONFIG` overrides both.  A missing file is the built-in
+    defaults; this never creates it.
     """
     override = os.environ.get(MACHINE_ENV_VAR)
     if override:
         return Path(override)
-    if checkout := checkout_root():
-        return checkout / MACHINE_CONFIG_NAME
+    home_root = data_dir()
+    if checkout_root(home_root):
+        return home_root / MACHINE_CONFIG_NAME
     return Path.home() / ".slife2" / MACHINE_CONFIG_NAME
 
 
