@@ -1313,15 +1313,21 @@ Rules:
   fixed. Hiding a historical turn's opening would leave its answer without its
   question, remove the turn's only `[TURN:]` footnote, and — for the earliest
   kept turn — make the request start with an assistant message, which the
-  Anthropic wire refuses (its first non-system message must be `user`). A
+  Anthropic wire refuses (its first non-system message must be `user`).
+  **A historical turn's closing assistant message is fixed the same way**
+  (`compact.closing_ids`, the last message of each historical turn): every turn
+  ends with an assistant reply, and a turn kept with its question but without
+  its final reply is semantically half a turn, whether or not it carries
+  thinking — so its thinking is not annotated and it is never a candidate. A
   historical turn as a whole is dropped by `_context_rebuild`, the
-  turn-granularity half; compaction trims only what lies inside a turn. The
+  turn-granularity half; compaction trims only the middle of a turn. The
   annotation is never stored; a turn's ids enter the
   live list when its id arrives, with the same spelling a rebuild derives from
   the row. **A message is a drop candidate only when it can be named**: tool
-  results, thinking messages, and — for a tool exchange — its assistant message
-  even without an annotation (its id is the one immediately before the first
-  result's, which the schema states). A plain assistant answer is not offered,
+  results, intermediate thinking messages, and — for a tool exchange — its
+  assistant message even without an annotation (its id is the one immediately
+  before the first result's, which the schema states). A historical closing
+  assistant message is not offered, a plain assistant answer is not offered,
   and a user message is never offered. A compaction's ids are the ones
   `_context_compact` accepts.
 - **The turn running carries a prompt, not a footnote.** `[TURN-PROMPT:{…}]`

@@ -33,12 +33,12 @@ def system() -> Message:
     return Message(role="system", content="you are jack")
 
 
-def user(text: str) -> Message:
-    return Message(role="user", content=text)
+def user(text: str, mid: str = "") -> Message:
+    return Message(role="user", content=text, mid=mid)
 
 
-def answer(text: str = "") -> Message:
-    return Message(role="assistant", content=text)
+def answer(text: str = "", mid: str = "", thinking: str = "") -> Message:
+    return Message(role="assistant", content=text, mid=mid, thinking=thinking)
 
 
 def call(call_id: str, name: str = "fake__echo") -> Message:
@@ -75,19 +75,32 @@ def test_the_view_annotates_only_what_the_model_reads() -> None:
     chain a live session showed).  Its id is still kept on the view's copy for
     the exchange rule.
     """
-    first = Message(role="user", content="a", mid="7.0")
-    second = Message(role="assistant", content="b", mid="7.1")
+    first = user("a", "7.0")
+    exchange = Message(
+        role="assistant",
+        content=None,
+        thinking="hmm",
+        tool_calls=[ToolCall(id="c1", name="fake__echo")],
+        mid="7.1",
+    )
     tool = result("c1", "ok", "7.2")
+    closing = answer("b", "7.3", thinking="final thoughts")
     third = user("c")
 
-    got = view([first, second, tool, third], [])
+    got = view([first, exchange, tool, closing, third], [])
 
-    assert [m.mid for m in got] == ["7.0", "7.1", "7.2", "cur.0"]
+    assert [m.mid for m in got] == ["7.0", "7.1", "7.2", "7.3", "cur.0"]
     assert got[0].content == "a", "a turn's opening is fixed and carries no id"
-    assert got[1].content == "b", "the model's own words, untouched"
+    assert got[1].thinking == 'hmm [MESSAGE:{"id": "7.1"}]'
+    assert got[1].content is None, "the model's own words, untouched"
     assert got[2].content == 'ok [MESSAGE:{"id": "7.2"}]'
-    assert got[3].content == "c", "the opening is fixed and needs no id"
+    assert got[3].content == "b"
+    assert got[3].thinking == "final thoughts", "a turn's closing reply is fixed"
+    assert got[4].content == "c", "the opening is fixed and needs no id"
     assert first.content == "a", "the view is a copy"
+    at = opening(got)
+    assert at is not None
+    assert selectable(got, got[at].mid) == ["7.1", "7.2"]
 
 
 def test_a_message_with_no_text_is_not_given_one() -> None:
@@ -175,16 +188,16 @@ def test_a_thinking_assistant_message_carries_its_id_in_its_thinking() -> None:
         content=None,
         thinking="weighing the options",
         tool_calls=[ToolCall(id="c1", name="fake__echo")],
-        mid="7.1",
+        mid="cur.1",
     )
-    result = Message(role="tool", content="ok", tool_call_id="c1", mid="7.2")
+    result = Message(role="tool", content="ok", tool_call_id="c1", mid="cur.2")
 
     projected, candidates = projection([system(), user("now"), thinking, result], set())
 
-    assert projected[2].thinking == 'weighing the options [MESSAGE:{"id": "7.1"}]'
+    assert projected[2].thinking == 'weighing the options [MESSAGE:{"id": "cur.1"}]'
     assert projected[2].content is None, "the model's own words stay untouched"
-    assert projected[3].content == 'ok [MESSAGE:{"id": "7.2"}]'
-    assert candidates == ["7.1", "7.2"]
+    assert projected[3].content == 'ok [MESSAGE:{"id": "cur.2"}]'
+    assert candidates == ["cur.1", "cur.2"]
 
 
 def test_an_exchange_without_thinking_is_named_by_the_one_before_rule() -> None:

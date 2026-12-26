@@ -84,8 +84,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   turn, and hiding a historical opening would leave its answer without its
   question, lose the turn's `[TURN:]` footnote and could make the request start
   with an assistant message (which the Anthropic wire refuses). A historical
-  turn is dropped whole by `_context_rebuild`; compaction trims between the
-  question and the running turn's opening.
+  turn's closing assistant message is fixed too (`compact.closing_ids`): every
+  turn ends with an assistant reply, and a turn kept with its question but
+  without its final reply is half a turn whether thinking is on or off, so its
+  thinking is not annotated and it is not a drop candidate. A historical turn
+  is dropped whole by `_context_rebuild`; compaction trims only the middle of a
+  turn.
 
 ### Removed
 

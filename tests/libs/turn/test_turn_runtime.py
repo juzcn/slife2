@@ -612,13 +612,24 @@ async def test_a_malformed_rebuild_leaves_the_callers_list_alone() -> None:
 
 
 def a_view() -> list[Message]:
-    """A conversation with one saved turn behind the turn running."""
+    """A saved turn with one tool exchange in its middle, then the turn running.
+
+    An exchange is the historical message compaction may drop: the turn's
+    opening user message and its closing assistant reply are fixed, so a
+    droppable historical message has to lie between them.
+    """
     return [
         Message(role="system", content="sys"),
         Message(role="user", content="old question", mid="6.0"),
         Message(
-            role="assistant", content="old answer", thinking="old reasoning", mid="6.1"
+            role="assistant",
+            content=None,
+            thinking="old reasoning",
+            tool_calls=[ToolCall(id="c1", name="fake__echo")],
+            mid="6.1",
         ),
+        Message(role="tool", content="old result", tool_call_id="c1", mid="6.2"),
+        Message(role="assistant", content="old answer", mid="6.3"),
         Message(role="user", content="now"),
         Message(role="assistant", content="still here"),
     ]
@@ -634,11 +645,11 @@ async def test_a_model_selection_is_read_by_the_selector_parser() -> None:
         hidden,
         REF.reference,
         8192,
-        selection=["6.1"],
+        selection=["6.1", "6.2"],
     )
 
-    assert (result.dropped, result.refused) == (1, "")
-    assert hidden == {"6.1"}
+    assert (result.dropped, result.refused) == (2, "")
+    assert hidden == {"6.1", "6.2"}
 
 
 class View:
@@ -665,10 +676,13 @@ async def test_a_compaction_reports_the_view_it_leaves() -> None:
             Message(role="user", content="old question", mid="6.0"),
             Message(
                 role="assistant",
-                content="old answer",
+                content=None,
                 thinking="spent " * 500,
+                tool_calls=[ToolCall(id="c1", name="fake__echo")],
                 mid="6.1",
             ),
+            Message(role="tool", content="old result", tool_call_id="c1", mid="6.2"),
+            Message(role="assistant", content="old answer", mid="6.3"),
             Message(role="user", content="now"),
         ]
     )
@@ -678,12 +692,12 @@ async def test_a_compaction_reports_the_view_it_leaves() -> None:
         IDENTITY,
         state,
         REF.reference,
-        selection=["6.1"],
+        selection=["6.1", "6.2"],
         context_tokens=600,
         prompt_window=8192,
     )
 
-    assert result.dropped == 1
+    assert result.dropped == 2
     after = estimate_turn_tokens(
         [message.to_record() for message in compact_view(state.messages, state.hidden)]
     )
@@ -779,7 +793,7 @@ async def test_a_selection_naming_an_id_the_view_does_not_offer_is_refused() -> 
 
 async def test_an_already_hidden_id_is_not_an_error() -> None:
     """A model repeating a cumulative list is asking for the same view."""
-    hidden = {"6.1"}
+    hidden = {"6.1", "6.2"}
 
     result = await wired(Store()).compact_context(
         IDENTITY,
@@ -787,7 +801,7 @@ async def test_an_already_hidden_id_is_not_an_error() -> None:
         hidden,
         REF.reference,
         8192,
-        selection=["6.1"],
+        selection=["6.1", "6.2"],
     )
 
     assert (result.dropped, result.refused) == (0, "")
@@ -822,7 +836,7 @@ async def test_a_compaction_with_no_selection_asks_the_selector() -> None:
     store = Store(
         **{
             CONTEXT_COMPACT_HELPER: {
-                "arguments": '{"compact": ["6.1"]}',
+                "arguments": '{"compact": ["6.1", "6.2"]}',
                 "failure": "",
             }
         }
@@ -833,11 +847,11 @@ async def test_a_compaction_with_no_selection_asks_the_selector() -> None:
         IDENTITY, a_view(), hidden, REF.reference, 8192
     )
 
-    assert (result.dropped, result.decision, result.refused) == (1, "", "")
-    assert hidden == {"6.1"}
+    assert (result.dropped, result.decision, result.refused) == (2, "", "")
+    assert hidden == {"6.1", "6.2"}
     name, arguments = store.calls[0]
     assert name == CONTEXT_COMPACT_HELPER
-    assert arguments["selectable"] == ["6.1"]
+    assert arguments["selectable"] == ["6.1", "6.2"]
 
 
 async def test_a_selector_failure_is_reported_and_nothing_is_hidden() -> None:

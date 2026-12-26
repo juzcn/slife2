@@ -191,6 +191,42 @@ def _has_thinking(message: Message) -> bool:
     return message.role == "assistant" and bool((message.thinking or "").strip())
 
 
+def _turn_position(mid: str) -> tuple[str, int] | None:
+    """`(turn prefix, row index)` of a historical live id, or `None`.
+
+    The running turn's `cur.N` ids are not historical positions, and an empty
+    id (system, an unbacked or repaired message) has no turn at all.
+    """
+    if not mid or mid.startswith(CURRENT_PREFIX):
+        return None
+    prefix, dot, index = mid.rpartition(".")
+    if not dot or not index.isdigit():
+        return None
+    return prefix, int(index)
+
+
+def closing_ids(messages: Sequence[Message]) -> set[str]:
+    """The live ids of historical turns' closing messages — the last of a turn.
+
+    **Every historical turn ends with an assistant message**, the final reply to
+    the turn's question.  It is fixed the way the opening is: a turn kept with
+    its question but without its final reply is semantically a turn that never
+    answered, and a thinking-carrying closing reply would otherwise be
+    addressable and droppable on its own.  The whole turn is `_context_rebuild`'s
+    to drop; compaction trims only what lies between the opening and the close.
+    """
+    last: dict[str, tuple[int, str]] = {}
+    for message in messages:
+        position = _turn_position(message.mid)
+        if position is None:
+            continue
+        prefix, index = position
+        held = last.get(prefix)
+        if held is None or index > held[0]:
+            last[prefix] = (index, message.mid)
+    return {mid for _, mid in last.values()}
+
+
 def view(
     messages: Sequence[Message],
     hidden: Collection[str],
@@ -211,19 +247,23 @@ def view(
     annotated either: every user message opens a turn (the running turn's or a
     historical one), and every turn's opening is fixed — hiding a historical
     turn's opening would orphan its answer, lose its `[TURN:]` footnote and
-    could make the request start with an assistant message.  **One view for
+    could make the request start with an assistant message.  A historical
+    turn's closing assistant message is fixed the same way (`closing_ids`): a
+    turn kept without its final reply is a question that was never answered,
+    and its thinking is not annotated for that reason.  **One view for
     both readers**: the selector is sent this same annotated copy, so the
     model's own `_context_compact` call and the automatic selector see the same
     ids and infer the same assistant id.  Nothing is annotated that the view
-    does not offer (`selectable`): the system prompt, the turn's opening, and a
-    plain assistant answer carry no annotation, and an empty-content tool
-    result gains one like any other — `with_note` writes the note alone — so
-    every member of a tool exchange can be named.  Both the mid and the note
-    are copies and never reach the record; `hidden` holds the same ids, so
-    hiding a message does not renumber the ones around it.
+    does not offer (`selectable`): the system prompt, every turn's opening and
+    closing message, and a plain assistant answer carry no annotation, and an
+    empty-content tool result gains one like any other — `with_note` writes
+    the note alone — so every member of a tool exchange can be named.  Both the
+    mid and the note are copies and never reach the record; `hidden` holds the
+    same ids, so hiding a message does not renumber the ones around it.
     """
     at = opening(messages)
     hidden_ids = set(hidden)
+    closing = closing_ids(messages)
     out: list[Message] = []
     for index, message in enumerate(messages):
         if message.role == "system":
@@ -243,7 +283,7 @@ def view(
                 replace(message, content=with_note(message.content, note), mid=mid)
             )
             continue
-        if index != at and _has_thinking(message):
+        if index != at and _has_thinking(message) and mid not in closing:
             out.append(
                 replace(message, thinking=with_note(message.thinking, note), mid=mid)
             )
@@ -265,16 +305,22 @@ def selectable(view: Sequence[Message], opening_mid: str) -> list[str]:
     user message opens its turn, and a turn's opening is fixed — hiding a
     historical turn's opening would leave its answer without its question, drop
     the turn's `[TURN:]` footnote, and could put an assistant message first,
-    which the Anthropic wire refuses.  A historical turn as a whole is dropped
-    by `_context_rebuild` (the turn-granularity half).  A historical message
-    hidden here is a view edit for this turn only; the conversation's durable
-    shape is `_context_rebuild`'s.
+    which the Anthropic wire refuses.  **A historical turn's closing assistant
+    message is fixed too** (`closing_ids`): keeping a question while dropping
+    its final reply is a turn that never answered, and a thinking-carrying
+    closing reply would otherwise be offered on its own.  A historical turn as
+    a whole is dropped by `_context_rebuild` (the turn-granularity half);
+    compaction trims only what lies between the opening and the close.  A
+    historical message hidden here is a view edit for this turn only; the
+    conversation's durable shape is `_context_rebuild`'s.
     """
+    closing = closing_ids(view)
     return [
         message.mid
         for message in view
         if message.mid
         and message.mid != opening_mid
+        and message.mid not in closing
         and (
             message.role == "tool"
             or (
@@ -460,11 +506,12 @@ def live_schema() -> dict[str, Any]:
                     "the one immediately before the first result's in the same "
                     "numbering (`cur.N` for the running turn, `<turn_id>.N` "
                     "for an earlier one), the only id to write without an "
-                    "annotation. The system prompt and every turn's opening "
-                    "message (the person's message that starts the turn) are "
-                    "fixed and carry no id; a historical turn as a whole is "
-                    "dropped by `_context_rebuild`, not here; any other id the "
-                    "view does not offer is refused. A JSON array "
+                    "annotation. The system prompt, every turn's opening "
+                    "message (the person's message that starts the turn) and "
+                    "a historical turn's closing assistant message (the turn's "
+                    "final reply) are fixed and carry no id; a historical turn "
+                    "as a whole is dropped by `_context_rebuild`, not here; "
+                    "any other id the view does not offer is refused. A JSON array "
                     "of strings, never a string containing one; `[]` drops "
                     "nothing, and an empty object is not a decision. "
                     "Drop only what is completely irrelevant — a search or report "

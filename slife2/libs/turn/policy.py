@@ -219,10 +219,11 @@ class MessagesPolicy(Protocol):
         **One annotated view for both readers** — the turn's model and the
         selector read the same copy.  The view writes each addressable
         message's live-id annotation (`[MESSAGE:{"id": …}]`) into what the
-        model reads: a tool result's content, and an assistant message's
-        thinking when it carries thinking; never into an assistant message's
-        content or a turn's opening user message (fixed — a historical turn is
-        dropped whole by `_context_rebuild`).
+        model reads: a tool result's content, and an intermediate assistant
+        message's thinking when it carries thinking; never into an assistant
+        message's content, a turn's opening user message or a historical
+        turn's closing assistant reply (fixed — a historical turn is dropped
+        whole by `_context_rebuild`).
         """
         ...
 
