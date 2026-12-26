@@ -182,25 +182,26 @@ embeddings:
       model: {MODEL}
       api_key: {API_KEY}
 
-# The global mesh names its own broker — it may meet somewhere else — and here
-# it is the stub this process serves.  The *local* broker is the machine's and
-# lives in the machine file beside this one; the subagent section only turns the
-# local network on.
-peer_agent:
-  broker: {{host: 127.0.0.1, port: {broker_port}}}
-
-subagent: {{}}
-
-"""
-    machine = f"""\
-# The addresses and the local broker: one set per machine, not per home.
-servers:
-{servers}
-
-broker:
+# Both networks name their brokers explicitly, and both meet the stub this
+# process serves.
+a2a_peer_agent:
   provider: mosquitto
   host: 127.0.0.1
   port: {broker_port}
+  org: default
+  unit: default
+
+a2a_subagent:
+  provider: mosquitto
+  host: 127.0.0.1
+  port: {broker_port}
+  org: subagent
+
+"""
+    machine = f"""\
+# The addresses: one set per machine, not per home.
+servers:
+{servers}
 """
     # **The result window is deliberately not the default.**  One number bounds
     # both sides of the arrangement — the harness shortening an output too

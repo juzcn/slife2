@@ -92,7 +92,7 @@ the run prints that line at the end and still succeeds. A `cli:` entry with no
 
 | Program | Named by | Provided by the installer |
 |---|---|---|
-| `mosquitto` | `peer_agent:` / `subagent:` broker | A broker already on `127.0.0.1:1883` is used; otherwise Debian/Ubuntu packages unpack under `~/.local`, macOS uses Homebrew, and Windows uses a running broker or prints the manual command. |
+| `mosquitto` | `a2a_peer_agent:` / `a2a_subagent:` broker | A broker already on `127.0.0.1:1883` is used; otherwise Debian/Ubuntu packages unpack under `~/.local`, macOS uses Homebrew, and Windows uses a running broker or prints the manual command. |
 | `cloudflared` | `file-tunnel.providers.cloudflare` | The official binary in `~/.local/bin` (or `%LOCALAPPDATA%\slife2\tools`); Homebrew on macOS |
 | `ssh` | `file-tunnel.providers.localhost.run` | The system OpenSSH client |
 | `npx` | `mcp:` entries with `command: npx` | The official Node.js LTS archive under `~/.local/lib/nodejs` (or `%LOCALAPPDATA%\slife2\tools\node`); its packages download on first use |
@@ -292,7 +292,6 @@ Options:
 | `--agent NAME` | Run as `NAME`, or ask `NAME` with `probe`. Default: `slife2`. One live instance per name per machine. |
 | `--model PROVIDER/MODEL` | Start on this model. A bare provider selects its first model. Default: the configuration's `default`. `run` only. |
 | `--url URL` | Connect the window to an agent server at `URL`. |
-| `--a2a-broker HOST:PORT` | Use this broker for the peer-agent network for this run. It overrides `peer_agent.broker` only, never the subagent network's broker. It cannot enable a network with no `peer_agent:` section, and it is refused when the A2A server is already running on another broker. |
 | `--post POST.PROFILE` | Clock this run into a post — `coder.dev` is post `coder` in profile `dev`. Without it the run is classic. The post must exist in the profile; a bare post uses the home's only profile. `run` only. |
 | `--keep-servers` | Leave the shared servers running after this instance exits. |
 | `--headless` | Run the same window, servers, connections, and turns without a display. The agent remains reachable on the peer network. Exit with Ctrl+C. |
@@ -319,7 +318,7 @@ blocking surface is refused at once.
 `slife2 probe --agent NAME --prompt '…'` asks a running agent — headless or an
 open window — one task. `--channel a2a` (the default) is a mock peer: it sends a
 `task_request` on the peer network, the target runs the turn, and the model's
-`task_response` is the answer; it requires a `peer_agent:` section. `--channel
+`task_response` is the answer; it requires a `a2a_peer_agent:` section. `--channel
 agent-task` asks through an agent task, and the task's delivered `agent-task:<name>`
 message is the answer — not the window's assistant text, which answers everything
 folded into its turn. `--channel tui` submits the message to the agent's window
@@ -556,11 +555,11 @@ described below.
 
 **A machine has one more configuration file**: `machine.yaml` at
 `~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names). It holds
-`servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` — one set
-of plugin endpoints, one tunnel, one broker for every home on the machine,
-because the plugins are shared by design. A home `slife2.yaml` that writes one of
-those keys is refused by name. The file is optional; its absent sections are the
-built-in defaults.
+the machine-singleton settings — `servers:`, `file-tunnel:` and
+`wsl_port_offset:` — one set of plugin endpoints, one tunnel, and the port shift
+for every home on the machine, because the plugins are shared by design. A home
+`slife2.yaml` that writes one of those keys is refused by name. The file is
+optional; its absent sections are the built-in defaults.
 
 When an upgrade brings a changed `slife2.yaml`, the installer renames the old
 one to `slife2-deprecated.yaml` and installs the shipped one; `context.yaml`
@@ -588,13 +587,12 @@ secrets; every credential is a `${VAR}` reference resolved at runtime.
 | `cli:` | Commands already installed on the machine. |
 | `skills:` | Environment for playbooks under `skills/`. |
 | `tui:` | The window's display mode (`display: classic` or `live`). |
-| `subagent:` | The `org` for the local subagent network; its broker and provider are the machine config's. |
-| `peer_agent:` | The remote peer-agent network; its broker is its own and may be global (absent, it defaults to the machine's local broker). |
+| `a2a_subagent:` | The local subagent network: its broker (`provider`, `host`, `port`) and `org`; its presence enables the network. |
+| `a2a_peer_agent:` | The remote peer-agent network: optional broker (`provider`, `host`, `port`), `org` and `unit`; its presence enables the network. |
 | `organization:` | Organizations, one per profile: its optional mesh namespace and its posts with their description, principal and approval rules. Where the profiles come from (`file` or the domain's retained document) and whether this home publishes them. |
 
-`servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` are not
-sections of this file: they are the machine config's (see
-[Location](#location)).
+`servers:`, `file-tunnel:` and `wsl_port_offset:` are not sections of this file:
+they are the machine config's (see [Location](#location)).
 
 There is no `wechat:`, `cabinet:`, or `schedule:` section. A WeChat login is
 created by scanning a QR code and stored under the agent's directory. The
@@ -1149,7 +1147,7 @@ remove posts; a home that publishes is the domain's single writer. A file with
 no section has no posts, and every run is classic unless it names one.
 
 An agent's peers are other agents, reached over the published A2A-over-MQTT
-profile (0.1, over A2A v1.0.0). A person writes `peer_agent:` in `slife2.yaml`;
+profile (0.1, over A2A v1.0.0). A person writes `a2a_peer_agent:` in `slife2.yaml`;
 the model sees `peer_agent_*` tools, and the protocol name appears in nothing it
 reads.
 
@@ -1213,19 +1211,19 @@ with the stack only if slife2 started it. `provider: mosquitto` is the only
 supported value.
 
 ```yaml
-peer_agent:
+a2a_peer_agent:
   provider: mosquitto
-  broker:
-    host: localhost
-    port: 1883
+  host: localhost
+  port: 1883
   org: default
   unit: default
 ```
 
-If `broker:` is omitted, the peer network uses the subagent network's broker
-address; omitting `peer_agent:` keeps the machine off the network. A restart
-drops working rounds and paused tasks alike; a peer still waiting sees the task
-in its own `peer_agent_task_list` and can cancel or re-send it.
+If the broker keys are omitted, the peer network uses `a2a_subagent`'s address;
+with neither broker the file is refused. Omitting `a2a_peer_agent:` keeps the
+machine off the network. A restart drops working rounds and paused
+tasks alike; a peer still waiting sees the task in its own
+`peer_agent_task_list` and can cancel or re-send it.
 
 ### Subagents
 
@@ -1262,15 +1260,17 @@ Removing a subagent first tells the local network to release its place, then
 stops its loop, then deletes its directory. If the network notification cannot be
 made, the subagent is left unchanged.
 
-The local network is configured under `subagent:`. It needs a `broker`; a
-`peer_agent:` section with no broker uses the same address. `unit` is always the
-agent's name, and writing one is refused. `org` may be set to group meshes.
+The local network is configured under `a2a_subagent:` — its broker's
+`provider`, `host` and `port` (all required) and `org`, which may be set to group
+meshes. That section's presence enables the network; `unit` is always the
+agent's name, and writing one is refused.
 
 ```yaml
-subagent:
+a2a_subagent:
   provider: mosquitto
-  broker: {host: localhost, port: 1883}
-  # org: subagent
+  host: localhost
+  port: 1883
+  org: subagent
 ```
 
 ## Data locations

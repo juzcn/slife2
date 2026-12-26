@@ -69,14 +69,14 @@ async def probe(
     retried until *timeout*, when the ladder has had nothing to land on.
 
     Raises:
-        ProbeError: this machine has no `peer_agent:` section, the target
+        ProbeError: this machine has no `a2a_peer_agent:` section, the target
             answered with a failed/cancelled/input-required task, or *timeout*
             passed with no terminal frame.
     """
     settings = config.peer_agent
     if not settings.configured:
         raise ProbeError(
-            "this machine is not on the peer network: there is no `peer_agent:` section"
+            "this machine is not on the peer network: there is no `a2a_peer_agent:` section"
         )
     if timeout is None:
         timeout = _T.timeouts.deliver.probe

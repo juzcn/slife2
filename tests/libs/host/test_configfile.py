@@ -1023,7 +1023,7 @@ def test_organization_creation_is_one_write_and_switches_the_source(tmp_path) ->
     path = tmp_path / "slife2.yaml"
     path.write_text(
         REQUIRED
-        + "peer_agent: {org: acme, unit: eng}\n"
+        + "a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}\n"
         + "organization:\n"
         + "  active: old\n"
         + "  source: broker\n",

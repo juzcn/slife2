@@ -548,14 +548,6 @@ field. The other sections are read through one loader (`libs/host/section.py`),
 which declares each key as a `Field` carrying the reader, the bound and the
 missing-key sentence, and refuses an unknown key from that same list.
 
-`--a2a-broker HOST:PORT` overrides `peer_agent.broker` for one run, through the
-environment so a server started by this command reads the same address. It
-overrides the address only; `org`/`unit` remain the file's, and it cannot enable
-a network whose section is absent — the command that owns the flag refuses it
-against its own config, while the loader leaves the override alone because a
-shared daemon loads other homes' configs. If the A2A server is already running,
-the flag is refused rather than silently ignored.
-
 ### 4.2 Shared servers and launcher
 
 `libs/host/launcher.py` starts the servers a configuration needs and attaches to
@@ -621,8 +613,8 @@ no charter, and never reads one.
 
 `slife2 status` reports each server as `running` (with its pid and start time),
 `running (external)`, `port held by something else`, or `not running`, and every
-A2A broker the configuration names — the remote `peer_agent:` broker and the
-local subagent-network broker — one row per address. `--json` gives the same rows
+A2A broker the configuration names — the remote `a2a_peer_agent:` broker and
+the local `a2a_subagent:` broker — one row per address. `--json` gives the same rows
 as `servers` and `brokers`, each row's log path, and `warnings` for a
 configuration fact that changed what is in force (a guessed WSL networking mode,
 an unreadable `SLIFE2_LOG_LEVEL`). It
@@ -761,10 +753,11 @@ it.
 
 #### 4.5.5 Local network
 
-The local network is configured under `subagent:`.
+The local network is configured under `a2a_subagent:`: its broker's `provider`,
+`host` and `port` are required, and `org` is the mesh namespace.
 
-- It needs a `broker`. A `peer_agent:` section with no broker uses the same
-  address, because a machine meets both networks somewhere.
+- Its broker is the local one. An `a2a_peer_agent:` section with no broker keys
+  uses the same address, because a machine meets both networks somewhere.
 - The namespace is `{org}/{unit}` and the unit is always the agent's name. The
   code sets it; a file that writes `unit:` is refused, because a unit that was
   not the agent's name would merge two agents' subagents into one MQTT identity.
@@ -2322,7 +2315,7 @@ Rules specific to this system:
 9. **A wildcard broker address is refused.** `0.0.0.0`, `::`, or empty is every
    interface, not the machine's loopback broker.
 10. **`provider:` is a hard constraint.** Mosquitto is the only broker this build
-    speaks; any other value is a configuration error.
+    speaks; any other value in either a2a section is a configuration error.
 11. **A broadcast is not delivered to its sender.** The event subscription uses
     MQTT v5's No Local option. An event that names this member but was published
     by somebody else is refused.
@@ -2378,7 +2371,7 @@ Rules specific to this system:
     `completed` only after the conversation has taken it. The peer reads the
     ending and decides whether to send it again.
 18. **The broker address and namespace are read per call.** An edited
-    `peer_agent:` reaches a member that already exists at its next call: the
+    `a2a_peer_agent:` reaches a member that already exists at its next call: the
     mesh built for the old address is torn down and a new one is built on the
     address the config names now. **The replacement is built from the member's
     claim**, the same reader the first mesh used: the card's post facts, the
@@ -2985,7 +2978,7 @@ each defining and selecting its own policy (§5.5):
 | Section | Reader |
 |---|---|
 | `providers:` | The agent server, model backends, and the terminal's status bar; `providers.default:` names the starting model |
-| `subagent:` | The agent server and the local network plugin |
+| `a2a_subagent:` | `slife2-agent` and the local network plugin: the local network's broker and `org` |
 | `embeddings:` | The context store, the cabinet, and the tool hub; `embeddings.default:` selects the provider |
 | `a2ui:` | `slife2-a2ui`, and the terminal renderer |
 | `mcp:` | `slife2-mcp-tools`, and the tool hub for its source names |
@@ -2993,7 +2986,7 @@ each defining and selecting its own policy (§5.5):
 | `cli:` | `slife2-cli` |
 | `skills:` | `slife2-skills` |
 | `media:` | `slife2-media` |
-| `peer_agent:` | `slife2-a2a`, the terminal, and the CLI |
+| `a2a_peer_agent:` | `slife2-a2a`, the terminal, and the CLI: the remote network's broker, `org` and `unit` |
 | `organization:` | The agent server (the prompt), `slife2-a2a` (the card, the roster and the remote mesh namespace), and the CLI (`--post`) |
 
 **The machine file is `~/.slife2/machine.yaml`**, or the path
@@ -3004,16 +2997,15 @@ set of plugins, so they cannot differ per home:
 |---|---|
 | `servers:` | The launcher, every plugin, the terminal, and the CLI |
 | `file-tunnel:` | `slife2-file-tunnel`; `file-tunnel.default:` selects the provider |
-| `broker:` | The a2a plugins and the launcher — the local subagent broker's `provider`, `host` and `port` |
 | `wsl_port_offset` | The config loader |
 
 A home `slife2.yaml` that writes one of those keys is refused by name, with the
 machine file it belongs in. An absent machine file is the built-in defaults, not
-an error. **`peer_agent.broker:` is not the machine broker**: the global mesh may
-meet somewhere else, so the section keeps its own `broker:` and defaults to the
-local one when it names none. A home file's `subagent.provider:` and
-`subagent.broker:` are refused: the local broker's provider and address live in
-the machine file's `broker:` section.
+an error. **Brokers are home keys**, not machine ones: a machine may run several
+broker instances, so `a2a_subagent:` and `a2a_peer_agent:` each name their own
+`provider`, `host` and `port`. `a2a_subagent:` requires all three and its
+presence enables the local network; `a2a_peer_agent:` may leave the three out to
+share `a2a_subagent:`'s address, and a remote mesh with neither is refused.
 
 `default:` is a key of the section it chooses from — `providers.default`,
 `embeddings.default`, `file-tunnel.default` — never a section of its own. Every
@@ -3025,7 +3017,7 @@ the context plugin all read the selected `messages.live_context` policy in `cont
 two halves are the rebuild and the compaction of the same conversation; the
 tool hub reads the selected `tool_schema.tool_load` policy, and the harness and
 the cabinet read `messages.tool_result`; the terminal holds its own
-`peer_agent:` mesh connection. No other section is read by a second process.
+`a2a_peer_agent:` mesh connection. No other section is read by a second process.
 
 `wsl_port_offset` is a top-level number in the machine file rather than a
 section. It moves every configured server port, and only inside WSL's mirrored
@@ -3040,7 +3032,7 @@ answer; when it cannot answer, the mode is guessed from
 that guess decides every port.
 
 An absent section takes its built-in default, not an error. For a capability
-whose default is empty that means *off*: no `peer_agent:` means the machine is
+whose default is empty that means *off*: no `a2a_peer_agent:` means the machine is
 not on the peer network; no `media:` providers means the four media tools are
 present but refuse, saying what to add.
 
@@ -3064,7 +3056,7 @@ read per call by its readers.
 `$slife2/v1/organization/{peer_agent.org}/{peer_agent.unit}`, cached by the peer
 plugin under the machine's runtime directory; local `profiles:` are refused.
 **The cache is keyed by the whole domain — the broker address and the
-namespace** — because `peer_agent:` is a home's section: two homes on one
+namespace** — because `a2a_peer_agent:` is a home's section: two homes on one
 machine may meet in the same `{org}/{unit}` on two brokers. The plugin keeps
 one wildcard subscription per broker its known homes are configured for (one
 connection serves every namespace there), so a home the daemon was not started

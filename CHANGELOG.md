@@ -58,6 +58,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- The home config's network/broker layout is now two explicit `a2a_*` sections
+  in `slife2.yaml`: `a2a_subagent:` (broker `provider`/`host`/`port` plus `org`)
+  and `a2a_peer_agent:` (optional broker keys plus `org`/`unit`). Their
+  presence enables each network, `a2a_peer_agent` without broker keys shares
+  `a2a_subagent`'s address, and `machine.yaml` loses its `broker:` section —
+  it now holds only machine-singleton settings (`servers:`, `file-tunnel:`,
+  `wsl_port_offset:`). A leftover `subagent:`, `peer_agent:`,
+  `subagent_broker:`, `peer_agent_broker:` or machine `broker:` is refused as
+  an unknown key.
+- `--a2a-broker HOST:PORT` is removed from the CLI, along with its
+  `SLIFE2_A2A_BROKER` environment override, `A2ASettings.overridden` and the
+  “running mesh on another broker” refusal. Broker addresses come from the
+  `a2a_subagent:` / `a2a_peer_agent:` config sections only.
 - `agent.max_iterations` and the turn iteration cap are gone: a turn runs
   until the model answers without requesting a tool. `AgentLoop`,
   `TurnRuntime.make_loop`, `Loop` and `ToolCallStarted` no longer carry the

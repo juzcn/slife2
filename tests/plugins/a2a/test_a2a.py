@@ -2870,7 +2870,7 @@ async def test_a_machine_with_no_section_is_told_so_rather_than_dialled() -> Non
     async with Client(build()) as client:
         answer = await client.call_tool(PEER_LIST, {}, meta=conversation_meta(AGENT))
     assert answer.data["agents"] == []
-    assert "no `peer_agent:` section" in answer.data["error"]
+    assert "no `a2a_peer_agent:` section" in answer.data["error"]
 
 
 @pytest.mark.asyncio
@@ -4817,9 +4817,8 @@ async def test_a_machine_with_no_subagent_network_is_told_its_own_section() -> N
     """**The refusal names the section that would turn this network on.**
 
     One module serves both, and the sentence naming the switch was the remote
-    network's: a machine with a `subagent:` section and no mesh was told there is
-    no `peer_agent:` section — a key it does not have — and taught the word `A2A` for
-    the network the rest of its tools call `subagent`.
+    network's: a machine with a `a2a_subagent:` section and no mesh was told
+    there is no `a2a_peer_agent:` section — a key it does not have.
     """
     server = build_server(net=LOCAL, connecting=False)
     async with Client(server) as client:
@@ -4834,10 +4833,10 @@ async def test_a_machine_with_no_subagent_network_is_told_its_own_section() -> N
         )
 
     said = str(refused.value)
-    assert "`subagent:` section" in said, "the refusal names the wrong section"
-    assert "a2a" not in said.lower()
-    assert "`subagent:` section" in answer.data["error"]
-    assert "a2a" not in answer.data["error"].lower()
+    assert "`a2a_subagent:` section" in said, "the refusal names the wrong section"
+    assert "`a2a_peer_agent:`" not in said
+    assert "`a2a_subagent:` section" in answer.data["error"]
+    assert "`a2a_peer_agent:`" not in answer.data["error"]
 
 
 @pytest.mark.asyncio
@@ -4899,7 +4898,7 @@ async def test_the_task_list_is_the_send_tools_own_bookkeeping(
 
 @pytest.mark.asyncio
 async def test_a_task_list_on_a_switched_off_network_names_its_own_section() -> None:
-    """A machine with no `subagent:` section has no tasks, and is told why.
+    """A machine with no `a2a_subagent:` section has no tasks, and is told why.
 
     The same sentence the roster's `error` carries (`switch_off`), because both
     answers are about one switch — and it must not name the other network's
@@ -4912,8 +4911,8 @@ async def test_a_task_list_on_a_switched_off_network_names_its_own_section() -> 
         )
 
     assert answer.data["tasks"] == []
-    assert "`subagent:` section" in answer.data["error"]
-    assert "a2a" not in answer.data["error"].lower()
+    assert "`a2a_subagent:` section" in answer.data["error"]
+    assert "`a2a_peer_agent:`" not in answer.data["error"]
 
 
 @pytest.mark.asyncio

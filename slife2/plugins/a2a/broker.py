@@ -5,7 +5,7 @@
 call rather than a discovery.  The rule could be that slife "does NOT spawn
 Mosquitto — the user must start it", with the presence of a listener *as* the
 feature's on/off switch: no broker, no mesh, everything else carries on.  Here
-a machine whose config says `peer_agent:` has said it wants the mesh, so a
+a machine whose config says `a2a_peer_agent:` has said it wants the mesh, so a
 missing broker is a missing dependency rather than a preference — the plugin
 brings one up, and a broker that will not serve is a start that fails loudly
 instead of a tool surface quietly attached to nothing.
@@ -254,10 +254,10 @@ def ensure(
     the one edit that reads as "make it reachable" and silently makes the mesh
     reachable by everybody, so it fails with the reason rather than being
     started.  The operator who wants a reachable broker runs one, with
-    authentication, and points `peer_agent.broker.host` at it.
+    authentication, and points the section's `host` and `port` at it.
 
-    **The start is serialised by the broker's own endpoint lock.**  `peer_agent:`
-    and `subagent:` are two server processes, and the launcher starts them in
+    **The start is serialised by the broker's own endpoint lock.**  `slife2-a2a`
+    and `slife2-subagent` are two server processes, and the launcher starts them in
     the same wave: both probe, both find nothing, and both spawn a mosquitto —
     one binds and the other exits 1 with "Address already in use", which the
     loser's server reports as its own failure and takes the whole stack down

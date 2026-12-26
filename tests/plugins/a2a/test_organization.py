@@ -112,10 +112,12 @@ async def test_organization_create_writes_publishes_and_caches(broker) -> None:
     config_file(
         data,
         A_HOME_CONFIG
-        + "peer_agent:\n"
+        + "a2a_peer_agent:\n"
+        + "  provider: mosquitto\n"
+        + "  host: 127.0.0.1\n"
+        + f"  port: {broker.port}\n"
         + "  org: acme\n"
-        + "  unit: eng\n"
-        + f"  broker: {{host: 127.0.0.1, port: {broker.port}}}\n",
+        + "  unit: eng\n",
     )
     config = replace(
         default_config(),
@@ -173,10 +175,12 @@ async def test_organization_create_refuses_another_homes_document(broker) -> Non
     config_file(
         data,
         A_HOME_CONFIG
-        + "peer_agent:\n"
+        + "a2a_peer_agent:\n"
+        + "  provider: mosquitto\n"
+        + "  host: 127.0.0.1\n"
+        + f"  port: {broker.port}\n"
         + "  org: acme\n"
-        + "  unit: eng\n"
-        + f"  broker: {{host: 127.0.0.1, port: {broker.port}}}\n",
+        + "  unit: eng\n",
     )
     topic_name = organization_doc.topic("acme", "eng")
     await asyncio.to_thread(
@@ -232,10 +236,12 @@ async def test_the_organization_family_sets_removes_and_clocks_in_and_out(
     config_file(
         data,
         A_HOME_CONFIG
-        + "peer_agent:\n"
+        + "a2a_peer_agent:\n"
+        + "  provider: mosquitto\n"
+        + "  host: 127.0.0.1\n"
+        + f"  port: {broker.port}\n"
         + "  org: acme\n"
-        + "  unit: eng\n"
-        + f"  broker: {{host: 127.0.0.1, port: {broker.port}}}\n",
+        + "  unit: eng\n",
     )
     write_claim(AgentClaim.now(AGENT))
     meshes: list[A2AMesh] = []
@@ -367,10 +373,12 @@ async def test_a_subagent_cannot_take_or_leave_a_post(broker, monkeypatch) -> No
     config_file(
         data,
         A_HOME_CONFIG
-        + "peer_agent:\n"
+        + "a2a_peer_agent:\n"
+        + "  provider: mosquitto\n"
+        + "  host: 127.0.0.1\n"
+        + f"  port: {broker.port}\n"
         + "  org: acme\n"
-        + "  unit: eng\n"
-        + f"  broker: {{host: 127.0.0.1, port: {broker.port}}}\n",
+        + "  unit: eng\n",
     )
     write_claim(AgentClaim.now(AGENT))
 

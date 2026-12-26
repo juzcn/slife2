@@ -18,7 +18,6 @@ import yaml
 import slife2.libs.host.config
 from slife2.libs.host import organization_doc
 from slife2.libs.host.config import (
-    A2A_BROKER_ENV_VAR,
     API_BACKENDS,
     APPROVAL_HUMAN,
     APPROVAL_MACHINE,
@@ -132,12 +131,9 @@ def write(tmp_path, text: str, *, required: bool = True, machine: bool = True):
     the absence of a section, or the shape of the top level.
 
     **Machine-level sections are written to the machine config**, because that
-    is where they live now: `servers:`, `file-tunnel:`, `wsl_port_offset:` and
-    the local `broker:` are one set per machine, not a home's.  A `broker:`
-    nested under `subagent:` moves there too; `peer_agent.broker:` stays in the
-    home file, because the global mesh may meet somewhere else.  Pass
-    `machine=False` to leave everything in the home file, which is what the
-    refusal tests assert.
+    is where they live: `servers:`, `file-tunnel:` and `wsl_port_offset:` are
+    one set per machine, not a home's.  Pass `machine=False` to leave
+    everything in the home file, which is what the refusal tests assert.
     """
     if required:
         if not re.search(r"^providers:", text, re.MULTILINE):
@@ -151,17 +147,9 @@ def write(tmp_path, text: str, *, required: bool = True, machine: bool = True):
             parsed = None
         if isinstance(parsed, dict):
             moved: dict = {}
-            for key in ("servers", "file-tunnel", "wsl_port_offset", "broker"):
+            for key in ("servers", "file-tunnel", "wsl_port_offset"):
                 if key in parsed:
                     moved[key] = parsed.pop(key)
-            subagent = parsed.get("subagent")
-            if isinstance(subagent, dict):
-                if "broker" in subagent:
-                    moved["broker"] = subagent.pop("broker")
-                if "provider" in subagent:
-                    broker = moved.setdefault("broker", {})
-                    if isinstance(broker, dict):
-                        broker["provider"] = subagent.pop("provider")
             machine_path = machine_config_path()
             if moved:
                 machine_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1359,10 +1347,16 @@ def test_an_entry_with_a_url_is_http(tmp_path) -> None:
 
 
 NETWORKS = """
-subagent:
-  broker: {host: localhost, port: 1883}
-peer_agent:
+a2a_subagent:
   provider: mosquitto
+  host: localhost
+  port: 1883
+a2a_peer_agent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
+  org: default
+  unit: default
 """
 
 
@@ -2181,21 +2175,21 @@ def test_load_cached_answers_the_same_object_until_the_file_moves(tmp_path) -> N
 def test_load_cached_rebuilds_when_the_machine_file_changes(tmp_path) -> None:
     """**The machine file is in the staleness stamp.**
 
-    It is optional, but an edit to an endpoint, the tunnel or the broker must
-    reach the next call — otherwise a shared plugin keeps serving the old
-    address until restart.
+    It is optional, but an edit to an endpoint or the tunnel must reach the next
+    call — otherwise a shared plugin keeps serving the old address until
+    restart.
     """
     path = write(tmp_path, "tui:\n  display: live\n")
     first = load_cached(str(path))
-    assert first.subagent.network.broker_port == 1883
+    assert first.server("context").port == 24010
 
     machine_config_path().write_text(
-        "broker: {host: 127.0.0.1, port: 2883}\n", encoding="utf-8"
+        "servers:\n  context:\n    port: 24111\n", encoding="utf-8"
     )
     second = load_cached(str(path))
 
     assert second is not first
-    assert second.subagent.network.broker_port == 2883
+    assert second.server("context").port == 24111
 
 
 def test_load_cached_keys_by_the_canonical_path(tmp_path) -> None:
@@ -2310,75 +2304,31 @@ def test_a_named_config_that_is_not_there_is_refused(tmp_path) -> None:
 
 # --- the broker on the command line ------------------------------------------
 
-#: A config that is on the peer network: the `peer_agent:` section is what
+#: A config that is on the peer network: the `a2a_peer_agent:` section is what
 #: being on one means.
 A_MESH = (
     A_PROVIDER
     + """
-peer_agent:
-  broker:
-    host: localhost
-    port: 1883
+a2a_peer_agent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
   org: an-org
   unit: a-unit
 """
 )
 
 
-def test_the_broker_flag_overrides_the_address_and_nothing_else(
-    tmp_path, monkeypatch
-) -> None:
-    """`--a2a-broker` wins over the file it is an override of — over its address.
-
-    Which network this is stays the section's: `org` and `unit` name the topic
-    namespace, and the flag names a broker to join rather than a mesh to be on.
-    """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, "broker.example:2883")
-    config = load(write(tmp_path, A_MESH))
-
-    assert config.peer_agent.address == "broker.example:2883"
-    assert config.peer_agent.overridden
-    assert (config.peer_agent.org, config.peer_agent.unit) == ("an-org", "a-unit")
-
-
 A_MESH_AND_LOCAL = (
     A_MESH
     + """
-subagent:
-  broker:
-    host: localhost
-    port: 1884
+a2a_subagent:
+  provider: mosquitto
+  host: localhost
+  port: 1884
   org: a-local-org
 """
 )
-
-
-def test_the_broker_flag_leaves_the_local_network_alone(tmp_path, monkeypatch) -> None:
-    """**The flag names somebody else's broker, and a subagent has no business
-    on one.**
-
-    `--a2a-broker` is an override of the *remote* section only
-    (`Net`/`_a2a`'s `override`), and the local network's broker is this
-    machine's own and the file's to say.  When the flag reached both, the local
-    mesh was dialled at the remote address under its per-maker namespace — and
-    since `slife2.plugins.a2a.broker.ensure` never starts a broker that is not
-    this machine's, the local one stopped being brought up at all.
-    """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, "somebody-elses.example:2883")
-    config = load(write(tmp_path, A_MESH_AND_LOCAL))
-
-    assert config.peer_agent.address == "somebody-elses.example:2883"
-    assert config.peer_agent.overridden
-    assert config.subagent.network.address == "localhost:1884"
-    assert not config.subagent.network.overridden
-
-
-def test_without_the_flag_the_file_is_the_answer(tmp_path, monkeypatch) -> None:
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
-    config = load(write(tmp_path, A_MESH))
-
-    assert config.peer_agent.address == "localhost:1883"
-    assert not config.peer_agent.overridden
 
 
 #: A remote section that says nothing about where to meet, and a subagent
@@ -2387,14 +2337,14 @@ def test_without_the_flag_the_file_is_the_answer(tmp_path, monkeypatch) -> None:
 A_MESH_WITHOUT_A_BROKER = (
     A_PROVIDER
     + """
-peer_agent:
+a2a_peer_agent:
   org: an-org
   unit: a-unit
 
-subagent:
-  broker:
-    host: 10.0.0.5
-    port: 2883
+a2a_subagent:
+  provider: mosquitto
+  host: 10.0.0.5
+  port: 2883
 """
 )
 
@@ -2402,17 +2352,15 @@ subagent:
 def test_a_remote_mesh_with_no_broker_meets_where_the_subagent_network_does(
     tmp_path, monkeypatch
 ) -> None:
-    """**One machine, one broker by default, and `subagent:` is where it is said.**
+    """**Omitted broker keys share the local network's address.**
 
-    The subagent network is this machine's own, so the file has to say where it
-    is; a remote mesh that names no broker meets *there* rather than at the
-    built-in address, because the two networks are two namespaces on one address
-    and a file made to write the same `host:port` twice could write two different
-    ones by accident.  Only the address is inherited — the topic namespace stays
+    A remote mesh that names no broker of its own meets where `a2a_subagent:`
+    says, because the two networks are two namespaces on one address and a file
+    made to write the same `host:port` twice could write two different ones by
+    accident.  Only the address is inherited — the topic namespace stays
     each network's own, which is what keeps two subagents named `researcher`
     apart from each other and from a remote peer.
     """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
     config = load(write(tmp_path, A_MESH_WITHOUT_A_BROKER))
 
     assert config.subagent.network.address == "10.0.0.5:2883"
@@ -2430,7 +2378,6 @@ def test_a_subagent_network_is_one_mesh_per_agent(tmp_path, monkeypatch) -> None
     group meshes (SDD §4.5.5), so the namespace reads the org the settings hold
     rather than a constant that ignores the override.
     """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
     config = load(write(tmp_path, A_MESH_AND_LOCAL))
 
     local = net_settings(config, LOCAL)
@@ -2455,16 +2402,15 @@ def test_the_default_org_says_which_network_it_is(tmp_path, monkeypatch) -> None
     name matched a peer's unit — the two networks are allowed to share one
     broker, and this word is the whole of what keeps their meshes apart.
     """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
     config = load(
         write(
             tmp_path,
             A_PROVIDER
             + """
-subagent:
-  broker:
-    host: localhost
-    port: 1884
+a2a_subagent:
+  provider: mosquitto
+  host: localhost
+  port: 1884
 """,
         )
     )
@@ -2480,161 +2426,133 @@ def test_a_broker_the_remote_section_names_is_its_own(tmp_path, monkeypatch) -> 
     """The subagent network's address is a *default*, not a rule.
 
     Two networks may meet at two addresses — a team broker for the remote peers
-    and this machine's own for its subagents (`subagent:` says pointing it
-    elsewhere is supported rather than encouraged) — and the file that names the
+    and this machine's own for its subagents — and the file that names the
     remote one keeps it.
     """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
     config = load(write(tmp_path, A_MESH_AND_LOCAL))
 
     assert config.peer_agent.address == "localhost:1883"
     assert config.subagent.network.address == "localhost:1884"
 
 
-def test_the_broker_flag_cannot_turn_the_mesh_on(tmp_path, monkeypatch) -> None:
-    """The section's presence is the switch, and the flag is not a second one.
-
-    A machine with no `peer_agent:` is a machine that is not on that network —
-    that is the design's whole off switch (`A2ASettings`).  The *loader* leaves
-    the flag alone for such a file: the environment variable is process-wide,
-    and a shared daemon loads other homes' configs, so raising here refused a
-    file the flag does not describe.  The command that owns the flag refuses it
-    against its own config (`slife2.main`), which is the file the operator asked
-    about.
-    """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, "broker.example:2883")
-
+def test_an_absent_peer_section_is_off(tmp_path) -> None:
     loaded = load(write(tmp_path, A_PROVIDER))
-
     assert loaded.peer_agent.configured is False
-    assert loaded.peer_agent.overridden is False
 
 
-@pytest.mark.parametrize(
-    "written",
-    ["nonsense", "host:notaport", ":1883", "host:0", "host:70000"],
-)
-def test_a_broker_address_that_is_not_one_is_refused(
-    tmp_path, monkeypatch, written: str
-) -> None:
-    """Refused where it is written, naming the flag — not dialled and found out.
+def test_a_broker_port_in_the_file_is_refused(tmp_path) -> None:
+    """A broker's `port: 0` is refused where it is written, not dialled.
 
-    A port the operating system cannot have is a config mistake, and the failure
-    it would otherwise produce is a connect that hangs and says nothing.
+    Nothing binds this end of a broker connection, so `port: 0` loaded and the
+    mesh dialled `localhost:0` at every start: the dial hangs until its timeout
+    instead of failing on the line that named it.  Both broker sections are
+    checked.
     """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, written)
-
-    with pytest.raises(ConfigError, match="a2a-broker"):
-        load(write(tmp_path, A_MESH))
-
-
-def test_a_broker_port_in_the_file_is_refused_like_the_one_on_the_flag(
-    tmp_path, monkeypatch
-) -> None:
-    """**`--a2a-broker host:0` was refused and `broker: {port: 0}` was not.**
-
-    The flag's port goes through `broker_address`, which insists on 1-65535, and
-    the section the flag is an override *of* is written in the same shape — but
-    its `port:` was read straight through, so `port: 0` loaded and the mesh
-    dialled `localhost:0` at every start.  That is a port no process can hold
-    (nothing binds this end of a broker connection), so the dial hangs until its
-    timeout instead of failing on the line that named it — the same failure the
-    flag's own refusal exists to prevent.  Both brokers are checked: the remote
-    one is its own (`peer_agent.broker`), the local one moved to the machine
-    file (`broker:` there, because every home shares it).
-    """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
-
-    for section, where in (
-        ("peer_agent", "peer_agent.broker.port"),
-        ("subagent", "broker.port"),
-    ):
+    for section in ("a2a_peer_agent", "a2a_subagent"):
         for written in ("0", "70000"):
-            text = f"{section}:\n  broker:\n    host: localhost\n    port: {written}\n"
+            text = (
+                f"{section}:\n"
+                "  provider: mosquitto\n"
+                "  host: localhost\n"
+                f"  port: {written}\n"
+            )
             with pytest.raises(ConfigError) as raised:
                 load(write(tmp_path, text))
-            assert where in str(raised.value)
+            assert f"{section}.port" in str(raised.value)
             assert "is not a port" in str(raised.value)
 
 
 def test_a_home_file_refuses_a_machine_level_section(tmp_path) -> None:
     """**The plugins are one set per machine, so their facts are the machine's.**
 
-    `servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` are
-    refused in a home file by name, with the file that owns them — a home that
-    wrote its own copy could only disagree with the shared plugins.
+    `servers:`, `file-tunnel:` and `wsl_port_offset:` are refused in a home file
+    by name, with the file that owns them — a home that wrote its own copy could
+    only disagree with the shared plugins.
     """
-    for key in ("servers", "file-tunnel", "wsl_port_offset", "broker"):
+    for key in ("servers", "file-tunnel", "wsl_port_offset"):
         with pytest.raises(ConfigError, match="machine-level") as refused:
             load(write(tmp_path, f"{key}: {{}}\n", machine=False))
         assert "machine.yaml" in str(refused.value)
+    path = write(tmp_path, A_PROVIDER)
+    machine_config_path().write_text("broker: {}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="unknown key.*broker"):
+        load(path)
 
 
-def test_a_home_subagent_broker_is_refused(tmp_path) -> None:
-    """The local broker is the machine's; `peer_agent.broker:` is not this key."""
-    with pytest.raises(ConfigError, match="machine-level") as refused:
-        load(
-            write(
-                tmp_path,
-                "subagent:\n  broker: {host: localhost, port: 1883}\n",
-                machine=False,
-            )
+def test_the_old_subagent_section_is_refused(tmp_path) -> None:
+    """The local network's config is one `a2a_subagent:` section."""
+    with pytest.raises(ConfigError, match="unknown key.*subagent"):
+        load(write(tmp_path, "subagent:\n  org: x\n"))
+
+
+def test_a_broker_section_requires_provider_host_and_port(tmp_path) -> None:
+    """A broker is explicitly defined; a missing key is refused, not defaulted."""
+    full = {"provider": "mosquitto", "host": "localhost", "port": "1883"}
+    for missing in ("provider", "host", "port"):
+        entry = {key: value for key, value in full.items() if key != missing}
+        text = "a2a_subagent:\n" + "".join(
+            f"  {key}: {value}\n" for key, value in entry.items()
         )
-    assert "peer_agent" in str(refused.value), "the message says which key stays"
+        with pytest.raises(ConfigError, match=f"needs `{missing}`"):
+            load(write(tmp_path, text))
 
 
-def test_the_local_broker_is_the_machines_and_the_global_one_is_the_homes(
-    tmp_path,
-) -> None:
+def test_each_network_has_its_own_a2a_section(tmp_path) -> None:
     config = load(
         write(
             tmp_path,
-            "subagent:\n"
+            "a2a_subagent:\n"
             "  provider: mosquitto\n"
-            "peer_agent:\n"
+            "  host: 127.0.0.1\n"
+            "  port: 1883\n"
+            "  org: a-local-org\n"
+            "a2a_peer_agent:\n"
             "  provider: mosquitto\n"
-            "  broker: {host: global.example, port: 2883}\n",
+            "  host: global.example\n"
+            "  port: 2883\n"
+            "  org: default\n"
+            "  unit: default\n",
         )
     )
 
-    # The local network is on the machine's default broker; the remote one is
-    # on the address its own home named.
+    assert config.subagent.network.configured is True
+    assert config.subagent.network.broker_host == "127.0.0.1"
     assert config.subagent.network.broker_port == 1883
+    assert config.subagent.network.org == "a-local-org"
+    assert config.peer_agent.configured is True
     assert config.peer_agent.broker_host == "global.example"
     assert config.peer_agent.broker_port == 2883
 
 
-def test_the_machine_broker_reaches_both_networks(tmp_path) -> None:
-    path = write(
-        tmp_path,
-        "subagent:\n  provider: mosquitto\npeer_agent:\n  provider: mosquitto\n",
-    )
-    machine_config_path().write_text(
-        "broker: {host: 127.0.0.1, port: 2883}\n", encoding="utf-8"
-    )
-
-    config = load(path)
-
-    assert config.subagent.network.broker_host == "127.0.0.1"
-    assert config.subagent.network.broker_port == 2883
-    assert config.peer_agent.broker_host == "127.0.0.1"
-    assert config.peer_agent.broker_port == 2883
+def test_a_remote_mesh_with_no_broker_anywhere_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    """Neither a broker nor a local network to share: there is no address."""
+    with pytest.raises(ConfigError, match="a2a_peer_agent: needs a broker"):
+        load(write(tmp_path, "a2a_peer_agent:\n  org: a\n  unit: b\n"))
 
 
-def test_an_ipv6_broker_address_is_split_from_the_right(tmp_path, monkeypatch) -> None:
+def test_an_ipv6_broker_address_is_split_from_the_right(tmp_path) -> None:
     """`:1883` is the port even when the host is full of colons.
 
-    Splitting from the left would read `::1:1883` as a host called `::1:1883`,
-    which is not a host — and `::1` is one of the three addresses this machine
-    answers to (`slife2.plugins.a2a.broker.LOCAL_HOSTS`).
+    `::1` is one of the three addresses this machine answers to
+    (`slife2.plugins.a2a.broker.LOCAL_HOSTS`), and the URL every record, log
+    and lock is named by must be one `urlsplit` can read.
     """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, "::1:2883")
-    settings = load(write(tmp_path, A_MESH)).peer_agent
+    settings = load(
+        write(
+            tmp_path,
+            A_PROVIDER
+            + """
+a2a_peer_agent:
+  provider: mosquitto
+  host: "::1"
+  port: 2883
+""",
+        )
+    ).peer_agent
 
     assert settings.address == "::1:2883"
-    # The URL every record, log and lock is named by must be one `urlsplit` can
-    # read: an unbracketed IPv6 host made `.port` raise, so the broker could not
-    # start and `status`/`down` crashed on the address `LOCAL_HOSTS` accepts.
     from slife2.libs.host.runtime import endpoint_key
     from slife2.plugins.a2a.broker import log_url
 
@@ -2668,8 +2586,8 @@ def test_a_hand_written_section_refuses_a_key_it_does_not_read(tmp_path) -> None
     )
     cases = {
         "tui:\n  displa: live\n": "display",
-        "subagent:\n  max_runnin: 5\n": "org",
-        "peer_agent:\n  brker: {}\n": "broker",
+        "a2a_subagent:\n  provider: mosquitto\n  host: localhost\n  port: 1883\n  orgg: x\n": "org",
+        "a2a_subagent:\n  hots: localhost\n": "host",
         "media:\n  provider: {}\n": "providers",
         "file-tunnel:\n  actve: ngrok\n": "default",
         "servers:\n  agent:\n    prot: 24000\n": "port",
@@ -2811,7 +2729,7 @@ def test_an_organization_profile_is_a_catalog_of_posts(tmp_path) -> None:
     config = load(write(tmp_path, A_ORGANIZATION))
 
     assert set(config.organization.profiles) == {"acme"}
-    # The mesh is the profile's own fact; the file's `peer_agent:` stays the
+    # The mesh is the profile's own fact; the file's `a2a_peer_agent:` stays the
     # rendezvous and the base namespace.
     assert (config.peer_agent.org, config.peer_agent.unit) == ("default", "default")
     assert (
@@ -3076,7 +2994,10 @@ def test_a_profile_mesh_is_the_profiles_own(tmp_path) -> None:
         write(
             tmp_path,
             """
-peer_agent:
+a2a_peer_agent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
   org: default-org
   unit: default-unit
 organization:
@@ -3123,7 +3044,7 @@ def publish_document(profiles=A_DEV_DOCUMENT, *, publisher="/admin/home") -> Non
 
 
 def test_the_document_cache_is_one_per_domain_not_one_per_namespace() -> None:
-    """**The broker is half the domain.**  `peer_agent:` is a home's section,
+    """**The broker is half the domain.**  `a2a_peer_agent:` is a home's section,
     so two homes on one machine may meet in the same `{org}/{unit}` on two
     brokers; a document from one is not the other's."""
     organization_doc.write_cache(
@@ -3134,11 +3055,11 @@ def test_the_document_cache_is_one_per_domain_not_one_per_namespace() -> None:
 
 
 def test_a_broker_sourced_organization_reads_the_domains_document(tmp_path) -> None:
-    """**The document is found at `peer_agent:`; the profile is the run's.**
+    """**The document is found at `a2a_peer_agent:`; the profile is the run's.**
 
     A consumer has no profiles until it reads the document, so the pair that
     locates it cannot be a profile's `mesh:` — that is inside the document.
-    `peer_agent:` is the rendezvous; the taken profile's `mesh:` still names
+    `a2a_peer_agent:` is the rendezvous; the taken profile's `mesh:` still names
     where that member's mesh actually meets.
     """
     publish_document()
@@ -3146,7 +3067,7 @@ def test_a_broker_sourced_organization_reads_the_domains_document(tmp_path) -> N
         write(
             tmp_path,
             """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization:
   source: broker
 """,
@@ -3173,7 +3094,7 @@ def test_a_broker_sourced_organization_refuses_local_profiles(tmp_path) -> None:
             write(
                 tmp_path,
                 """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization:
   source: broker
   profiles:
@@ -3189,7 +3110,7 @@ def test_a_broker_sourced_organization_needs_a_document(tmp_path) -> None:
             write(
                 tmp_path,
                 """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization: {source: broker}
 """,
             )
@@ -3197,7 +3118,7 @@ organization: {source: broker}
 
 
 def test_a_broker_sourced_organization_needs_the_peer_network(tmp_path) -> None:
-    with pytest.raises(ConfigError, match="needs a `peer_agent:`"):
+    with pytest.raises(ConfigError, match="needs an `a2a_peer_agent:`"):
         load(
             write(
                 tmp_path,
@@ -3214,7 +3135,7 @@ def test_publishing_and_reading_the_document_are_exclusive(tmp_path) -> None:
             write(
                 tmp_path,
                 """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization:
   source: broker
   publish: true
@@ -3224,7 +3145,7 @@ organization:
 
 
 def test_publishing_needs_the_peer_network(tmp_path) -> None:
-    with pytest.raises(ConfigError, match="needs a `peer_agent:`"):
+    with pytest.raises(ConfigError, match="needs an `a2a_peer_agent:`"):
         load(
             write(
                 tmp_path,
@@ -3249,7 +3170,7 @@ def test_load_cached_sees_a_document_the_publisher_rewrote(tmp_path) -> None:
     path = write(
         tmp_path,
         """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization: {source: broker}
 """,
     )

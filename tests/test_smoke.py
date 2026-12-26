@@ -807,7 +807,7 @@ def test_the_mesh_url_is_the_key_the_address_is_filed_under() -> None:
     `CONFIG_KEY` — a `PLUGINS` row's `key`, which for the mesh is
     `REMOTE.plugin_key` — and `slife2-a2a` is what the *server* answers to, the
     `name` of that same row (the identity `open_server(name=…)` checks).  The
-    section a person writes (`peer_agent:`) is a third word and is not a key in
+    section a person writes (`a2a_peer_agent:`) is a third word and is not a key in
     that table.  Looking up the identity in the key table is a `ConfigError`
     before the TUI starts, which is what this caught: every test of the window
     passed an address in by hand, so nothing exercised the line that reads one
@@ -849,36 +849,6 @@ def test_a_machine_with_no_agent_task_server_has_no_task_url() -> None:
     assert task_url(config) == ""
 
 
-def test_the_broker_flag_is_parsed_and_reaches_the_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`--a2a-broker` travels the way `--data-dir` does, and for the same reason.
-
-    The process that ends up on that broker is generally not the one that was
-    told — the a2a server holds the connection — so the value goes into the
-    environment, which a spawned child inherits, rather than into an argument
-    this process may never pass on.
-
-    **The test takes the variable before the flag does**, because the setting
-    *is* the environment and the code under test writes it there with no way for
-    anyone to undo it afterwards: `monkeypatch.delenv` on a variable that is not
-    set registers nothing to restore, so the value the flag writes would outlive
-    the test and be handed to the next one — a mesh nobody asked it for.  An
-    empty value is what "no flag" means to the loader, so owning it costs
-    nothing.
-    """
-    import os
-
-    from slife2.libs.host.config import A2A_BROKER_ENV_VAR
-
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, "")
-
-    assert _parse_args([]).a2a_broker is None
-
-    _parse_args(["--a2a-broker", "broker.example:2883"])
-    assert os.environ[A2A_BROKER_ENV_VAR] == "broker.example:2883"
-
-
 def test_the_post_flag_is_parsed_for_a_run_only() -> None:
     """A post is a run's, and a command that does not start an agent refuses it."""
     assert _parse_args(["--post", "coder.dev"]).post == "coder.dev"
@@ -886,73 +856,6 @@ def test_the_post_flag_is_parsed_for_a_run_only() -> None:
 
     with pytest.raises(SystemExit):
         _parse_args(["status", "--post", "coder.dev"])
-
-
-def test_a_broker_the_running_mesh_was_not_started_on_is_refused(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A mesh is a *process's* connection, so only the command that starts it can choose.
-
-    Carrying on would be the shape this flag fails in that looks like success: a
-    model with `a2a_*` tools, peers that answer, and a broker nobody asked for.
-    """
-    from slife2.libs.host import launcher
-    from slife2.libs.host.launcher import Outcome, ServerSpec, Status
-
-    spec = ServerSpec(
-        name="peer-agent",
-        module="slife2.plugins.a2a.server",
-        url="http://127.0.0.1:24040/mcp",
-        host="127.0.0.1",
-        port=24040,
-        expected_name=A2A_SERVER_NAME,
-        expected_tool="join",
-    )
-    monkeypatch.setattr(
-        launcher, "ensure_all", lambda *_a, **_k: iter([Outcome(spec, Status.RUNNING)])
-    )
-    config = default_config()
-    object.__setattr__(
-        config,
-        "peer_agent",
-        A2ASettings(configured=True, broker_host="other.example", overridden=True),
-    )
-
-    code = slife2._ensure(config, config_path=None)
-
-    assert code == 2
-    said = capsys.readouterr().err
-    assert "other.example:1883" in said
-    assert "slife2 down" in said
-
-
-def test_a_mesh_this_command_started_honours_the_flag(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """And a stack this process brings up is on the broker it was told to use."""
-    from slife2.libs.host import launcher
-    from slife2.libs.host.launcher import Outcome, ServerSpec, Status
-
-    spec = ServerSpec(
-        name="peer-agent",
-        module="slife2.plugins.a2a.server",
-        url="http://127.0.0.1:24040/mcp",
-        host="127.0.0.1",
-        port=24040,
-        expected_name=A2A_SERVER_NAME,
-        expected_tool="join",
-    )
-    monkeypatch.setattr(
-        launcher, "ensure_all", lambda *_a, **_k: iter([Outcome(spec, Status.STARTED)])
-    )
-    config = default_config()
-    object.__setattr__(
-        config,
-        "peer_agent",
-        A2ASettings(configured=True, broker_host="other.example", overridden=True),
-    )
-
-    assert slife2._ensure(config, config_path=None) == 0
 
 
 def test_the_take_down_is_what_stops_the_broker(

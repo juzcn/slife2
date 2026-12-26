@@ -70,7 +70,7 @@ uv sync
 
 | 程序 | 由谁点名 | 安装器提供方式 |
 |---|---|---|
-| `mosquitto` | `peer_agent:` / `subagent:` broker | 如果 `127.0.0.1:1883` 上已有 broker，则直接使用；否则 Debian/Ubuntu 的包解包到 `~/.local`，macOS 使用 Homebrew，Windows 使用正在运行的 broker，或打印手动安装命令。 |
+| `mosquitto` | `a2a_peer_agent:` / `a2a_subagent:` broker | 如果 `127.0.0.1:1883` 上已有 broker，则直接使用；否则 Debian/Ubuntu 的包解包到 `~/.local`，macOS 使用 Homebrew，Windows 使用正在运行的 broker，或打印手动安装命令。 |
 | `cloudflared` | `file-tunnel.providers.cloudflare` | 官方二进制放在 `~/.local/bin`（或 `%LOCALAPPDATA%\slife2\tools`）；macOS 使用 Homebrew |
 | `ssh` | `file-tunnel.providers.localhost.run` | 系统 OpenSSH 客户端 |
 | `npx` | 带 `command: npx` 的 `mcp:` 条目 | 官方 Node.js LTS 压缩包放在 `~/.local/lib/nodejs`（或 `%LOCALAPPDATA%\slife2\tools\node`）；其包在首次使用时下载 |
@@ -221,7 +221,6 @@ Commands:
 | `--agent NAME` | 以 `NAME` 运行，或用 `probe` 询问 `NAME`。默认 `slife2`。每个名字每台机器只能有一个活实例。 |
 | `--model PROVIDER/MODEL` | 以该模型启动。只写 provider 时选它的第一个模型。默认使用配置的 `default`。仅 `run`。 |
 | `--url URL` | 把窗口连接到 `URL` 处的 agent server。 |
-| `--a2a-broker HOST:PORT` | 本次运行中，peer-agent 网络使用这个 broker。它只覆盖 `peer_agent.broker`，绝不覆盖 subagent 网络的 broker。它不能启用一个没有 `peer_agent:` 节的网络；当 A2A server 已在另一个 broker 上运行时，它会被拒绝。 |
 | `--post POST.PROFILE` | 本次运行上岗到某个岗位——`coder.dev` 表示 profile `dev` 的 post `coder`。不带该参数就是 classic。岗位必须存在于该 profile；只写岗位时使用 home 里唯一的 profile。仅 `run`。 |
 | `--keep-servers` | 本实例退出后保留共享 server。 |
 | `--headless` | 在没有显示的情况下运行同一个窗口、server、连接和轮次。agent 仍可在 peer 网络上访问。按 Ctrl+C 退出。 |
@@ -239,7 +238,7 @@ Commands:
 
 `--headless` 是同一个窗口去掉显示，不是另一种 agent。system prompt 会被告知没有人在看，而且那里没人能回答，所以它的轮次无人值守：`_approve` 按“背后没人”的规则处理，阻塞式 surface 会立即被拒绝。
 
-`slife2 probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行该轮，模型的 `task_response` 就是回答；它需要 `peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这一轮的所有内容。`--channel tui` 像人打字一样（`tui` channel）把消息提交给 agent 的窗口，提交后下一条结束的 turn 就是回答——它开启的那一轮，或把消息折入的正在运行的那一轮。三种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
+`slife2 probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行该轮，模型的 `task_response` 就是回答；它需要 `a2a_peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这一轮的所有内容。`--channel tui` 像人打字一样（`tui` channel）把消息提交给 agent 的窗口，提交后下一条结束的 turn 就是回答——它开启的那一轮，或把消息折入的正在运行的那一轮。三种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
 
 `--lang` 只影响窗口：标签、harness 行、面板、模型选择器、审批行和状态栏。system prompt、工具 schema 和日志行保持英文。外部文本按原语言透传。
 
@@ -361,7 +360,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 **与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略）。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。`slife2.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
 
-**一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）。它持有 `servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:`——一台机器一套插件 endpoint、一条隧道、一个 broker，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
+**一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）。它只持有机器级单例配置——`servers:`、`file-tunnel:` 和 `wsl_port_offset:`——一台机器一套插件 endpoint、一条隧道、一个端口偏移，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
 升级带来变化的 `slife2.yaml` 时，安装器会把旧的更名为 `slife2-deprecated.yaml`，并装入随附的版本；`context.yaml` 遵循同一规则，被替换的文件保留为 `context-deprecated.yaml`。`machine.yaml` 与 `slife2.yaml` 一样随版本更新：旧文件更名为 `machine-deprecated.yaml`，随附版本就位。
 
@@ -381,11 +380,11 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `cli:` | 机器上已经安装的命令。 |
 | `skills:` | `skills/` 下 playbook 的环境。 |
 | `tui:` | 窗口的显示模式（`display: classic` 或 `live`）。 |
-| `subagent:` | 本地 subagent 网络的 `org`；broker 和 provider 属于机器配置。 |
-| `peer_agent:` | 远端 peer-agent 网络；它的 broker 是自己的，可以是全域的（缺省时使用机器的本地 broker）。 |
+| `a2a_subagent:` | 本地 subagent 网络：broker（`provider`、`host`、`port`）和 `org`；该节存在即启用本地网络。 |
+| `a2a_peer_agent:` | 远端 peer-agent 网络：可选的 broker（`provider`、`host`、`port`）、`org` 和 `unit`；该节存在即启用远端网络。 |
 | `organization:` | 组织：每个 profile 是一个组织，带可选的 mesh 命名空间和岗位（description、principal、审批规则）；以及这些 profile 的来源（`file` 或全域文档）和本 home 是否发布它们。 |
 
-`servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:` 不是本文件的节：它们属于机器配置（见[位置](#位置)）。
+`servers:`、`file-tunnel:` 和 `wsl_port_offset:` 不是本文件的节：它们属于机器配置（见[位置](#位置)）。
 
 没有 `wechat:`、`cabinet:` 或 `schedule:` 节。微信登录通过扫描二维码创建，并保存在 agent 的目录下。文件柜、调度器和终端收件箱由各自的 server 及其持有的数据启用。
 
@@ -702,7 +701,7 @@ agent task 是发起对话——agent 自己的，或某个 subagent 的——�
 
 `_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 agent，由该 agent 的章程决定是机器裁决还是必须由人签名。`peer_agent_list` 的每一行带上岗位的 description、staffing（`attended` / `unattended`）和岗位名。**一个岗位同时只有一个担任者**：如果别处 online 的卡片已经占着这个岗位，无论是启动时的 `--post` 还是运行中的 `peer_agent_take_post` 都会被拒绝，必须等对方先下班。上岗/下班都会重新发布 retained 卡片，harness 以 `⚑` 的 PeerAgent channel 消息推送给**同一组织（profile）里持有岗位的 agent**——这是一轮 turn，提示词里的值守句子随之重渲染，不必等别人先来消息。classic peer，或共用同一 mesh 的另一 profile 成员，只缓存卡片，不会被唤醒。`organization_list` 直接给出 `holders`（每个岗位的担任者与状态）、`waiting_for`（还没人值守的岗位）和 `staffed`（本组织所有岗位都有 online 担任者）——这正是 leader 在分配工作前等待的条件。`organization_*` 工具负责列出、读取、修改和删除岗位；一个域只有一个发布 home。没有该节时没有岗位，所有运行都是 classic，除非显式点名一个。
 
-agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1，基于 A2A v1.0.0）访问。人在 `slife2.yaml` 中写入 `peer_agent:`；模型看到 `peer_agent_*` 工具，而协议名不会出现在它读到的任何内容中。
+agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1，基于 A2A v1.0.0）访问。人在 `slife2.yaml` 中写入 `a2a_peer_agent:`；模型看到 `peer_agent_*` 工具，而协议名不会出现在它读到的任何内容中。
 
 | 工具 | 用途 |
 |---|---|
@@ -738,16 +737,15 @@ agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1�
 配置的 broker 是本地的且不存在时，它会被启动；只有 slife2 自己启动的 broker 才会随栈停止。`provider: mosquitto` 是唯一支持的值。
 
 ```yaml
-peer_agent:
+a2a_peer_agent:
   provider: mosquitto
-  broker:
-    host: localhost
-    port: 1883
+  host: localhost
+  port: 1883
   org: default
   unit: default
 ```
 
-省略 `broker:` 时，peer 网络使用 subagent 网络的 broker 地址；省略 `peer_agent:` 则让这台机器完全不在该网络上。重启会同样丢弃进行中的轮次和已暂停的任务；仍在等待的 peer 会在自己的 `peer_agent_task_list` 中看到该任务，可以取消或重发。
+省略 broker 键时，peer 网络使用 `a2a_subagent` 的地址；两边都没有 broker 时文件会被拒绝。省略 `a2a_peer_agent:` 则让这台机器完全不在该网络上。重启会同样丢弃进行中的轮次和已暂停的任务；仍在等待的 peer 会在自己的 `peer_agent_task_list` 中看到该任务，可以取消或重发。
 
 ### Subagent
 
@@ -765,13 +763,14 @@ subagent 位于 `agents/<maker>/subagents/<name>/`，拥有自己的 `turns.db`�
 
 删除 subagent 时，先让本地网络释放它的位置，然后停止它的循环，最后删除它的目录。如果无法完成网络通知，subagent 保持不变。
 
-本地网络配置在 `subagent:` 下。它需要一个 `broker`；没有 broker 的 `peer_agent:` 节会使用同一地址。`unit` 永远是 agent 的名字，写入一个会被拒绝。`org` 可以设置为群组 mesh。
+本地网络配置在 `a2a_subagent:` 下——broker 的 `provider`、`host`、`port`（三项都必填）以及可以设置为群组 mesh 的 `org`。该节存在即启用本地网络；`unit` 永远是 agent 的名字，写入一个会被拒绝。
 
 ```yaml
-subagent:
+a2a_subagent:
   provider: mosquitto
-  broker: {host: localhost, port: 1883}
-  # org: subagent
+  host: localhost
+  port: 1883
+  org: subagent
 ```
 
 ## 数据位置

@@ -17,7 +17,7 @@ second kind of task traffic.  It still rides the same broker and the same
 publisher's `slife2.yaml` holds the profiles; this module's cache holds what the
 broker last said, one file per **domain** — the broker address *and* the
 `{org}/{unit}` namespace on it — under the machine's runtime directory.  The
-address is part of the key because `peer_agent:` is a home's section: two homes
+address is part of the key because `a2a_peer_agent:` is a home's section: two homes
 on one machine may meet on two brokers, and the same namespace there is two
 different domains.  The cache is reconstructible: deleting it costs one fetch,
 never the document.
@@ -99,7 +99,7 @@ def cache_path(host: str, port: int, org: str, unit: str) -> Path:
     is the domain's and not any one home's: two homes on this machine that meet
     on the same broker in the same namespace read the same bytes, and a home in
     another domain reads another.  The namespace alone is not the domain —
-    `peer_agent:` is a home's section, so two homes may meet in the same
+    `a2a_peer_agent:` is a home's section, so two homes may meet in the same
     `{org}/{unit}` on two different brokers.  The name is a digest — a broker
     address and two topic segments rather than a path — and the directory is
     `runtime/`, which `slife2.libs.host.paths` already calls reconstructible.

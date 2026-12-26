@@ -462,7 +462,7 @@ class TurnRuntime:
         #: `attach_image` was handed.
         self._cabinet_client = cabinet_client
         #: The peer network is the approval path's, and it is optional: a
-        #: machine without `peer_agent:` has nowhere to delegate.  Injected in
+        #: machine without `a2a_peer_agent:` has nowhere to delegate.  Injected in
         #: tests, opened lazily in production.
         self._a2a_client = a2a_client
         self._a2as: dict[str, Client] = {}
@@ -609,7 +609,7 @@ class TurnRuntime:
     async def a2a(self) -> Client | None:
         """The peer network's plugin, or None when this home is not on it.
 
-        **Optional, unlike the hub.**  A machine without `peer_agent:` has no
+        **Optional, unlike the hub.**  A machine without `a2a_peer_agent:` has no
         post to delegate an approval to, and the caller refuses with the
         sentence that says so rather than opening a connection to nothing.
         An injected client belongs to whoever handed it in and wins.

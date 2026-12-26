@@ -58,7 +58,7 @@ which is where a model would look anyway.
 **And the broker is started rather than merely probed**, which is the
 operator's call rather than a discovery: mosquitto is not left to the user with
 a listener treated as the feature's on/off switch — a config that says
-`peer_agent:` has said it wants the mesh.
+`a2a_peer_agent:` has said it wants the mesh.
 `slife2/plugins/a2a/broker.py` holds the policy and the hard failure.
 """
 
@@ -185,7 +185,7 @@ SERVER_NAME = REMOTE.server_name
 #: This instance's key in the config's `servers:` table.  **Three names, three
 #: readers**: `peer-agent` is the plugin key a `status` line prints, `peer_agent`
 #: is the section a person writes — the one section here whose *presence* is a
-#: setting: a machine with no `peer_agent:` is a machine that is not on that
+#: setting: a machine with no `a2a_peer_agent:` is a machine that is not on that
 #: network (`slife2.libs.host.config.A2ASettings`) — and `slife2-a2a` is the
 #: process that serves it.
 CONFIG_KEY = REMOTE.plugin_key
@@ -1593,7 +1593,7 @@ def build_server(
         profile is the run's (`--post coder.dev`), recorded in the claim, and
         its `mesh:` override moves that member — not the whole file — because
         two agents on one home may take posts whose profiles meet in two
-        namespaces.  `peer_agent:` remains the base and the organization
+        namespaces.  `a2a_peer_agent:` remains the base and the organization
         document's rendezvous.
         """
         found = mesh_settings()
@@ -2461,7 +2461,7 @@ def build_server(
     def start_broker(settings: A2ASettings) -> None:
         """Bring **this network's** broker up, or refuse the start.
 
-        A machine whose config says `peer_agent:` — or whose `subagent:` names a
+        A machine whose config says `a2a_peer_agent:` — or whose `a2a_subagent:` names a
         network — has said it wants the mesh, so an absent broker is a missing
         dependency rather than a preference.  One that will not serve raises out
         of the lifespan — this plugin failing to start, which is `slife2`
@@ -2721,7 +2721,7 @@ def build_server(
         """Keep every broker this machine's homes meet on cached.
 
         **One subscriber per broker, not one per process.**  The peer plugin is
-        shared by every home on the machine while `peer_agent:` is a home's
+        shared by every home on the machine while `a2a_peer_agent:` is a home's
         section, so the second home may meet somewhere else — and its document
         is read by a config load this process never otherwise sees.  The
         registry is re-read every tick, so a home registered after start-up is
@@ -2807,7 +2807,7 @@ def build_server(
             # remote-only by construction.
             #
             # **The manager is started even when the ambient home has no
-            # `peer_agent:`**, because a shared process serves the other homes
+            # `a2a_peer_agent:`**, because a shared process serves the other homes
             # too: whether *this* process's starting directory is on a domain
             # says nothing about a publisher or consumer home registered later.
             # It discovers brokers from the registry itself, and with none it
@@ -4810,7 +4810,7 @@ _NET_WORDS: dict[str, dict[str, str]] = {
         "everyone": "every peer agent",
         "roster": "the peer agents — you first, then each by name",
         "name": "the peer network",
-        "section": "`peer_agent:`",
+        "section": "`a2a_peer_agent:`",
         "marker": "`[PeerAgent:…]`",
         "group_them": "peer agents",
         "group_marker": "`[PeerAgentGroup:…]`",
@@ -4853,7 +4853,7 @@ _NET_WORDS: dict[str, dict[str, str]] = {
             "the members of your subagent network —\nyou first, then each by name"
         ),
         "name": "the subagent network",
-        "section": "`subagent:`",
+        "section": "`a2a_subagent:`",
         # Two, because the receiver is one of two kinds: a member's answer
         # wears the *sender's* word, and both a maker and a sibling can answer
         # this conversation (`sender_net`, which is where the choice is made).

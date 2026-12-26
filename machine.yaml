@@ -1,9 +1,9 @@
 # machine.yaml — the machine-level configuration, seeded to
 # `~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names).
 #
-# One set of plugin endpoints, one local broker and one public-URL provider for
-# every home on this machine: the plugins are shared by design, so these facts
-# belong here and not in any home's `slife2.yaml`.
+# One set of plugin endpoints, the WSL port shift and one public-URL provider
+# for every home on this machine: the plugins are shared by design, so these
+# machine-singleton facts belong here and not in any home's `slife2.yaml`.
 
 # One process per entry, at 127.0.0.1:<port>/mcp.
 servers:
@@ -29,13 +29,6 @@ servers:
   file-tunnel: {port: 24038}
   agent-task: {port: 24037}
   a2ui: {port: 24043}
-
-# The local subagent network's broker.  `peer_agent:` may name a different,
-# global one; left out, the remote mesh meets here too.
-broker:
-  provider: mosquitto
-  host: localhost
-  port: 1883
 
 # WSL2 mirrored-networking port shift; 0 disables it.
 wsl_port_offset: 100

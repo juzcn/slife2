@@ -6,7 +6,7 @@ and on a broker somebody else runs, and the **subagents** it made, which are
 directories under its own.  Both are served by `slife2.plugins.a2a.server` — the
 protocol, the mesh, the envelopes and the tools are one implementation —
 and what this module is is that server told *which* network to be: its own
-section (`subagent:`), its own names (`subagent_*`), its own channel and its own
+section (`a2a_subagent:`), its own names (`subagent_*`), its own channel and its own
 envelope word.
 
 **That the local network is A2A is a technical fact and not a meaning.**  Nothing

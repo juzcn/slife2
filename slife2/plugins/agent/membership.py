@@ -85,7 +85,7 @@ async def leave_the_mesh(
     (`slife2.libs.host.launcher` starts every one of them), so the only way
     this cannot be reached is the whole stack being wrong.
 
-    A machine with no `subagent:` section has no such network and nothing to
+    A machine with no `a2a_subagent:` section has no such network and nothing to
     tell: `configured` is that section's presence, and it is the one case this
     returns without a call.
 

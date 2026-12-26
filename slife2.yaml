@@ -370,15 +370,18 @@ a2ui:
   catalog: terminal
   max_bytes: 32768
 
-# Subagents' local network.  Its broker and provider are the machine's
-# (`broker:` in machine.yaml); one local broker serves every home here.
-# The section's presence enables the network; `org:` groups its meshes.
-subagent: {}
-
-# The peer-agent network; its broker is its own and may be global.  Left out,
-# it defaults to the machine's local broker.
-peer_agent:
+# Subagents' local network: its broker and `org`, and this section enables it.
+a2a_subagent:
   provider: mosquitto
-  # broker: {host: localhost, port: 1883}
+  host: localhost
+  port: 1883
+  org: subagent
+
+# The peer-agent network; its broker is its own and may be global.  Broker keys
+# left out use `a2a_subagent`'s address; `org`/`unit` name the remote mesh.
+a2a_peer_agent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
   org: default
   unit: default

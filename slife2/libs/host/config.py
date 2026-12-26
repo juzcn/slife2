@@ -101,7 +101,6 @@ would be paid once per process for a credential only one of them uses.
 
 from __future__ import annotations
 
-import argparse
 import ipaddress
 import logging
 import os
@@ -345,7 +344,7 @@ class Net:
     #: what the launcher starts it by and `config.server()` finds it with.
     #: **Empty means the same word as `key`**, which is the local network's
     #: case; the remote network says `peer-agent` here while the section a
-    #: person writes stays `peer_agent:`, because a plugin key is hyphenated
+    #: person writes stays `a2a_peer_agent:`, because a plugin key is hyphenated
     #: and that section is the semantic word the model's tools are named for.
     plugin_key: str = ""
     #: Whether every agent of this network meets its peers in one namespace.
@@ -419,17 +418,17 @@ class Net:
 #:
 #: **Its names split along one line: semantic above, technical below.**  What a
 #: model or a person writes is *peer agents* — `peer_agent_send_message`,
-#: `[PeerAgent:…]`, `peer_agent:<name>`, and the `peer_agent:` section.  What
+#: `[PeerAgent:…]`, `peer_agent:<name>`, and the `a2a_peer_agent:` section.  What
 #: carries it is A2A over MQTT, and that word stays with the *plugin*: the
 #: `slife2.plugins.a2a` module, the `slife2-a2a` process, the broker, the
 #: `a2a-over-mqtt` SDK, the topics on the wire.  A model that knows the protocol
 #: learns a wire it cannot use; a person who writes the config needs the section
 #: that turns the feature on.  It is the same line the local network draws —
-#: its section (`subagent:`) and its tools never say `a2a` either, and both are
+#: its section (`a2a_subagent:`) and its tools never say `a2a` either, and both are
 #: served by that one technical plugin.
 #:
 #: **Its `servers:` key is spelled the plugin way** — `peer-agent`, with the
-#: hyphen every other row uses — while the section stays `peer_agent:`.  The
+#: hyphen every other row uses — while the section stays `a2a_peer_agent:`.  The
 #: two are different words for different readers: the key is the launcher's
 #: address and what a `status` line prints, and the section is what a person
 #: writes and what the model's tool names are built from.  `plugin_key` is
@@ -509,11 +508,11 @@ LOCAL = Net(
 LOCAL_AGENT = replace(LOCAL, channel="agent", marker="[Agent:", bubble="Agent")
 
 #: The remote network's section key — what a person writes in `slife2.yaml`
-#: to turn the network on.  **`peer_agent` and not `a2a`**: the section is
-#: named for what it configures, and the plugin that serves it is named
-#: separately (`PLUGINS`, `slife2-a2a`).  Its `servers:` key is
-#: `REMOTE.plugin_key` (`peer-agent`) and is a different word on purpose.
-PEER_AGENT_KEY = REMOTE.key
+#: to turn the network on.  The section carries its broker and namespace; the
+#: plugin that serves it is named separately (`PLUGINS`, `slife2-a2a`).  Its
+#: `servers:` key is `REMOTE.plugin_key` (`peer-agent`) and is a different word
+#: on purpose.
+PEER_AGENT_KEY = "a2a_peer_agent"
 
 
 @dataclass(frozen=True)
@@ -851,7 +850,7 @@ PLUGINS: tuple[Plugin, ...] = (
     # `peer_agent` is the section a person writes and the word the model's tools
     # are named for (`REMOTE.plugin_key` records the split); `slife2-a2a` is the
     # technical plugin that serves it — the same one, on one port over, that
-    # serves `subagent:`.
+    # serves `a2a_subagent:`.
     # The section's presence is the machine's opt-in: a machine that should not
     # be on that network is a machine where nobody writes one, which is the same
     # argument the `wechat` section is absent by.  It identifies itself by
@@ -972,13 +971,6 @@ def net_settings(config: Config, net: Net) -> A2ASettings:
         found = getattr(found, part)
     assert isinstance(found, A2ASettings)
     return found
-
-
-#: Where `--a2a-broker` puts the address it was given, for the servers that have
-#: to read it.  An environment variable rather than an argument, which is
-#: `slife2.libs.host.paths.apply_data_dir`'s mechanism and its reason: the process
-#: that must end up on that broker is generally not the one that was told.
-A2A_BROKER_ENV_VAR = "SLIFE2_A2A_BROKER"
 
 
 def _credstore_lookup(key: str) -> str | None:
@@ -1417,7 +1409,7 @@ class EmbeddingsSettings:
 
 @dataclass(frozen=True)
 class SubagentSettings:
-    """The `subagent:` section, and the local network's mesh namespace.
+    """The `a2a_subagent:` section: the local network's broker and mesh namespace.
 
     Read by `slife2-agent`, which is where the two tools that make and unmake a
     subagent live (`slife2.libs.host.launcher` starts no plugin for this: a
@@ -1440,12 +1432,10 @@ class SubagentSettings:
     What is left is what the *machine* has an opinion about.
     """
 
-    #: Where a subagent's network is, from the same section — an `org` to
-    #: override the default one, read through the same mesh field readers; the
-    #: broker itself is the machine's (`broker:` in the machine config).
-    #: **`configured` here is this section's presence**, which is what makes a
-    #: machine with no `subagent:` a machine whose subagents are not reachable —
-    #: the same shape `peer_agent:` has, one section up.
+    #: Where the local network meets: the broker and `org` from `a2a_subagent:`.
+    #: **`configured` here is that section's presence**, which is what makes a
+    #: file with no such section one whose subagents are not reachable — the
+    #: broker is what the local network needs to exist.
     #:
     #: **Its `unit:` is refused and its `org:` defaults to `SUBAGENT_ORG`**, and
     #: both halves follow from one fact: a namespace *is* a mesh (`Net.namespace`),
@@ -1951,26 +1941,29 @@ class FileTunnelSettings:
         return {key: resolve_deferred(value) for key, value in found.items()}
 
 
-#: The one broker implementation this build speaks to.  The remote section
-#: accepts a `provider:` key and refuses any other written name; the local one
-#: the plugin's own `MOSQUITTO` is the same word on the serving side, and
-#: neither imports the other — a host module must not pull in a server.
+#: The one broker implementation this build speaks to.  Both broker sections
+#: accept a `provider:` key and refuse any other written name; the plugin's own
+#: `MOSQUITTO` is the same word on the serving side, and neither imports the
+#: other — a host module must not pull in a server.
 _BROKER_PROVIDER = "mosquitto"
 
 
 @dataclass(frozen=True)
 class A2ASettings:
-    """The `peer_agent:` section: where the peer network's broker is, and whether
-    there is one.
+    """One network's settings: whether it is on, where its broker is, and its
+    topic namespace.
 
-    **An absent section is the whole of the off switch**, and the reason there
-    is no `enabled:` key here — a section that carried one would have two ways
-    of saying the same thing and a way of contradicting itself.  Presence is
-    also more than permission to **probe** the broker: enablement is not
-    decided at runtime by whether anything answered, because there is no
-    per-agent plugin process to spawn and so no spawn to gate.  The plugin
-    always starts (SDD §4.2: every plugin the config names is started and
-    shared) and what the section decides is whether it opens a mesh at all.
+    **An absent network section is the whole of the off switch**, and the reason
+    there is no `enabled:` key here — a section that carried one would have two
+    ways of saying the same thing and a way of contradicting itself.  The remote
+    network is on when `a2a_peer_agent:` is written; the local one is on when
+    `a2a_subagent:` is written, because the broker is what the local network
+    needs to exist.  Presence is also more than permission to **probe** the
+    broker: enablement is not decided at runtime by whether anything answered,
+    because there is no per-agent plugin process to spawn and so no spawn to
+    gate.  The plugin always starts (SDD §4.2: every plugin the config names is
+    started and shared) and what the sections decide is whether it opens a mesh
+    at all.
 
     **Mosquitto is a hard constraint and not a default.**  A `transport:` field
     with an http skeleton behind it would invite a value this build does not
@@ -1978,25 +1971,27 @@ class A2ASettings:
     config load is the shape this project refuses: a config naming a transport
     that does not exist is a mistake in a file a person edits, and a warning on
     the way past it means the model is offered `peer_agent_*` tools for a mesh
-    that was silently switched off.  So the section takes a `provider:` key
-    naming the broker implementation, exactly one value is accepted, and
-    anything else is a `ConfigError` at load.  **The key is a constraint rather
-    than a setting**: the name is validated and not stored, because there is
-    nothing downstream for it to select.  Adding a provider is a second accepted
-    name in the mesh field readers and a driver in `slife2/a2a/`; it is not a
-    config value.
+    that was silently switched off.  So each `*_broker:` section takes a
+    `provider:` key naming the broker implementation, exactly one value is
+    accepted, and anything else is a `ConfigError` at load.  **The key is a
+    constraint rather than a setting**: the name is validated and not stored on
+    this dataclass, because there is nothing downstream for it to select.
+    Adding a provider is a second accepted name in the mesh field readers and a
+    driver in `slife2/a2a/`; it is not a config value.
     """
 
-    #: Whether the operator wrote the section.  Not a field in the file — it is
-    #: what "the section was there" means, and it is what the plugin reads to
-    #: decide whether this machine is on the mesh.  Which *agents* are is the
-    #: other half, and that is a live fact (`Session.reasons`), not a setting.
+    #: Whether the operator configured this network.  Not a field in the file —
+    #: it is what "the network's section was there" means (`a2a_peer_agent:` for
+    #: the remote network, `a2a_subagent:` for the local one), and it is what
+    #: the plugin reads to decide whether to open the mesh.  Which *agents* are is
+    #: the other half, and that is a live fact (`Session.reasons`), not a setting.
     configured: bool = False
-    #: Where the broker is.  **The operator's to run, unless it is this
-    #: machine's own and nothing is there**: `slife2.plugins.a2a.broker` probes the
-    #: address and, for a *local* one that is absent, starts and supervises a
-    #: `mosquitto`, because a mesh with no broker is a feature that silently
-    #: does nothing.  A remote address is still only ever dialled.
+    #: Where the broker is, read from `a2a_peer_agent:` / `a2a_subagent:`.
+    #: **The operator's to run, unless it is this machine's own and nothing is
+    #: there**: `slife2.plugins.a2a.broker` probes the address and, for a
+    #: *local* one that is absent, starts and supervises a `mosquitto`, because
+    #: a mesh with no broker is a feature that silently does nothing.  A remote
+    #: address is still only ever dialled.
     broker_host: str = "localhost"
     broker_port: int = 1883
     #: The first two segments of the topic namespace,
@@ -2006,83 +2001,10 @@ class A2ASettings:
     org: str = "default"
     unit: str = "default"
 
-    #: Whether the address above came from the command line rather than from the
-    #: file (`--a2a-broker`).  Read by the launcher, which is the only party that
-    #: can tell whether the flag was honoured: a mesh belongs to a *process*, so
-    #: a server this command did not start is on whatever broker it was started
-    #: with, and a client that asked for another one has to be told rather than
-    #: left believing it (`slife2.libs.host.launcher`).
-    overridden: bool = False
-
     @property
     def address(self) -> str:
         """`host:port`, as every log line and refusal names it."""
         return f"{self.broker_host}:{self.broker_port}"
-
-
-def add_a2a_broker_argument(parser: argparse.ArgumentParser) -> None:
-    """Add `--a2a-broker`, which is the flag `a2a.broker` is written as.
-
-    A flag rather than a config edit because the useful case is somebody else's
-    broker — a team's, a machine's, one already running — and pointing at one for
-    a session should not mean editing a file that every other session reads.
-    """
-    parser.add_argument(
-        "--a2a-broker",
-        default=None,
-        metavar="HOST:PORT",
-        help=(
-            "use this broker for the mesh instead of the one in the config — "
-            "somebody else's, or one `slife2` should not start itself"
-        ),
-    )
-
-
-def apply_a2a_broker(args: argparse.Namespace) -> None:
-    """Honour `--a2a-broker` by putting it in the environment.
-
-    The same mechanism `--data-dir` uses, for the same reason and with one more:
-    the servers a process starts must read the same address, and the *broker* is
-    the plugin's connection rather than a client's, so a value carried in an
-    argument would have to be handed to a process this one may not be starting.
-    """
-    if getattr(args, "a2a_broker", None):
-        os.environ[A2A_BROKER_ENV_VAR] = args.a2a_broker
-
-
-def broker_address(text: str) -> tuple[str, int]:
-    """`host:port` as a broker's host and port, or a `ConfigError` saying why not.
-
-    Split from the **right**, because a host may be an IPv6 address and those are
-    full of colons: `::1:1883` is `::1` on 1883, and splitting from the left
-    would read it as a host called `::1:1883`.  What is *not* checked here is the
-    address itself — a wildcard, or a name that is not this machine, is
-    `slife2.plugins.a2a.broker`'s question, and it answers it once for every way an
-    address can be written down.
-    """
-    host, _, port = text.rpartition(":")
-    # **An IPv6 address may be written with the brackets a URL needs.**  The
-    # host is what the broker is dialled at, so `[::1]` and `::1` are one
-    # machine and one address; keeping the brackets made the loopback address
-    # a "remote" host in `slife2.plugins.a2a.broker` and refused to start the
-    # broker that the bare spelling starts.  `log_url` puts the brackets back
-    # where a URL needs them.
-    if host.startswith("[") and host.endswith("]"):
-        host = host[1:-1]
-    if not host or not port:
-        raise ConfigError(
-            f"--a2a-broker {text!r} is not `host:port` — write it as "
-            f"`127.0.0.1:1883` or `broker.example:1883`"
-        )
-    try:
-        number = int(port)
-    except ValueError:
-        number = 0
-    if not 0 < number < 65536:
-        raise ConfigError(
-            f"--a2a-broker {text!r}: {port!r} is not a port number (1-65535)"
-        )
-    return host, number
 
 
 #: The two approval levels a post's charter may write.  They are the words the
@@ -2137,7 +2059,7 @@ class PostSettings:
 
 @dataclass(frozen=True)
 class MeshNamespace:
-    """A profile's optional `mesh:` override; empty halves inherit `peer_agent:`."""
+    """A profile's optional `mesh:` override; empty halves inherit `a2a_peer_agent:`."""
 
     org: str = ""
     unit: str = ""
@@ -2193,7 +2115,7 @@ class OrganizationSettings:
     publish: bool = False
     #: **The document's rendezvous**, which is `peer_agent.org/unit`.  A
     #: profile's `mesh:` is *inside* the document, so it cannot name where to
-    #: read the document from; the pair a consumer already has in `peer_agent:`
+    #: read the document from; the pair a consumer already has in `a2a_peer_agent:`
     #: is the one address both sides can agree on.
     document_org: str = ""
     document_unit: str = ""
@@ -2230,7 +2152,7 @@ class Config:
     #: from `skills:`.  Keyed by the skill's name; an absent entry means the
     #: ambient environment is the whole of what that skill is given.
     skills: dict[str, SkillSettings] = field(default_factory=dict)
-    #: The local subagent network, from `subagent:`.  Read by `slife2-agent`,
+    #: The local subagent network, from `a2a_subagent:`.  Read by `slife2-agent`,
     #: which owns the two tools that make and unmake a subagent — there is no
     #: plugin for this, because a subagent is not a process (SDD §3.5).
     subagent: SubagentSettings = field(default_factory=SubagentSettings)
@@ -2281,9 +2203,9 @@ class Config:
     #: Read by `slife2-file-tunnel`, which holds the tunnel — somebody else's
     #: process, or an SDK holding an account, which is why it is a plugin.
     file_tunnel: FileTunnelSettings = field(default_factory=FileTunnelSettings)
-    #: The **remote** network's settings, from `peer_agent:` — where its broker
-    #: is, and the one section whose *presence* is a setting, since a machine
-    #: with no section is a machine not on that network.  Read by `slife2-a2a`,
+    #: The **remote** network's settings, from `a2a_peer_agent:` — where its
+    #: broker is, and the one section whose *presence* is a setting, since a
+    #: machine with no section is a machine not on that network.  Read by `slife2-a2a`,
     #: which holds the connections: the section is named for what it configures
     #: and the process for the plugin that serves it (`Net`, `PLUGINS`).
     peer_agent: A2ASettings = field(default_factory=A2ASettings)
@@ -2984,7 +2906,8 @@ def for_the_call(source: Callable[[], Config] | None, injected: Config) -> Confi
 #: load rather than a section that is silently absent.
 _TOP_LEVEL_KEYS = (
     "providers",
-    "subagent",
+    "a2a_subagent",
+    "a2a_peer_agent",
     "embeddings",
     "tui",
     "a2ui",
@@ -3001,7 +2924,7 @@ _TOP_LEVEL_KEYS = (
 #: set per machine, so their addresses, the one tunnel and the WSL port shift
 #: are read from the machine config (`~/.slife2/machine.yaml`) and a home's file
 #: that writes one is refused rather than allowed to disagree.
-_MACHINE_KEYS = ("servers", "file-tunnel", "wsl_port_offset", "broker")
+_MACHINE_KEYS = ("servers", "file-tunnel", "wsl_port_offset")
 
 
 def _build(
@@ -3182,7 +3105,7 @@ def _organization(
         )
     if publish and (peer_agent is None or not peer_agent.configured):
         raise ConfigError(
-            "organization.publish: needs a `peer_agent:` section — the domain "
+            "organization.publish: needs an `a2a_peer_agent:` section — the domain "
             "is a broker and the `{org}/{unit}` namespace it meets in"
         )
     document_path: Path | None = None
@@ -3197,7 +3120,7 @@ def _organization(
             )
         if peer_agent is None or not peer_agent.configured:
             raise ConfigError(
-                "organization.source: broker needs a `peer_agent:` section — "
+                "organization.source: broker needs an `a2a_peer_agent:` section — "
                 "the domain is a broker and the `{org}/{unit}` namespace it "
                 "meets in"
             )
@@ -3354,7 +3277,7 @@ def _approvals(raw: Any, where: str) -> dict[str, str]:
 
 
 def _mesh_namespace(raw: Any, where: str) -> MeshNamespace:
-    """A profile's optional mesh namespace; an empty half inherits `peer_agent:`."""
+    """A profile's optional mesh namespace; an empty half inherits `a2a_peer_agent:`."""
     section = read_mapping(raw, where)
     refuse_unknown(section, where, _MESH_NAMESPACE_KEYS)
     return MeshNamespace(
@@ -3452,40 +3375,26 @@ def _assemble(
                     f"name would shadow that source — choose another name"
                 )
 
-    # **The subagent network is parsed first, because the remote one's broker
-    # defaults from it.**  A machine has one broker by default — the local one,
-    # which `subagent:` has to name — and a remote mesh that says nothing about
-    # where to meet meets *there*: the two networks are two namespaces on one
-    # address rather than two machines, and a file that had to write the same
-    # host:port twice could write two different ones by accident.  A
-    # `peer_agent:` section that names a broker keeps it (`--a2a-broker`, somebody else's,
-    # likewise: it is applied inside `_a2a`, after this).
-    # **The local broker is one per machine**, like the plugins: the subagent
-    # network is this machine's own, and a per-home address could only put two
-    # homes on two brokers while their subagents believe they share one.  The
-    # machine file names it.  **`peer_agent:` is not that broker** — the global
-    # mesh may meet somewhere else, so its own `broker:` stays a home key and
-    # defaults to the local one when the section names none.  `--a2a-broker` is
-    # still the per-session override for somebody else's.
-    machine_broker_host, machine_broker_port = _read_local_broker(
-        machine.get("broker"), "broker"
-    )
-    broker_host = machine_broker_host or base.subagent.network.broker_host
-    broker_port = machine_broker_port or base.subagent.network.broker_port
-    subagent = _subagent(
-        raw.get("subagent"),
-        base.subagent,
-        broker=(broker_host, broker_port),
+    # **The brokers are home keys**: a broker is an external endpoint a machine
+    # may run several of, so it is not a machine-singleton fact like `servers:`.
+    # `a2a_subagent:` carries the local network's broker and `org`, and its
+    # presence turns the network on; a remote mesh that names no broker of its
+    # own meets where `a2a_subagent:` does, and a remote mesh with neither is
+    # refused rather than dialled at a built-in address.
+    subagent = _subagent(raw.get("a2a_subagent"), base.subagent)
+    shared_broker = (
+        (subagent.network.broker_host, subagent.network.broker_port)
+        if subagent.network.configured
+        else None
     )
     peer_agent = _a2a(
         raw.get(PEER_AGENT_KEY),
         base.peer_agent,
-        override=A2A_BROKER_ENV_VAR,
-        default_address=(broker_host, broker_port),
+        default_address=shared_broker,
     )
     # **The peer network is parsed before the organization**, because a
     # broker-sourced organization is read from that network's document and the
-    # `{org}/{unit}` in `peer_agent:` is its address.  The override below runs
+    # `{org}/{unit}` in `a2a_peer_agent:` is its address.  The override below runs
     # after: a profile's `mesh:` is *in* the document, so it names where the
     # mesh meets, never where the document is read from.
     organization = _organization(
@@ -3524,8 +3433,7 @@ def _assemble(
 def _read_broker_host(value: Any, where: str) -> Any:
     """A broker's host, stripped of the brackets a pasted IPv6 address carries.
 
-    The same fold `broker_address` makes for the flag: a broker's host is an
-    address, and `[::1]` and `::1` are one machine.
+    A broker's host is an address, and `[::1]` and `::1` are one machine.
     """
     host = read_text(value, where)
     if host is not None and host.startswith("[") and host.endswith("]"):
@@ -3533,48 +3441,15 @@ def _read_broker_host(value: Any, where: str) -> Any:
     return host
 
 
-#: A `broker:` mapping, through the same loader one level down: an unknown key
-#: in a nested mapping is the same mistake, and `broker: localhost:1883` written
-#: as a scalar is refused with the section's name rather than by a `str`
-#: object's `.get` failing somewhere further down.
-_BROKER_FIELDS: tuple[Field, ...] = (
-    Field("host", _read_broker_host),
-    Field(
-        "port",
-        read_int,
-        check=bound(
-            lambda port: 0 < port < 65536,
-            # **The flag refused this and the file did not.**  `broker_address`
-            # refuses `host:0` and `host:70000` for `--a2a-broker`, and the
-            # section that overrides is written in the same shape but was read
-            # straight through, so `broker: {port: 0}` loaded and the mesh
-            # dialled `localhost:0` at every start.  Zero is the value that
-            # costs the most and reads the least like a mistake: nobody binds
-            # this end, so it is a connection to a port no process can hold, and
-            # the dial hangs until its timeout rather than failing on the line
-            # that named it.
-            "{value} is not a port (1-65535); leave it out for the default",
-        ),
-    ),
-)
-
-
-def _read_broker(value: Any, where: str) -> tuple[Any, Any]:
-    """A `broker:` mapping, into `(host, port)`; a half not written is absent."""
-    found = read_section(value, where, _BROKER_FIELDS)
-    return found.get("host"), found.get("port")
-
-
-def _read_broker_provider(value: Any, where: str) -> None:
-    """A `provider:` naming the one broker this build speaks, and nothing stored.
+def _read_broker_provider(value: Any, where: str) -> str | None:
+    """A `provider:` naming the one broker this build speaks.
 
     **The key is a constraint, not a setting.**  It exists so a file cannot name
     a broker this build does not implement and be answered by a mesh that is
     silently off — the same rule `file_tunnel.default` states (SDD §12.1): a
     name in a file a person edits is either one this build has or a mistake to
-    report.  With exactly one accepted name there is nothing for the settings to
-    carry, so the reader answers None and `parse_section` leaves the dataclass
-    alone.
+    report.  The reader answers the name so a required field can tell it was
+    written; the parsed broker keeps only the address.
     """
     name = read_text(value, where)
     if name is None:
@@ -3582,64 +3457,40 @@ def _read_broker_provider(value: Any, where: str) -> None:
     if name != _BROKER_PROVIDER:
         raise SectionError(
             f"{where}: {name} is not a broker this build speaks to (the only "
-            f"one is {_BROKER_PROVIDER}); leave the key out, or leave the "
-            f"section out to stay off the mesh"
+            f"one is {_BROKER_PROVIDER})"
         )
-    return None
+    return name
 
 
-#: The machine config's `broker:` section: the local broker's address **and the
-#: provider that speaks it**.  The provider is a machine fact here — the local
-#: network has one broker implementation, shared by every home — while
-#: `peer_agent.broker:` keeps the plain address (its provider sits on the
-#: section, because the global broker is the section's own connection).
-_LOCAL_BROKER_FIELDS: tuple[Field, ...] = (
-    Field("provider", _read_broker_provider),
-    *_BROKER_FIELDS,
+#: The broker keys (`provider`, `host`, `port`).  `a2a_subagent:` requires all
+#: three; `a2a_peer_agent:` may leave all three out to share the local address.
+#: `provider` is validated and not stored on the network settings.
+_BROKER_KEYS = ("provider", "host", "port")
+_PORT_CHECK = bound(
+    lambda port: 0 < port < 65536,
+    "{value} is not a port (1-65535)",
+)
+_BROKER_SECTION_FIELDS: tuple[Field, ...] = (
+    Field(
+        "provider",
+        _read_broker_provider,
+        required="a broker section needs `provider`",
+    ),
+    Field(
+        "host",
+        _read_broker_host,
+        required="a broker section needs `host`",
+    ),
+    Field(
+        "port",
+        read_int,
+        required="a broker section needs `port`",
+        check=_PORT_CHECK,
+    ),
 )
 
 
-def _read_local_broker(value: Any, where: str) -> tuple[Any, Any]:
-    """The machine's local `broker:`, into `(host, port)`; the provider checked."""
-    found = read_section(value, where, _LOCAL_BROKER_FIELDS)
-    return found.get("host"), found.get("port")
-
-
-#: The keys either mesh section reads.  `peer_agent:` and `subagent:` are two
-#: namespaces on one broker (`Net`), so a `provider:`/`broker:`/`org:` means the
-#: same thing in both; `unit:` is the remote one's alone, so each section adds
-#: it from its own tuple.
-def _refuse_machine_broker(value: Any, where: str) -> None:
-    """`subagent.broker:` — the local broker moved to the machine config.
-
-    **`peer_agent.broker:` is not this key.**  The remote mesh may meet on a
-    global broker somewhere else; the local subagent network is one broker on
-    this machine, shared by every home, so its address is the machine's.
-    """
-    raise SectionError(
-        f"{where}: `broker:` is machine-level; put the local broker in the "
-        f"machine config (`~/.slife2/machine.yaml`, or `SLIFE2_MACHINE_CONFIG`). "
-        f"`peer_agent:` keeps its own broker — that one may be global"
-    )
-
-
-def _refuse_machine_provider(value: Any, where: str) -> None:
-    """`subagent.provider:` — the local broker's implementation is the machine's.
-
-    The remote section keeps its `provider:` because that broker is the global
-    mesh's connection; the local one is the machine's single broker, and its
-    implementation belongs beside its address in the machine config.
-    """
-    raise SectionError(
-        f"{where}: `provider:` is machine-level; put it in the machine "
-        f"config's `broker:` section (`~/.slife2/machine.yaml`, or "
-        f"`SLIFE2_MACHINE_CONFIG`). `peer_agent:` keeps its own provider"
-    )
-
-
-_PROVIDER_FIELD = Field("provider", _read_broker_provider)
 _ORG_FIELD = Field("org", read_text)
-_BROKER_FIELD = Field("broker", _read_broker, attrs=("broker_host", "broker_port"))
 
 #: `unit:` is the remote namespace's second segment.  The local network refuses
 #: it: a subagent mesh is one per agent, so its unit is the agent's own name and
@@ -3661,23 +3512,21 @@ def _refuse_unit(value: Any, where: str) -> Any:
     )
 
 
-#: The local network's section: the mesh namespace it groups its members by,
-#: and the one key it takes only to say there is nothing it could mean.  Its
-#: `broker:` is the machine's (`_refuse_machine_broker`): one local broker serves
-#: every home.
+#: The local network's section: its broker (the three required broker keys),
+#: the mesh namespace it groups its members by, and the one key it takes only
+#: to say there is nothing it could mean.
 _SUBAGENT_FIELDS: tuple[Field, ...] = (
-    Field("provider", _refuse_machine_provider),
-    Field("broker", _refuse_machine_broker),
+    *_BROKER_SECTION_FIELDS,
     _ORG_FIELD,
     Field("unit", _refuse_unit),
 )
 
-#: The remote network's: the mesh keys plus the namespace's unit.  **Its
-#: `broker:` is its own**, because the global mesh may meet somewhere else; it
-#: defaults to the machine's local broker when the section names none.
+#: The remote network's: optional broker keys, the mesh namespace and its unit.
+#: A broker left wholly out shares `a2a_subagent:`'s address.
 _PEER_AGENT_FIELDS: tuple[Field, ...] = (
-    _PROVIDER_FIELD,
-    _BROKER_FIELD,
+    Field("provider", _read_broker_provider),
+    Field("host", _read_broker_host),
+    Field("port", read_int, check=_PORT_CHECK),
     _ORG_FIELD,
     _UNIT_FIELD,
 )
@@ -3687,94 +3536,78 @@ def _a2a(
     raw: Any,
     base: A2ASettings,
     *,
-    override: str = "",
     default_address: tuple[str, int] | None = None,
 ) -> A2ASettings:
-    """The `peer_agent:` section, defaulted — and the one place `configured` is set.
+    """The `a2a_peer_agent:` section, defaulted — and the one place `configured` is set.
 
-    **`default_address` is what a broker key left out means**, and it is the
-    caller's rather than this function's: a machine meets its own subagents
-    somewhere, and a remote mesh that does not say where it meets meets there —
-    one address, two namespaces, and no second host:port to keep in step.  It is
-    threaded in rather than read here because which section is parsed first is
-    the caller's order, and a fallback that reached for `config.subagent` from
-    inside this function would make the two sections' parse order load-bearing
-    in a place nothing states it.
-
-    **`override` names an environment variable only the remote section is
-    given.**  The local network's broker is this machine's own and is the file's
-    to say (`--a2a-broker` names somebody else's, and a subagent has no business
-    on one); passing it here and not in `_subagent` is the whole of that rule.
+    The section carries the remote network's broker (`provider`, `host`,
+    `port`), `org` and `unit`.  **A broker left wholly out** uses
+    `default_address`, the local network's `a2a_subagent:` address, when that
+    exists — one address, two namespaces — and with neither available the file
+    is refused rather than dialled at a built-in address.  A **partial** broker
+    (some of the three keys written) is refused.
 
     **Absent means off**, so the built-in answer comes back with
-    `configured=False` and the plugin opens no mesh.  The shape is `broker:`
-    nested with `host` and `port` under it, so a config file that already says
-    where the broker is needs no rewriting.
-
-    **`--a2a-broker` is applied here, after the file**, so the flag wins over the
-    section it is an override of and everything downstream sees one answer.  It
-    cannot *make* a mesh where the section was left out: the section's presence is
-    the switch, and a flag that turned it on would be a second way of saying the
-    same thing — so on a machine with no `peer_agent:` the flag is refused, by
-    name, rather than answered with a mesh nobody asked the file for.
+    `configured=False` and the plugin opens no mesh.
     """
-    # **Read through the parameter, which is the whole of who gets it.**  Naming
-    # the environment variable here would make the parameter dead and send
-    # `--a2a-broker` to *both* networks: the local mesh would be dialled at
-    # somebody else's broker, and its own broker would no longer be started.  A
-    # subagent has no business on anybody else's broker.
-    override = os.environ.get(override, "").strip() if override else ""
     if raw is None:
-        # **The override is not a section.**  The env var is process-wide, and a
-        # shared daemon loads every home's config: failing here made one home's
-        # `--a2a-broker` refuse every *other* home's file, which has no
-        # `peer_agent:` section because it is not on the mesh.  The command
-        # that owns the flag refuses it against its own config instead
-        # (`slife2.main`), which is the only file the operator asked about.
         return base
-    if default_address is not None:
-        base = replace(
-            base, broker_host=default_address[0], broker_port=default_address[1]
+    if not isinstance(raw, dict):
+        raise SectionError(f"{PEER_AGENT_KEY}: expected a mapping")
+    found = read_section(raw, PEER_AGENT_KEY, _PEER_AGENT_FIELDS)
+    written = [key for key in _BROKER_KEYS if key in raw]
+    if written and len(written) != len(_BROKER_KEYS):
+        missing = next(key for key in _BROKER_KEYS if key not in raw)
+        raise SectionError(
+            f"{PEER_AGENT_KEY}: a broker needs `provider`, `host` and `port` "
+            f"— missing `{missing}`; leave all three out to share `a2a_subagent`"
+        )
+    address: tuple[str, int] | None = None
+    if written:
+        if any(key not in found for key in _BROKER_KEYS):
+            raise SectionError(
+                f"{PEER_AGENT_KEY}: a broker needs `provider`, `host` and `port`"
+            )
+        address = (str(found["host"]), int(found["port"]))
+    elif default_address is not None:
+        address = default_address
+    if address is None:
+        raise SectionError(
+            f"{PEER_AGENT_KEY}: needs a broker — set `provider`, `host` and "
+            "`port` here, or write `a2a_subagent` to share its address"
         )
     settings = replace(
-        parse_section(raw, PEER_AGENT_KEY, base, _PEER_AGENT_FIELDS),
+        base,
         configured=True,
-        overridden=bool(override),
+        org=str(found.get("org") or base.org),
+        unit=str(found.get("unit") or base.unit),
+        broker_host=address[0],
+        broker_port=address[1],
     )
-    if override:
-        host, port = broker_address(override)
-        settings = replace(
-            settings, broker_host=host, broker_port=port, overridden=True
-        )
     return settings
 
 
-def _subagent(
-    raw: Any,
-    base: SubagentSettings,
-    *,
-    broker: tuple[str, int] | None = None,
-) -> SubagentSettings:
-    """The `subagent:` section, defaulted — the local network.
+def _subagent(raw: Any, base: SubagentSettings) -> SubagentSettings:
+    """The `a2a_subagent:` section, defaulted — the local network.
 
-    **The broker is the machine's**, so the section's `org` is the only mesh
-    key it carries; a written `broker:` is refused by `_refuse_machine_broker`.
+    The section carries the local broker's `provider`, `host` and `port` plus
+    the mesh's `org`, and its presence is what turns the local network on.
 
     **A `unit:` is refused rather than ignored** — `_refuse_unit` says why there
-    is nothing it could mean — which is the one key the two sections take
-    differently.
+    is nothing it could mean — which is the one key the two network sections
+    take differently.
     """
-    if broker is not None:
-        base = replace(
-            base,
-            network=replace(base.network, broker_host=broker[0], broker_port=broker[1]),
-        )
     if raw is None:
         return base
-    found = read_section(raw, "subagent", _SUBAGENT_FIELDS)
-    return SubagentSettings(
-        network=replace(base.network, configured=True, **found),
+    found = read_section(raw, "a2a_subagent", _SUBAGENT_FIELDS)
+    network = replace(
+        base.network,
+        configured=True,
+        broker_host=str(found["host"]),
+        broker_port=int(found["port"]),
+        org=str(found.get("org") or base.network.org),
     )
+    return SubagentSettings(network=network)
 
 
 def _a2ui(raw: Any, base: A2uiSettings) -> A2uiSettings:
