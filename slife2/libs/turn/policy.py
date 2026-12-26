@@ -213,16 +213,15 @@ class MessagesPolicy(Protocol):
         self,
         messages: Sequence[Message],
         hidden: Collection[str],
-        *,
-        annotate_assistant: bool = False,
     ) -> list[Message]:
         """The messages the model is sent: the conversation minus what was hidden.
 
-        The view writes each addressable message's live-id annotation
-        (`[MESSAGE:{"id": …}]`) into what the model reads — a person's or tool's
-        content, an assistant message's thinking — and never into an assistant
-        message's content (`annotate_assistant` is the silent selector's view,
-        where a thinking-less exchange leader's content carries its id).
+        **One annotated view for both readers** — the turn's model and the
+        selector read the same copy.  The view writes each addressable
+        message's live-id annotation (`[MESSAGE:{"id": …}]`) into what the
+        model reads: a person's or tool's content, and an assistant message's
+        thinking when it carries thinking; never into an assistant message's
+        content.
         """
         ...
 
@@ -358,10 +357,8 @@ class DualGranularityPolicy:
         self,
         messages: Sequence[Message],
         hidden: Collection[str],
-        *,
-        annotate_assistant: bool = False,
     ) -> list[Message]:
-        return compact.view(messages, hidden, annotate_assistant=annotate_assistant)
+        return compact.view(messages, hidden)
 
     def compact_selectable(self, view: Sequence[Message]) -> list[str]:
         return compact.candidates(view)

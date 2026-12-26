@@ -77,8 +77,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   results are annotated too (the note is their content), so every exchange
   member is nameable; an exchange with a member the view cannot name (a
   repaired placeholder with no live id) is held whole instead of leaving an
-  orphan call or result behind. The selector's view keeps annotating a
-  thinking-less exchange leader's content so a pair stays readable directly.
+  orphan call or result behind. The selector reads the same annotated view
+  the model does (one annotation rule for both), inferring a thinking-less
+  exchange leader's id the same way.
 
 ### Removed
 

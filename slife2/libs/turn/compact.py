@@ -39,10 +39,10 @@ never dropped — its whole group stays rather than leaving an orphan call or an
 orphan result behind.
 
 **The selection is the model's; the harness checks it against the view.**  The
-selector is asked which live messages this turn no longer needs, over the view
-the model reads (plus, in its silent view, the id of a thinking-less exchange
-leader in its content, so the pair is readable directly).  The harness checks
-the id against the view; a
+selector is asked which live messages this turn no longer needs, over the same
+annotated view the model reads — one view and one annotation rule for both, so
+an id the model names is an id the selector can name.  The harness checks the
+id against the view; a
 tool exchange named in part **stays in the view and the rest of the selection
 is applied**, because a call without its answer — or an answer without its call
 — is a history no provider accepts, and the pair is the unit the model has to
@@ -187,7 +187,6 @@ def _has_thinking(message: Message) -> bool:
 def view(
     messages: Sequence[Message],
     hidden: Collection[str],
-    annotate_assistant: bool = False,
 ) -> list[Message]:
     """The list the model is sent: the conversation minus what was hidden.
 
@@ -198,13 +197,14 @@ def view(
     *annotation* — the `[MESSAGE:{"id": …}]` text — goes on what the model is
     reading: a person's message and a tool's result in their content, and an
     assistant message's thinking when it has thinking.  An assistant message's
-    content is what the model said and is never annotated in the turn's own
-    view; its id is still kept on the view's copy for the exchange rule, and an
-    exchange's assistant message without thinking is named by the schema's
-    one-before inference.  `annotate_assistant` is the selector's view
-    (`projection`): its call is silent, and annotating a thinking-less
-    exchange leader's content there lets the selector read the pair's ids
-    directly instead of inferring one.  Nothing is annotated that the view does
+    content is what the model said and is never annotated — the model copies a
+    marker written into its own words into the next answer; its id is still
+    kept on the view's copy for the exchange rule, and an exchange's assistant
+    message without thinking is named by the schema's one-before inference.
+    **One view for both readers**: the selector is sent this same annotated
+    copy, so the model's own `_context_compact` call and the automatic
+    selector see the same ids and infer the same assistant id.  Nothing is
+    annotated that the view does
     not offer (`selectable`): the system prompt and the turn's opening message
     carry no annotation, and an empty-content message gains one like any other
     — `with_note` writes the note alone — so every member of a tool exchange
@@ -236,11 +236,6 @@ def view(
         if index != at and _has_thinking(message):
             out.append(
                 replace(message, thinking=with_note(message.thinking, note), mid=mid)
-            )
-            continue
-        if index != at and annotate_assistant and message.tool_calls:
-            out.append(
-                replace(message, content=with_note(message.content, note), mid=mid)
             )
             continue
         out.append(replace(message, mid=mid))
@@ -297,18 +292,16 @@ def projection(
     """The view a selector reads and the ids it may drop, or two empty lists.
 
     **The one answer to "what would a compaction be asked about."**  The view is
-    what the selector is sent (`view` with the assistant annotations: the same
-    annotated copy the turn's model reads, plus the id of a thinking-less
-    exchange leader written into its content because the selector's call is
-    silent), and the ids are the ones a selection may name (`candidates`) — the
-    system prompt and the turn's opening message are the fixed two.  Two empty
-    lists mean the turn has no opening, or nothing left to drop; both callers
-    read that as "not due" and "nothing to ask".
+    what the selector is sent — `view`'s annotated copy, the same one the
+    turn's model reads — and the ids are the ones a selection may name
+    (`candidates`) — the system prompt and the turn's opening message are the
+    fixed two.  Two empty lists mean the turn has no opening, or nothing left
+    to drop; both callers read that as "not due" and "nothing to ask".
     """
     at = opening(messages)
     if at is None:
         return [], []
-    projected = view(messages, hidden, annotate_assistant=True)
+    projected = view(messages, hidden)
     return projected, candidates(projected)
 
 

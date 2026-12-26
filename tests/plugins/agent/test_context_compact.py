@@ -70,18 +70,36 @@ def without_id(content: Any) -> str:
     return LIVE_ID.sub("", str(content or ""))
 
 
+def before_id(mid: str) -> str:
+    """The id immediately before *mid* in the same numbering.
+
+    The schema's one inference: an exchange's assistant message without a
+    thinking annotation is named as the first result's id minus one.
+    """
+    prefix, dot, last = mid.rpartition(".")
+    if not dot or not last.isdigit() or int(last) <= 0:
+        return ""
+    return f"{prefix}.{int(last) - 1}"
+
+
 def view_id(message: dict) -> str:
-    """The live id the view wrote onto a message, or `""` for the system prompt."""
+    """The live id the view wrote onto a message, or `""` when unannotated."""
     content = message.get("content")
     if isinstance(content, str):
         found = LIVE_ID.search(content)
-        return found.group(1) if found else ""
+        if found:
+            return found.group(1)
     if isinstance(content, list):
         for part in reversed(content):
             if isinstance(part, dict) and part.get("type") == "text":
                 found = LIVE_ID.search(str(part.get("text") or ""))
                 if found:
                     return found.group(1)
+    thinking = message.get("thinking")
+    if isinstance(thinking, str):
+        found = LIVE_ID.search(thinking)
+        if found:
+            return found.group(1)
     return ""
 
 
@@ -90,7 +108,10 @@ def drop_echo(messages: list[dict], selectable: list[str]) -> list[str]:
 
     The turn now opens with `_context_rebuild`'s harness pair, so "drop
     everything selectable" would take that too; the mechanism under test is the
-    echo exchange and its result.
+    echo exchange and its result.  The selector reads the same annotated view
+    the model does: an assistant message with thinking carries its id in its
+    thinking, and one without is inferred from the result's id by the schema's
+    one-before rule.
     """
     ids = [view_id(message) for message in messages]
     wanted: list[str] = []
@@ -101,13 +122,10 @@ def drop_echo(messages: list[dict], selectable: list[str]) -> list[str]:
             continue
         if ids[index] and ids[index] in selectable:
             wanted.append(ids[index])
-        if (
-            index
-            and messages[index - 1].get("role") == "assistant"
-            and ids[index - 1]
-            and ids[index - 1] in selectable
-        ):
-            wanted.append(ids[index - 1])
+        if index and messages[index - 1].get("role") == "assistant":
+            leader = ids[index - 1] or before_id(ids[index])
+            if leader and leader in selectable:
+                wanted.append(leader)
     return sorted(dict.fromkeys(wanted))
 
 

@@ -144,12 +144,8 @@ class NoRecallPolicy:
         self,
         messages: Sequence[Message],
         hidden: Collection[str],
-        *,
-        annotate_assistant: bool = False,
     ) -> list[Message]:
-        return DUAL_GRANULARITY.compact_view(
-            messages, hidden, annotate_assistant=annotate_assistant
-        )
+        return DUAL_GRANULARITY.compact_view(messages, hidden)
 
     def compact_selectable(self, view: Sequence[Message]) -> list[str]:
         return DUAL_GRANULARITY.compact_selectable(view)
