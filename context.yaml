@@ -18,6 +18,11 @@ tool_schema:
   # tools that start loaded and are never evicted or unloadable (the names the
   # system itself refers to are required); past `threshold`, a load evicts the
   # least recently used tools, and `func_tool_unload` is the model's own unload.
+  #
+  # The selected `messages.live_context` kind's tools must stay in `autoload`.
+  # A home switching to `message_granularity` replaces the two dual names
+  # (`_context_rebuild`, `_context_compact`) with `_context_select` and
+  # `_context_trim`; `context_usage` is shared.
   tool_load:
     policy: default
     policies:
@@ -67,7 +72,8 @@ messages:
         bytes: 32768
 
   # What conversation the model is sent: a turn-granularity rebuild and a
-  # message-granularity compaction, used together.  Defining the same kind
+  # message-granularity compaction, used together (`dual_granularity`), or a
+  # message keep-list for both (`message_granularity`).  Defining the same kind
   # twice under different names gives two selectable policies to compare.
   live_context:
     policy: dual_granularity
@@ -80,6 +86,25 @@ messages:
         keyword_weight: 1.0
         rerank_min_score: 0.3
         compact_at: 0.9
+      # The message-unit kind: the same keep -> recall -> screen logic with the
+      # message as the selection unit.  Its tools are parameterless
+      # (`_context_select`, `_context_trim`, `context_usage`), so switching to it
+      # also replaces `_context_rebuild` / `_context_compact` in `autoload`
+      # above.  An existing conversation's live state is kind-stamped: restoring
+      # under another kind is refused — delete its turn store
+      # (`agents/**/turns.db`) and restart, or switch back.
+      # message_granularity:
+      #   kind: message_granularity
+      #   ceiling: 0.8
+      #   recall_page_limit: 80
+      #   min_similarity: 0.52
+      #   keyword_weight: 1.0
+      #   rerank_min_score: 0.3
+      #   compact_at: 0.9
+      #   preview_chars: 600
+      #   header_chars: 800
+      #   decision_output: 1024
+      #   min_preview_chars: 80
       # Same kind, different parameters: select it under `live_context.policy`,
       # or replay it beside dual_granularity to see what the tighter ceiling
       # changes.

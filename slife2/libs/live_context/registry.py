@@ -60,8 +60,33 @@ def _dual_granularity() -> KindSpec:
     )
 
 
+def _message_granularity() -> KindSpec:
+    """The message-unit kind: the live context is a message keep-list."""
+    from slife2.libs.live_context.kinds.message_granularity import (
+        MessageGranularityPolicy,
+    )
+    from slife2.libs.live_context.kinds.message_granularity.runtime import (
+        MessageGranularityRuntime,
+    )
+    from slife2.libs.live_context.kinds.message_granularity.settings import (
+        FIELDS,
+        MessageGranularitySettings,
+    )
+
+    return KindSpec(
+        kind="message_granularity",
+        settings=MessageGranularitySettings,
+        fields=FIELDS,
+        build=lambda name, settings: MessageGranularityPolicy(
+            name=name, settings=settings
+        ),
+        runtime=lambda policy: MessageGranularityRuntime(policy),  # type: ignore[arg-type]
+    )
+
+
 _KINDS: dict[str, Callable[[], KindSpec]] = {
     "dual_granularity": _dual_granularity,
+    "message_granularity": _message_granularity,
 }
 
 #: The kind the surface ships with, by `kind:` and by its definition name.

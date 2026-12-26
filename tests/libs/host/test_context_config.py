@@ -389,3 +389,61 @@ def test_an_absolute_trace_path_is_kept(tmp_path: Path) -> None:
         MINIMAL + f"trace:\n  path: '{absolute.as_posix()}'\n",
     )
     assert load_context_config(path).trace_root(home) == absolute
+
+
+def test_switching_to_message_granularity_changes_the_required_autoload(
+    tmp_path: Path,
+) -> None:
+    """The selected kind decides which harness tools `autoload` must hold.
+
+    A home selecting `message_granularity` keeps its two parameterless tools
+    (`_context_select`, `_context_trim`) and `context_usage`, and drops the
+    dual names; an `autoload` still listing the dual pair is refused naming the
+    missing ones.  The kind's own definition fields are parsed and defaulted.
+    """
+    mg = """\
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+messages:
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+  live_context:
+    policy: message_granularity
+    policies:
+      message_granularity:
+        kind: message_granularity
+        ceiling: 0.7
+        preview_chars: 400
+"""
+    loaded = load_context_config(_write(tmp_path, mg))
+    policy = loaded.messages_policy()
+    assert policy.kind == "message_granularity"
+    assert policy.settings.ceiling == 0.7
+    assert policy.settings.preview_chars == 400
+    assert policy.settings.decision_output == 1024
+    autoload = loaded.tool_load_policy().settings.autoload
+    assert autoload == required_autoload(policy)
+    assert "_context_select" in autoload and "_context_trim" in autoload
+    assert "_context_rebuild" not in autoload and "_context_compact" not in autoload
+
+    names = [
+        name
+        for name in required_autoload(policy)
+        if name not in ("_context_select", "_context_trim")
+    ]
+    names.extend(["_context_rebuild", "_context_compact"])
+    listed = "".join(f"        - {name}\n" for name in names)
+    stale = mg.replace(
+        "        kind: autoload_unload\n",
+        "        kind: autoload_unload\n        autoload:\n" + listed,
+    )
+    with pytest.raises(ContextConfigError, match="missing .*_context_select"):
+        load_context_config(_write(tmp_path, stale))

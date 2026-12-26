@@ -1003,12 +1003,13 @@ claim. The window's strip is §10.2's; a watcher receives the plan in its
 Some things the harness must say as the model, because a provider accepts them
 only as tool calls: `_check_new_input` when a message is waiting,
 `_context_compact` when a turn gives up part of its own context, and
-`_context_rebuild` when the historical selection is rebuilt. All three are
+`_context_rebuild` when the historical selection is rebuilt (the dual kind's
+names; a kind owns its own vocabulary, §5.5). All three are
 ordinary declared tools whose calls the harness writes into the conversation.
 `_context_compact` and `_context_rebuild` are also **the two decision tools**: the harness calls them at their own moments, the model may call either
 itself, and both edit what the turn runs on without touching the record.
 
-**Both carry the decision's schema.** `_context_rebuild`'s `parameters` are
+**Both parameterized decision tools carry the decision's schema.** `_context_rebuild`'s `parameters` are
 `RECALL_REPLY` and `_context_compact`'s are the selected `messages.live_context`
 policy's `compact_schema` (the shipped kind's `compact.live_schema`): a call with
 those arguments is a selection, checked by the tool before it is applied (§5.5). The
@@ -1017,6 +1018,15 @@ automatic call asks the tool's helper (`__context_rebuild_helper` /
 **a call with no selection is refused**, never answered by running a decision
 model inside the body. The pair records the arguments the tool ran with, so the
 automatic call and the model's own call answer to one shape.
+
+**A kind may declare parameterless trigger tools instead.**
+`message_granularity`'s `_context_select` and `_context_trim` take no
+arguments: the agent never sees a message id, there is no helper, and the tool
+body asks its forced decision over an in-memory message document (§5.5) and
+returns the report. Their decision calls advertise the kind's internal forced
+tools (`_message_select`, `_message_screen`, `_message_trim`), consumed inside
+the body and never written into a conversation; the contract below holds
+unchanged.
 
 **Each parameterized harness tool has an agent-invisible helper.** The helpers
 are `__`-prefixed tools on the context plugin, with no model audience and no
@@ -1214,6 +1224,25 @@ subject is not kept for a new one; a follow-up keeps the turns it continues;
 every turn in hand named in `keep.turn_ids` with `recall: {}` — rebuilds
 nothing and is right only when every turn in hand serves the current work.
 
+**The flow is the selected kind's runtime; the host only transports.**
+`slife2.libs.live_context.contract.MessagesRuntime` is the seam one kind
+implements (one object per kind, two halves in the same package): the live
+state codec and view (`new_turn`, `on_turn_saved`, `encode_state`,
+`decode_state`, `present`, `live_id`), the agent-side turn calls
+(`restore`, `boundary_call`, `trim_call`, `apply_tool`) and the store-side
+pipeline (`store_restore`, `store_rebuild`, `store_trim`, `store_helper`,
+`decision_call` for the plugin's decision seams, `replay_event`). Hosts resolve
+it from `policy.kind` through `registry.kind_runtime` and import no kind
+package: the context plugin dispatches its `restore`/`rebuild`/`trim`/helper
+endpoints to it, the agent server and an agent task call its agent-side half
+with an `AgentContext` (state, messages, identity, model, window, the turn
+runtime as transport), `TurnRuntime` is the transport (`context_tool`,
+`helper_reply`), and `slife2.lab.replay` asks it to replay an event. The live
+state is one runtime-owned object on `Loop`/`TaskTurn` (`live_state`), never a
+field shared code reads: the kind's codec encodes it, and `context` stores it
+as `(kind, state)` (§8.1). A restore or a save under another kind is refused
+with the switch-back/delete remedy.
+
 The automatic path is a forced `_context_rebuild` call under §5.3's contract.
 Its input is the conversation's **text only** — footnotes kept, tool calls,
 results and reasoning stripped — so a past `_context_rebuild` pair is not there
@@ -1222,7 +1251,10 @@ refuses the thinking field is not
 overridden; a forced choice the endpoint still refuses is an LLM failure, which
 the pair's `argument assembly failed: <reason>` result names. A model left free
 in a tool-heavy conversation continues it instead of deciding; the instruction
-forbids that explicitly.
+forbids that explicitly. The same decision rules hold for every kind; what
+differs is the input a kind's runtime shapes (`decision_call`) — for
+`message_granularity`, one system contract plus one user message holding the
+page's document.
 
 Rules:
 
@@ -1344,8 +1376,11 @@ Rules:
 live ids this turn no longer needs from the list the rest of the turn is sent.
 The selected `messages.live_context` policy's compaction half renders that view,
 its annotations and its candidates and decides the exchange rule
-(`libs/turn/policy.py`); the shipped kind's pure rules — the message-id scheme
-included — live in `libs/turn/compact.py`. A call with `compact` is a selection
+(`slife2.libs.live_context.contract`); the shipped dual kind's pure rules — the
+message-id scheme included — live in
+`libs/live_context/kinds/dual_granularity/compact.py`, and the
+`message_granularity` kind's in its own package (it writes no annotation: the
+agent never sees a message id). A call with `compact` is a selection
 checked against the view; a call with no `compact` is refused, and the harness
 asks `__context_compact_helper` first under §5.3's contract. The annotation is
 on the person's and the tool's messages and on an assistant message's thinking,
@@ -1380,6 +1415,42 @@ compaction's view (`hidden` is cleared). A decision whose answer cannot be used
 leaves the turn on the context it had; a model's own selection that cannot be
 read is a tool error it corrects.
 
+**The message-granularity kind (`message_granularity`).** The same keep →
+recall → screen logic with the message as the selection unit. **State**: the
+ordered kept message addresses `{turn_id}.{index}` of saved turns; the system
+prompt and the running turn's tail are never in it, and on save the new turn's
+messages `T.0..T.k` join it. **Document**: in memory per decision call, never a
+file and never the agent's message array — a header (the system prompt preview,
+fixed; the budget/usage figure; the current work; a one-line index of the
+in-hand turns) and one JSON row per message (`id`, `role`, `kind`, `tokens`, a
+bounded `preview` head+tail with the omitted count), so its size grows with
+message count and not content size. **Paging** packs whole turns under the
+decision input budget (`prompt_window − instruction − decision_output −
+header`); each page is one one-shot forced call and the keeps are unioned; the
+header repeats on every page; only the page holding the running turn asks
+`recall`; a single turn over the budget shrinks its previews down to
+`min_preview_chars`, then splits at message boundaries. **Legality closure**:
+a tool exchange (the assistant call and all its results) is kept whole when any
+member is kept; any kept message of a turn keeps that turn's opening message;
+fixed rows are always kept (the system prompt, the running turn's opening and
+frontier); a historical closing answer is selectable. **Budget**: `ceiling ×
+prompt_window − base` (system prompt + running tail); the keep-list is a
+preference — over budget, whole atoms (a turn's kept block) are dropped
+earliest-first, deterministically, never a refusal on the automatic path.
+**Rebuild**: the first keep over the in-hand rows → recall (the existing
+turn-level hybrid retrieval; a turn is the index unit and its messages become
+rows; every survivor goes on, no whole-turn cost cut) → the screen keep over the
+kept ∪ recalled rows → closure → budget trim → state = the final kept ids.
+**Transient trim** (`compact_at`): the document over the visible rows (the
+durable kept messages + the running tail, minus what this turn already hid) →
+keep-list → closure → trim → the dropped ids are the turn's hidden set; the
+record and the store are untouched; it resets at turn start and on a rebuild.
+The agent's tools are parameterless (`_context_select`, `_context_trim`,
+`context_usage`); its decision calls advertise `_message_select`,
+`_message_screen` and `_message_trim` (§5.3). The trace carries the common
+envelope with message-id payload; offline replay is the dual kind's — a
+`message_granularity` event is reported unreplayable until the kind has one.
+
 **Why word-shaped queries.** On the live turn log, a sentence-shaped keyword
 query fired on 0 of 16 queries; a word-shaped query fired on 10 of 15 and found
 the target on 9. The meaning leg found the target in 32 of 32 recall queries,
@@ -1405,17 +1476,21 @@ dotted path.
 |---|---|---|
 | `tool_schema.tool_load` | Shipped kind `autoload_unload`; no new kinds planned. | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `required_autoload(policy)` — the base `REQUIRED_AUTOLOAD` plus the selected `messages.live_context` policy's required tools — must be present). |
 | `messages.tool_result` | Shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — the UTF-8 byte window (default 32768, minimum 2048), shared by the harness's fitting and the cabinet readers' cap. |
-| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kind `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together. | The kind's own settings class and fields (`dual_granularity`: `ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`, `rerank_min_score`, `compact_at`, below). |
+| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has the six shared keys, `message_granularity` adds `preview_chars`, `header_chars`, `decision_output` and `min_preview_chars`). |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
-| `kind` | The policy implementation (`slife2.libs.live_context.kinds.<kind>`); shipped: `dual_granularity`. |
-| `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. |
+| `kind` | The policy implementation (`slife2.libs.live_context.kinds.<kind>`); shipped: `dual_granularity`, `message_granularity`. |
+| `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. For `message_granularity` it bounds the whole kept message set (`ceiling × prompt_window − base`). |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected `messages.live_context` policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
 | `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected `messages.live_context` policy when it starts. |
+| `preview_chars` | (`message_granularity`) The per-row preview cap: head and tail with the omitted count. |
+| `header_chars` | (`message_granularity`) The system-prompt preview cap in the repeated document header. |
+| `decision_output` | (`message_granularity`) Tokens reserved for the decision model's answer out of the page budget. |
+| `min_preview_chars` | (`message_granularity`) The smallest preview an oversized single turn shrinks to before it splits at message boundaries. |
 
 **Each surface owns the mechanical half of its policy.** The `messages` kind is
 the contract between a turn-granularity rebuild and a message-granularity
@@ -1440,8 +1515,9 @@ the shipped `messages.live_context` definition and the behaviour the rules above
 a new `messages.live_context` kind is one package under
 `slife2.libs.live_context.kinds/`, registered lazily by name in
 `slife2.libs.live_context.registry` (`kind_spec`: its settings class, its
-definition fields, its policy builder) — shared code imports the contract and
-the registry, never a kind package.  **The kind owns its harness tools**:
+definition fields, its policy builder and its runtime factory
+`kind_runtime(policy)`) — shared code imports the contract and
+the registry, never a kind package, and one kind imports only itself.  **The kind owns its harness tools**:
 `MessagesPolicy.tools()` names the select, trim and usage tools, their
 descriptions, schemas and helpers; the agent server registers them by role,
 `required_autoload(policy)` is the base list plus the policy's required names,
@@ -1449,16 +1525,18 @@ and the catalogue's model-visible harness set is the fixed base plus the
 selected policy's `model_visible_tools()`.  The `tool_load` and `tool_result`
 kinds stay in `slife2.libs.turn.policy` (`TOOL_LOAD_POLICY_KINDS`,
 `TOOL_RESULT_POLICY_KINDS`).  The live agent, its subagents, agent tasks and
-the eval lane all read the selected `messages` policy's `compact_at`. Offline replay (`slife2.lab.replay`) recomputes the
-`messages.live_context` definition's rebuild half — ceiling, `min_similarity`,
-`rerank_min_score`, cost, fit and render — from the recorded funnel;
-`keyword_weight` and `recall_page_limit` shaped the live retrieval, so they are
-inherited from the recorded event and a definition that changes them is flagged
-in its row rather than silently presented as replayed. The compaction threshold
-belongs to the live run: replay records the full definition's settings in
-provenance and does not replay a turn's compaction. An event recorded under
-`no_headroom` has no candidate pool, so a larger ceiling is reported as
-`pool_missing` rather than read as an empty recall.
+the eval lane all read the selected `messages` policy's `compact_at`. Offline replay (`slife2.lab.replay`) asks the policy's kind runtime
+(`MessagesRuntime.replay_event`): the `dual_granularity` kind recomputes its
+rebuild half — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
+render — from the recorded funnel; `keyword_weight` and `recall_page_limit`
+shaped the live retrieval, so they are inherited from the recorded event and a
+definition that changes them is flagged in its row rather than silently
+presented as replayed. The compaction threshold belongs to the live run: replay
+records the full definition's settings in provenance and does not replay a
+turn's compaction. An event recorded under `no_headroom` has no candidate pool,
+so a larger ceiling is reported as `pool_missing` rather than read as an empty
+recall. The `message_granularity` kind has no offline replay yet: its event is
+reported unreplayable.
 
 **One budget, and it is the ceiling's.** The kept turns are the conversation's
 in-hand context and stand as the decision chose them — the harness never cuts
@@ -1968,7 +2046,7 @@ original.
 `agents/<agent>/subagents/<name>/turns.db` for a subagent's. Isolation is by
 file: no query can reach another agent's turns because they are not in the file.
 The home a call came from selects which of the agent's directories is read or
-written. The store holds the turn log, the live-context list, and the indexes
+written. The store holds the turn log, the live-context state, and the indexes
 over the turns.
 
 A turn is stored as the message list the model saw. What was asked is the first
@@ -1978,18 +2056,25 @@ There is no migration layer. A new file gets the tables; a file this build
 cannot read is refused, not upgraded in place, because an upgrade path is a
 permanent second way to build the tables. A file whose `turn` table lacks a
 column this build declares is refused at open, with the file and the column
-named. A file that still holds the previous schema's `turns` table is refused
-the same way, before any DDL. A file this build refuses fails the call that
-uses it, and only that call; starting the plugin touches no store.
+named. A file that still holds the previous schema's `turns` table, or whose
+`context` table still holds the old `turn_ids` column, is refused the same way,
+before any DDL. A file this build refuses fails the call that uses it, and only
+that call; starting the plugin touches no store.
 
-The live-context list is a row, written in the same transaction as the turn that
-changed it. A turn can point outside itself: a tool output too large for the
-conversation is stored whole in the cabinet, and the turn keeps a marked window
-of it, so the row still holds exactly what the model saw and the whole is
-reachable by the tool call id. **A stored value that is not a list of turn ids is refused
-rather than coerced**: `true` is an `int` and a mapping iterates its keys, so a
-damaged value would otherwise add a turn nobody named — and the append path would
-write the wrong id back for good.
+The live context is one `context(kind, state)` row, written in the same
+transaction as the turn that changed it: `kind` names the `messages.live_context`
+kind whose codec reads `state`, and `state` is that kind's opaque JSON (the dual
+kind's `{"turn_ids": [...]}` in the chosen order; `message_granularity`'s
+`{"kept": [...]}`). The store keeps the state opaque; a save advances it through
+the kind's `on_turn_saved` (`LiveAppend`), and a restore or save under another
+kind is refused with the switch-back/delete remedy. A turn can point outside
+itself: a tool output too large for the conversation is stored whole in the
+cabinet, and the turn keeps a marked window of it, so the row still holds
+exactly what the model saw and the whole is reachable by the tool call id. **A
+stored state that is not JSON of the kind's shape is refused rather than
+coerced**: `true` is an `int`, a mapping iterates its keys and a float truncates,
+so a damaged value would otherwise add a message or turn nobody named — and the
+next save would write the damaged shape back for good.
 
 **A live-context id with no row, and a turn body that will not parse, are damage
 the context refuses.** The store reports both (`fetch_turns`): a restore or
@@ -2596,9 +2681,9 @@ recreate the record-less directory that blocks the name.
 
 A task runs one turn, so it makes one rebuild; zero would make it the one turn in
 the system whose context nobody decided. That rebuild is **private**: the task's
-`_context_rebuild` runs on the clone `restore` read and publishes nothing, so a
-task cannot move the conversation's live-context list; the list a restart
-replays is the principal's. Its opening message is the shipped `agent_task.j2`:
+`_context_rebuild` (or the kind's select tool) runs on the clone `restore` read
+and publishes nothing, so a task cannot move the conversation's live-context
+state; the state a restart replays is the principal's. Its opening message is the shipped `agent_task.j2`:
 nobody is waiting, nobody can answer a question, the message sent when the task
 stops is the whole of what comes back, and the model must not use `_async` or
 start another task. It does not have the turn that started it, because `restore`

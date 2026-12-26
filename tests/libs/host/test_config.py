@@ -366,6 +366,17 @@ def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     assert CONTEXT_USAGE in required_autoload(DUAL_GRANULARITY)
 
 
+def test_the_message_granularity_tools_are_held_together_too() -> None:
+    """The message-unit kind's two parameterless tools follow the same rule."""
+    from slife2.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
+    from slife2.libs.turn.policy import required_autoload
+
+    for name in ("_context_select", "_context_trim"):
+        assert name in required_autoload(MESSAGE_GRANULARITY)
+        assert name in MESSAGE_GRANULARITY.model_visible_tools()
+    assert "context_usage" in required_autoload(MESSAGE_GRANULARITY)
+
+
 # --- providers and models ----------------------------------------------------
 
 

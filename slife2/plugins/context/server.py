@@ -1396,6 +1396,7 @@ def build_server(
             messages: list[dict[str, Any]],
             state: dict[str, Any] | None = None,
             hidden: list[str] | None = None,
+            carried: int = 0,
             subagent: str = "",
             model: str = "",
             prompt_window: int = 0,
@@ -1422,7 +1423,7 @@ def build_server(
                 context_tokens=context_tokens,
             )
             return await kind_runtime(policy).store_trim(
-                services, messages, state, list(hidden or [])
+                services, messages, state, list(hidden or []), carried
             )
 
     @mcp.tool

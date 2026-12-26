@@ -183,7 +183,7 @@ def test_a_definition_carries_a_name_kind_and_settings() -> None:
 
 
 def test_the_registry_names_and_builds_kinds() -> None:
-    assert messages_policy_kinds() == ("dual_granularity",)
+    assert messages_policy_kinds() == ("dual_granularity", "message_granularity")
     assert isinstance(
         build_messages_policy("p", "dual_granularity", DualGranularitySettings()),
         DualGranularityPolicy,

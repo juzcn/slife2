@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The `message_granularity` `messages.live_context` kind: the same
+  keep → recall → screen logic with the message as the selection unit. The
+  decision model reads an in-memory, paged message document (header: system
+  prompt preview, budget/usage, current work, in-hand turn index; one JSON row
+  per message: id, role, kind, tokens, bounded preview) and answers a keep-list;
+  the harness closes legality (a tool exchange whole, a kept message keeps its
+  turn's opening, fixed rows always kept) and enforces the message budget
+  (whole atoms trimmed earliest-first, never refused). The agent never sees a
+  message id: its tools are parameterless (`_context_select`, `_context_trim`,
+  `context_usage`). Settings add `preview_chars`, `header_chars`,
+  `decision_output` and `min_preview_chars` to the shared six. A commented
+  definition is in `context.yaml` (switching requires replacing
+  `_context_rebuild` / `_context_compact` in `autoload` with `_context_select` /
+  `_context_trim`).
 - `messages.tool_result` gains the `keep_head_tail_dump` kind: an oversized
   tool result keeps its head and tail (the bytes left after the `[DUMP:…]`
   address are split evenly between the two ends, by UTF-8 bytes), omits the
@@ -21,6 +35,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Schema change: delete `agents/**/turns.db` and restart.** A conversation's
+  live context is now stored as `context(kind, state)` instead of
+  `context.turn_ids`: the store keeps the writing kind and an opaque JSON
+  state, the kind's runtime codec reads it, a save advances it in the turn's
+  transaction (`LiveAppend` → `on_turn_saved`), and a restore or save under
+  another kind is refused with the switch-back/delete remedy. An old
+  `context(turn_ids)` table is refused as a stale schema, like an old `turn`
+  table.
+- The `messages.live_context` flow is the kind's runtime
+  (`MessagesRuntime` in `slife2.libs.live_context.contract`): the live state
+  codec and view (`present`, `live_id`), the turn-boundary calls
+  (`boundary_call`, `trim_call`), the tool bodies (`apply_tool`), and the
+  store-side `restore`/`rebuild`/`trim`/decision shaping the context plugin
+  dispatches to. Hosts — the context plugin, the agent server, the agent-task
+  server, `TurnRuntime`, the eval lane, the offline replay — resolve it from
+  `policy.kind` via `registry.kind_runtime` and import no kind package; the
+  live state is one runtime-owned object on `Loop`/`TaskTurn` (`live_state`).
+  The dual kind's flow moved into `kinds/dual_granularity/runtime.py` with no
+  behaviour change. Offline replay is per kind: the dual kind keeps its replay
+  arithmetic in its package; `message_granularity` events are reported
+  unreplayable until it has one.
 - `messages.live_context` kinds are now isolated library packages under
   `slife2/libs/live_context/kinds/`: the registry builds a kind lazily by name
   and the kind owns its policy rules, settings class and `context.yaml`

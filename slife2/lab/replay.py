@@ -68,13 +68,13 @@ from slife2.libs.host.context_config import (
     ContextConfigError,
     load_context_config,
 )
-from slife2.libs.live_context.contract import MessagesPolicy, gate_ranked, union_turns
+from slife2.libs.live_context.contract import MessagesPolicy
+from slife2.libs.live_context.registry import kind_runtime
 from slife2.libs.store.db import TurnStore
 from slife2.libs.store.index import MAX_PAGE
 from slife2.libs.turn.tokens import (
     estimate_message_tokens,
     estimate_text_tokens,
-    estimate_turn_tokens,
 )
 
 from . import analysis
@@ -191,50 +191,6 @@ class Replayed:
         }
 
 
-def _funnel_ids(recall: Mapping[str, Any]) -> list[int]:
-    """Every turn id the recorded recall funnel named, in first-seen order."""
-    found: list[int] = []
-    for pair in recall.get("ranked") or []:
-        found.append(int(pair[0]))
-    for turn_id in recall.get("gated") or []:
-        found.append(int(turn_id))
-    for pair in recall.get("reranked") or []:
-        found.append(int(pair[0]))
-    for turn_id in recall.get("order") or []:
-        found.append(int(turn_id))
-    for turn_id in recall.get("kept") or []:
-        found.append(int(turn_id))
-    return list(dict.fromkeys(found))
-
-
-def _replayed_order(recall: Mapping[str, Any], policy: MessagesPolicy) -> list[int]:
-    """The candidate order *policy*'s floors leave from the recorded funnel.
-
-    The store's fused ranking is gated by the policy's `min_similarity`, with a
-    measured candidate exempt when it has no cosine; a reranker that scored the
-    pool is then filtered by the policy's `rerank_min_score` in its own order,
-    and a recall with no reranker scores (a period recall, or a failed/absent
-    cross-encoder) keeps the fused order, exactly as `_recall_into` does live.
-    """
-    ranked = [
-        (int(pair[0]), None if pair[1] is None else float(pair[1]))
-        for pair in recall.get("ranked") or []
-    ]
-    gated = [
-        turn_id for turn_id, _ in gate_ranked(ranked, policy.settings.min_similarity)
-    ]
-    reranked = [(int(pair[0]), float(pair[1])) for pair in recall.get("reranked") or []]
-    if not reranked:
-        return gated
-    order: list[int] = []
-    seen: set[int] = set()
-    for turn_id, score in reranked:
-        if score >= policy.settings.rerank_min_score and turn_id not in seen:
-            seen.add(turn_id)
-            order.append(turn_id)
-    return order
-
-
 def replay_event(
     event: Mapping[str, Any],
     store: TurnStore,
@@ -245,106 +201,18 @@ def replay_event(
 ) -> Replayed:
     """Put one recorded event through *policy* under *ceiling*.
 
-    `ceiling` overrides the policy definition's own ceiling when given; absent,
-    the policy's `settings.ceiling` is what its definition wrote.  The decision
-    and the retrieval pool are the event's; the policy's cost, budget, score
-    floors, fit and render are recomputed from the stored rows — the same rows
-    the live rebuild rendered, so a policy change is the only difference.
+    **The replay is the policy's kind's** (`MessagesRuntime.replay_event`):
+    the event's payload is the kind's trace shape, and its arithmetic — cost,
+    budget, score floors, fit, render — is recomputed from the stored rows so a
+    policy change is the only difference.  A kind without an offline replay
+    raises ValueError, which the run records as an unreplayable event.
 
     Raises:
-        ValueError: If a turn the event names is missing from *store*, or the
-            rendered list has an unexpected shape.
+        ValueError: If a turn the event names is missing from *store*, the
+            rendered list has an unexpected shape, or the kind has no replay.
     """
-    base = [int(turn_id) for turn_id in event.get("base") or []]
-    recall = event.get("recall")
-    recorded_order = [int(turn_id) for turn_id in (recall or {}).get("order") or []]
-    question = bool((recall or {}).get("question"))
-    funnel = _funnel_ids(recall) if recall is not None else []
-    wanted = list(dict.fromkeys([*base, *recorded_order, *funnel]))
-    records, missing = store.fetch_turns(wanted) if wanted else ([], [])
-    if missing:
-        raise ValueError(f"turn(s) {missing} are not in the turn store")
-    by_id = {int(record.turn_id): record for record in records}
-    unreadable = [turn_id for turn_id in wanted if by_id[turn_id].body_unreadable]
-    if unreadable:
-        raise ValueError(f"turn(s) {unreadable} have an unreadable body")
-    costs = {turn_id: policy.turn_cost(by_id[turn_id].messages) for turn_id in wanted}
-    base_cost = sum(costs.get(turn_id, 0) for turn_id in base)
-    prompt_window = int(event.get("prompt_window") or 0)
-    ceiling_now = float(ceiling if ceiling is not None else policy.settings.ceiling)
-
-    kept: list[int] = []
-    over_budget: list[int] = []
-    headroom = ""
-    budget = 0
-    inherited: tuple[str, ...] = ()
-    mismatches: tuple[str, ...] = ()
-    pool_missing = False
-    if recall is not None:
-        budget = policy.recall_budget(
-            prompt_window=prompt_window, base_cost=base_cost, ceiling=ceiling_now
-        )
-        # The live recall checks its headroom before it retrieves anything, so
-        # a non-positive budget is `no_headroom` whether or not a pool was
-        # recorded, and it never reports candidates as over budget when it did
-        # not run.  The reverse is not symmetric: an event recorded under
-        # `no_headroom` has no retrieval pool to counterfactually fit, so a
-        # replay under a larger ceiling can only say the pool is missing and
-        # cannot count as matching the recorded selection.
-        if budget <= 0:
-            headroom = "none"
-        elif str(recall.get("status") or "") == "no_headroom":
-            pool_missing = True
-        else:
-            order = _replayed_order(recall, policy)
-            if order:
-                kept = policy.fit(order, costs, budget, question=question)
-                kept_set = set(kept)
-                over_budget = [turn_id for turn_id in order if turn_id not in kept_set]
-        recorded_settings = event.get("settings") or {}
-        inherited = INHERITED_SETTINGS
-        own = _settings_dict(policy)
-        mismatches = tuple(
-            name
-            for name in INHERITED_SETTINGS
-            if name in recorded_settings and recorded_settings[name] != own.get(name)
-        )
-
-    target = union_turns(base, kept)
-    rows = [by_id[turn_id].to_wire() for turn_id in target if turn_id in by_id]
-    if len(rows) != len(target):
-        raise ValueError(
-            f"turn(s) {set(target) - set(by_id)} are not in the turn store"
-        )
-    rendered = policy.render(rows, head=None)
-    tokens = (
-        estimate_turn_tokens(rendered)
-        + int(event.get("head_tokens") or 0)
-        + int(event.get("carried_tokens") or 0)
-    )
-    recorded = event.get("pre_screen")
-    return Replayed(
-        policy=policy.name,
-        ceiling=ceiling_now,
-        base_cost=base_cost,
-        budget=budget,
-        headroom=headroom,
-        kept=kept,
-        over_budget=over_budget,
-        target=target,
-        rendered_tokens=tokens,
-        prompt_window=prompt_window,
-        matches_recorded=(
-            not pool_missing
-            and isinstance(recorded, list)
-            and [int(turn_id) for turn_id in recorded] == target
-        ),
-        recorded_tokens=int((event.get("rendered") or {}).get("tokens") or 0),
-        inherited=inherited,
-        mismatches=mismatches,
-        relevant=tuple(int(turn_id) for turn_id in relevant),
-        pool_missing=pool_missing,
-    )
+    runtime = kind_runtime(policy)
+    return Replayed(**runtime.replay_event(event, store, ceiling=ceiling, relevant=relevant))
 
 
 def aggregate(

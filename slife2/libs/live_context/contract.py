@@ -675,11 +675,31 @@ class MessagesRuntime(Protocol):
         messages: list[dict[str, Any]],
         state: Any,
         hidden: list[str],
+        carried: int = 0,
     ) -> dict[str, Any]:
         """The `trim` RPC's answer: the transient selection over the live view.
 
-        `messages` is the live list, `state` the caller's live state payload
-        and `hidden` the ids this turn has already hidden from its view.
+        `messages` is the live list, `state` the caller's live state payload,
+        `hidden` the ids this turn has already hidden from its view and
+        `carried` how many messages at the end are the running turn's tail.
+        """
+        ...
+
+    # ── the offline replay ──────────────────────────────────────────────
+
+    def replay_event(
+        self,
+        event: Mapping[str, Any],
+        store: Any,
+        *,
+        ceiling: float | None = None,
+        relevant: Sequence[int] = (),
+    ) -> dict[str, Any]:
+        """One recorded rebuild event put through this policy, as a `Replayed` field dict.
+
+        A kind whose trace is not the rebuild envelope raises `ValueError`
+        (`slife2.lab.replay` records that as an unreplayable event), so the
+        offline lane is per kind like every other decision.
         """
         ...
 
@@ -827,6 +847,19 @@ def measured_tokens(live: Any | None, fallback: int) -> int:
     if live is not None and live.last_usage.total_tokens:
         return live.last_usage.total_tokens
     return fallback
+
+
+def opening_index(messages: Sequence[Message]) -> int | None:
+    """The index of the message that opened the turn running, or `None`.
+
+    **The last user message, because that is what a turn starts with.**  A
+    message that arrives mid-turn is a harness tool pair and never a second
+    user message, so the last user message is the current turn's opening.
+    """
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].role == "user":
+            return index
+    return None
 
 
 def gate_ranked(
