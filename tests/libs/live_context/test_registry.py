@@ -61,3 +61,37 @@ def test_a_named_definition_keeps_its_name_over_the_kind() -> None:
     assert policy.name == "dual_granularity_tight"
     assert policy.kind == "dual_granularity"
     assert policy.settings.ceiling == 0.6
+
+
+def test_the_kind_owns_its_tool_descriptors() -> None:
+    """Names, descriptions, schemas and helpers come from the policy's `tools()`."""
+    from slife2.libs.live_context.contract import tool_for
+
+    policy = shipped_messages_policy()
+    select = tool_for(policy, "select")
+    trim = tool_for(policy, "trim")
+    usage = tool_for(policy, "usage")
+    assert select.name == "_context_rebuild"
+    assert select.helper == "__context_rebuild_helper"
+    assert trim.name == "_context_compact"
+    assert trim.helper == "__context_compact_helper"
+    assert usage.name == "context_usage"
+    assert usage.helper == ""
+    assert select.schema["required"] == ["keep", "recall"]
+    assert trim.schema == policy.compact_schema()
+    assert policy.required_tools() == (
+        "_context_rebuild",
+        "_context_compact",
+        "context_usage",
+    )
+    assert policy.model_visible_tools() == ("_context_rebuild", "_context_compact")
+
+
+def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
+    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD, required_autoload
+
+    policy = shipped_messages_policy()
+    required = required_autoload(policy)
+    assert required == (*REQUIRED_AUTOLOAD, *policy.required_tools())
+    assert "skill_use" in REQUIRED_AUTOLOAD
+    assert "_context_rebuild" not in REQUIRED_AUTOLOAD

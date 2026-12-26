@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from slife2.libs.harness import dumps
+from slife2.libs.live_context.contract import MessagesPolicy
 
 #: How many function tools the model's list may hold before the least recently
 #: used are evicted.  The number came from watching a real tool set; nothing
@@ -37,6 +38,8 @@ DEFAULT_TOOL_LOAD = 100
 
 #: The tools every configuration starts with in the model's list, **and the one
 #: part of `tool_schema.tool_load.autoload` that is not the operator's choice**.
+#: The selected `messages.live_context` policy adds its own required tools on
+#: top (`required_autoload`, `MessagesPolicy.required_tools()`).
 #:
 #: Each is here because something *else* refers to it by name, or because a model
 #: without it cannot reach what it can see — so a list without one would not be
@@ -53,7 +56,6 @@ DEFAULT_TOOL_LOAD = 100
 #: * `skill_use` reads the playbooks every session is meant to reach for.
 #: * `check_async` and `cancel_async` are the only tools that can use the task id
 #:   an `_async` call returns.
-#: * `context_usage` is the only read of how full the turn's view is.
 #:
 #: **Spelled here rather than imported from the skills plugin**, because this
 #: module is a library and `slife2.plugins.skills.playbooks` is a plugin.  The
@@ -67,13 +69,20 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
     "func_tool_load",
     "func_tool_unload",
     "_check_new_input",
-    "_context_compact",
-    "_context_rebuild",
-    "context_usage",
     "skill_use",
     "check_async",
     "cancel_async",
 )
+
+
+def required_autoload(policy: MessagesPolicy) -> tuple[str, ...]:
+    """The names `tool_schema.tool_load.autoload` must keep for this policy.
+
+    The base set every configuration needs, followed by the selected
+    `messages.live_context` policy's own required tools — so changing the
+    policy changes which tool names the configuration has to hold.
+    """
+    return (*REQUIRED_AUTOLOAD, *policy.required_tools())
 
 
 @dataclass(frozen=True)

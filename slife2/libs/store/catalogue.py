@@ -165,9 +165,11 @@ NOT_APPLICABLE = "n/a"
 #: Spelled rather than imported for the reason `PLUGIN` is spelled in two
 #: modules: the hub must not be importable from the catalogue's half, and the db
 #: must not import a server.
-MODEL_VISIBLE_HARNESS_TOOLS = frozenset(
-    {"_check_new_input", "_context_compact", "_context_rebuild"}
-)
+#: The fixed part of the model-visible harness tools.  The selected
+#: `messages.live_context` policy adds its own (`MessagesPolicy.model_visible_tools()`),
+#: passed in by the hub as `visible` — the two harness pairs it writes are
+#: names that policy owns, so a different kind brings different names.
+MODEL_VISIBLE_HARNESS_TOOLS = frozenset({"_check_new_input"})
 
 #: The columns the code reads or writes on `tool`, checked at open in both
 #: directions: a missing column cannot answer a query, and an unknown one is a
@@ -1502,7 +1504,9 @@ class ToolStore:
 
     # --- what the hub reads ---------------------------------------------------
 
-    def injectable(self, sources: Sequence[str]) -> dict[str, Any]:
+    def injectable(
+        self, sources: Sequence[str], visible: Iterable[str] = ()
+    ) -> dict[str, Any]:
         """The tools the model may be given now: loaded, and owned by a live source.
 
         **`sources` is the caller's, because liveness is the one thing this file
@@ -1527,11 +1531,14 @@ class ToolStore:
             return {"tools": []}
         with self._connect() as connection:
             rows = connection.execute(
-                f"SELECT * FROM tool WHERE {_injectable_sql(live)} ORDER BY name", live
+                f"SELECT * FROM tool WHERE {_injectable_sql(live, visible)} ORDER BY name",
+                live,
             ).fetchall()
         return {"tools": [_tool_dict(row) for row in rows]}
 
-    def evict(self, sources: Sequence[str]) -> list[str]:
+    def evict(
+        self, sources: Sequence[str], visible: Iterable[str] = ()
+    ) -> list[str]:
         """Trim the loaded set to `threshold`, least recently *used* first.
 
         **Use, with the load as the fallback, and not the load alone.**  The
@@ -1572,7 +1579,7 @@ class ToolStore:
         live = [str(name) for name in dict.fromkeys(sources)]
         if not live:
             return []
-        where = _injectable_sql(live)
+        where = _injectable_sql(live, visible)
         with self._connect(write=True) as connection:
             held = int(
                 connection.execute(
@@ -2441,37 +2448,39 @@ def _load_outcome(row: Mapping[str, Any], load_status: str) -> str:
     return str(load_status)
 
 
-def _injectable_sql(sources: Sequence[str]) -> str:
+def _injectable_sql(sources: Sequence[str], visible: Iterable[str] = ()) -> str:
     """The gate, in SQL: a loaded function tool whose owner is live.
 
     Built from the constants rather than spelled out, so the SQL cannot drift
     from `FUNCTION_CATEGORIES` — the same reason `_CATEGORY_CHECK` is.
 
     **A name beginning with `_` is not injected** — with the exceptions in
-    `MODEL_VISIBLE_HARNESS_TOOLS`, below.  It is a convention expressed as a
+    `MODEL_VISIBLE_HARNESS_TOOLS` plus *visible*, the selected
+    `messages.live_context` policy's own harness tools
+    (`MessagesPolicy.model_visible_tools()`).  It is a convention expressed as a
     name and not as a column: what makes a tool the machinery's is that the
     *machinery* calls it, and a fact about who calls a thing belongs on the
     thing, where both sides can read it without a second register to keep in
-    step.  (`slife2.libs.turn.tools` is where the word is defined; the mark is about who
-    calls it, and this filter is a *policy about the list* that mostly coincides
-    with it.)
+    step.  (`slife2.libs.turn.tools` is where the word is defined; the mark is
+    about who calls it, and this filter is a *policy about the list* that mostly
+    coincides with it.)
 
-    **The exceptions are the harness pairs** — `_check_new_input`,
-    `_context_compact` and `_context_rebuild`, each written into the conversation
-    as a tool pair.  A pair names a tool, and a request whose history calls a
-    tool its `tools` array does not declare is a 400 from the Responses and
-    Messages backends.  A tool the model reads in its own history but cannot
-    call would be inconsistent with itself, so each is injected, callable, and
-    named the same way it is named here — and what qualifies one for this
-    exception is being a pair, which is why the set is written out beside the
-    tool names rather than derived from anything.
+    **The exceptions are the harness pairs** — `_check_new_input` and the
+    selected policy's two harness tools, each written into the conversation as
+    a tool pair.  A pair names a tool, and a request whose history calls a tool
+    its `tools` array does not declare is a 400 from the Responses and Messages
+    backends.  A tool the model reads in its own history but cannot call would
+    be inconsistent with itself, so each is injected, callable, and named the
+    same way it is named here — and what qualifies one for this exception is
+    being a pair.
     """
-    visible = _in_list(MODEL_VISIBLE_HARNESS_TOOLS)
+    names = sorted(MODEL_VISIBLE_HARNESS_TOOLS | set(visible))
+    allowed = _in_list(names)
     return (
         f"category IN ({_in_list(FUNCTION_CATEGORIES)})"
         f" AND load_status = '{LOADED}'"
         f" AND source_id IN ({_marks(sources)})"
-        f" AND (name NOT LIKE '\\_%' ESCAPE '\\' OR name IN ({visible}))"
+        f" AND (name NOT LIKE '\\_%' ESCAPE '\\' OR name IN ({allowed}))"
     )
 
 

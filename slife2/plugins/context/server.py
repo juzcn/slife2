@@ -110,6 +110,16 @@ from slife2.libs.host.paths import agents_dir, home, home_key
 from slife2.libs.live_context.contract import MessagesPolicy, MessagesSettings
 from slife2.libs.live_context.kinds.dual_granularity import decisions
 from slife2.libs.live_context.kinds.dual_granularity.decisions import Decision
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_COMPACT_HELPER,
+    CONTEXT_COMPACT_TEXT,
+    CONTEXT_REBUILD,
+    CONTEXT_REBUILD_HELPER,
+    CONTEXT_REBUILD_TEXT,
+    RECALL_SCREEN,
+    RECALL_SCREEN_TEXT,
+)
 from slife2.libs.paging import page_window
 from slife2.libs.plugin.audience import FOR_THE_MODEL
 from slife2.libs.plugin.protocol import (
@@ -137,16 +147,6 @@ from slife2.libs.store.textindex import EmptyQuery, terms
 from slife2.libs.turn.context import context_usage, failure_text, messages_from_turns
 from slife2.libs.turn.messages import StreamChatResult, ToolSpec, Usage
 from slife2.libs.turn.tokens import estimate_message_tokens, estimate_turn_tokens
-from slife2.libs.turn.tools import (
-    CONTEXT_COMPACT,
-    CONTEXT_COMPACT_HELPER,
-    CONTEXT_COMPACT_TEXT,
-    CONTEXT_REBUILD,
-    CONTEXT_REBUILD_HELPER,
-    CONTEXT_REBUILD_TEXT,
-    RECALL_SCREEN,
-    RECALL_SCREEN_TEXT,
-)
 
 logger = logging.getLogger(__name__)
 

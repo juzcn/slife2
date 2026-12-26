@@ -118,7 +118,7 @@ from slife2.libs.host.config import (
 from slife2.libs.host.paths import home_key, subagent_file
 from slife2.libs.host.runtime import post_of
 from slife2.libs.host.subagents import subagent_spec
-from slife2.libs.live_context.contract import MessagesPolicy
+from slife2.libs.live_context.contract import MessagesPolicy, tool_for
 from slife2.libs.live_context.kinds.dual_granularity import compact
 from slife2.libs.model.base import LLMBackend
 from slife2.libs.plugin.audience import (
@@ -174,10 +174,6 @@ from slife2.libs.turn.runtime import (
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
-    CONTEXT_COMPACT,
-    CONTEXT_REBUILD,
-    CONTEXT_USAGE,
-    LIVE_CONVERSATION_TOOLS,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
     ApprovalRequest,
@@ -187,6 +183,7 @@ from slife2.libs.turn.tools import (
     ToolFailed,
     ToolFunc,
     ToolRegistry,
+    live_conversation_tools,
 )
 from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief, WatchItem
 from slife2.libs.turn.watch import encode as encode_watch
@@ -647,7 +644,9 @@ def build_server(
 
         async def catalogue_acquire(name: str) -> Tool | None:
             """The same name, made runnable when the catalogue holds it."""
-            if name in LIVE_CONVERSATION_TOOLS:
+            if name in live_conversation_tools(
+                tool.name for tool in turn.policy.tools()
+            ):
                 # **A by-name call is this turn's, not the hub's.**  The
                 # registry would otherwise fetch the agent server's version,
                 # which acts on the conversation's other live turn — the exact
@@ -877,9 +876,9 @@ def build_server(
         return {
             CHECK_NEW_INPUT: nothing_waiting,
             ATTACH_IMAGE: attach_image,
-            CONTEXT_COMPACT: context_compact,
-            CONTEXT_REBUILD: context_rebuild,
-            CONTEXT_USAGE: context_usage,
+            tool_for(turn.policy, "trim").name: context_compact,
+            tool_for(turn.policy, "select").name: context_rebuild,
+            tool_for(turn.policy, "usage").name: context_usage,
         }
 
     # ── the loop ─────────────────────────────────────────────────────────

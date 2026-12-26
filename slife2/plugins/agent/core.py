@@ -71,7 +71,6 @@ from slife2.libs.host.paths import home, subagent_file
 from slife2.libs.host.runtime import STAFFING_ATTENDED, post_of, staffing_of
 from slife2.libs.host.subagents import SubagentSpec, subagent_spec
 from slife2.libs.live_context.kinds.dual_granularity import compact
-from slife2.libs.live_context.kinds.dual_granularity.decisions import RECALL_REPLY
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
     ConversationId,
@@ -127,12 +126,6 @@ from slife2.libs.turn.runtime import (
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
-    CONTEXT_COMPACT,
-    CONTEXT_COMPACT_TEXT,
-    CONTEXT_REBUILD,
-    CONTEXT_REBUILD_TEXT,
-    CONTEXT_USAGE,
-    CONTEXT_USAGE_TEXT,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
     ApprovalRequest,
@@ -3041,6 +3034,26 @@ class AgentCore:
         schema only: a tool's declared parameters are fixed when the server is
         built, and `current()` would read the per-call source for it.
         """
+        # **The selected policy owns its harness tools.**  Names, descriptions
+        # and schemas come from `MessagesPolicy.tools()`; the hosts dispatch on
+        # the tool's role, not on a name.  The schema is the descriptor's, not
+        # the method signature's, because the model's own call and the automatic
+        # decision answer to one shape.
+        context_handlers = {
+            "select": self.context_rebuild,
+            "trim": self.context_compact,
+            "usage": self.context_usage,
+        }
+        policy_tools = [
+            FunctionTool.from_function(
+                context_handlers[tool.role],
+                name=tool.name,
+                description=tool.description,
+                meta=FOR_THE_MODEL,
+            ).model_copy(update={"parameters": dict(tool.schema)})
+            for tool in config.messages_policy.tools()
+            if tool.model_callable
+        ]
         for tool in (
             FunctionTool.from_function(
                 self.attach_image, name=ATTACH_IMAGE, meta=FOR_THE_MODEL
@@ -3051,33 +3064,7 @@ class AgentCore:
             FunctionTool.from_function(
                 self.check_new_input, name=CHECK_NEW_INPUT, meta=FOR_THE_MODEL
             ),
-            # **The selection schemas, not the signatures.**  The methods take
-            # the fields so the call can carry them; the schema the model reads
-            # is the decision reply's (`RECALL_REPLY`), so the model's own call
-            # and the automatic decision answer to one shape.  The compaction's
-            # schema is the selected `messages.live_context` policy's: it
-            # describes that policy's message-id scheme, which a compaction is
-            # defined in terms of.
-            FunctionTool.from_function(
-                self.context_rebuild,
-                name=CONTEXT_REBUILD,
-                description=CONTEXT_REBUILD_TEXT,
-                meta=FOR_THE_MODEL,
-            ).model_copy(update={"parameters": RECALL_REPLY}),
-            FunctionTool.from_function(
-                self.context_compact,
-                name=CONTEXT_COMPACT,
-                description=CONTEXT_COMPACT_TEXT,
-                meta=FOR_THE_MODEL,
-            ).model_copy(
-                update={"parameters": config.messages_policy.compact_schema()}
-            ),
-            FunctionTool.from_function(
-                self.context_usage,
-                name=CONTEXT_USAGE,
-                description=CONTEXT_USAGE_TEXT,
-                meta=FOR_THE_MODEL,
-            ),
+            *policy_tools,
             FunctionTool.from_function(
                 self.check_background_call, name=CHECK_ASYNC, meta=FOR_THE_MODEL
             ),

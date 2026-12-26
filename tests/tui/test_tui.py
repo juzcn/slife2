@@ -30,6 +30,7 @@ import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import ServerCounts, ToolCounts
 from slife2.libs.host import configfile
 from slife2.libs.host.config import load
+from slife2.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
 from slife2.libs.plugin.vocabulary import NOTE, Handover
 from slife2.libs.turn.context import turn_failed_note, turn_interrupted_note
 from slife2.libs.turn.events import (
@@ -49,7 +50,6 @@ from slife2.libs.turn.events import (
 from slife2.libs.turn.messages import Message, ToolCall, Usage
 from slife2.libs.turn.tools import (
     CHECK_NEW_INPUT,
-    CONTEXT_COMPACT,
     FUNC_TOOL_UNLOAD,
     HARNESS_CALL_PREFIX,
 )

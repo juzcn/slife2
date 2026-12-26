@@ -72,13 +72,13 @@ from slife2.libs.turn.policy import (
     KEEP_HEAD_DUMP,
     KEEP_HEAD_TAIL_DUMP,
     MIN_TOOL_RESULT_BYTES,
-    REQUIRED_AUTOLOAD,
     ToolLoadPolicy,
     ToolLoadSettings,
     ToolResultPolicy,
     ToolResultSettings,
     build_tool_load_policy,
     build_tool_result_policy,
+    required_autoload,
     tool_load_policy_kinds,
     tool_result_policy_kinds,
 )
@@ -312,18 +312,27 @@ _EVAL_FIELDS: tuple[Field, ...] = (
 )
 
 
-def _autoload_keeps_the_required_set(names: tuple[str, ...], where: str) -> None:
-    """**The autoload list has to keep the names the system works by.**
-
-    `REQUIRED_AUTOLOAD` is the set a request cannot run without — a harness pair
-    naming a tool the request does not declare is a 400 the model could not
-    avoid — so a config that drops one is refused here rather than at that turn.
-    Writing the policy without `autoload` keeps the default set; writing it
-    adds to the required set only by being a superset, never by replacing it.
-    """
+def _autoload_names_are_entered(names: tuple[str, ...], where: str) -> None:
+    """A tool name in the autoload list cannot be blank."""
     if any(not name.strip() for name in names):
         raise SectionError(f"{where}: a tool name cannot be blank")
-    missing = [name for name in REQUIRED_AUTOLOAD if name not in names]
+
+
+def _autoload_keeps_the_required_set(
+    names: tuple[str, ...], where: str, required: tuple[str, ...]
+) -> None:
+    """**The autoload list has to keep the names the system works by.**
+
+    *required* is `required_autoload(policy)`: the base `REQUIRED_AUTOLOAD` —
+    the set a request cannot run without — plus the selected
+    `messages.live_context` policy's own tools.  A harness pair naming a tool
+    the request does not declare is a 400 the model could not avoid, so a
+    config that drops one of them is refused here rather than at that turn.
+    Writing the policy without `autoload` keeps the default set (the required
+    ones); writing it adds to the required set only by being a superset, never
+    by replacing it.
+    """
+    missing = [name for name in required if name not in names]
     if missing:
         raise SectionError(
             f"{where}: missing {', '.join(missing)} — the system works by "
@@ -344,7 +353,7 @@ _TOOL_LOAD_FIELDS: tuple[Field, ...] = (
             "search it cannot keep",
         ),
     ),
-    Field("autoload", read_list, check=_autoload_keeps_the_required_set),
+    Field("autoload", read_list, check=_autoload_names_are_entered),
 )
 
 
@@ -415,8 +424,15 @@ _LEAF_SURFACES: dict[
 }
 
 
-def _one_policy(path: str, name: str, raw: Any) -> Any:
-    """One named definition on leaf surface *path*: `kind` plus its settings."""
+def _one_policy(
+    path: str, name: str, raw: Any, required: tuple[str, ...] = ()
+) -> Any:
+    """One named definition on leaf surface *path*: `kind` plus its settings.
+
+    *required* is the full required autoload set for the selected
+    `messages.live_context` policy, handed in for `tool_schema.tool_load`
+    only: an omitted `autoload` defaults to it, and a written one must hold it.
+    """
     where = f"{path}.policies.{name}"
     if not isinstance(raw, Mapping):
         raise SectionError(f"{where}: expected a mapping")
@@ -431,11 +447,21 @@ def _one_policy(path: str, name: str, raw: Any) -> Any:
         raise SectionError(
             f"{where}.kind: unknown kind {kind!r} — known kinds: {known}"
         )
+    if path == "tool_schema.tool_load" and required:
+        base = replace(base, autoload=required)
     settings = parse_section(spec, where, base, fields)
+    if path == "tool_schema.tool_load" and required:
+        _autoload_keeps_the_required_set(settings.autoload, where, required)
     return build(name, kind, settings)
 
 
-def _parse_surface(path: str, raw: Any, out: dict[str, Surface]) -> None:
+def _parse_surface(
+    path: str,
+    raw: Any,
+    out: dict[str, Surface],
+    *,
+    required: tuple[str, ...] = (),
+) -> None:
     """Read one surface node: a container of sub-surfaces or a leaf with policies."""
     children = _SURFACE_CHILDREN[path]
     if children:
@@ -450,7 +476,7 @@ def _parse_surface(path: str, raw: Any, out: dict[str, Surface]) -> None:
             child_path = f"{path}.{child}"
             if child not in raw:
                 raise SectionError(f"{child_path}: is required")
-            _parse_surface(child_path, raw[child], out)
+            _parse_surface(child_path, raw[child], out, required=required)
         return
 
     if raw is None:
@@ -470,7 +496,7 @@ def _parse_surface(path: str, raw: Any, out: dict[str, Surface]) -> None:
     for name, one in entries.items():
         if not isinstance(name, str) or not name.strip():
             raise SectionError(f"{path}.policies: {name!r} is not a policy name")
-        policies[name] = _one_policy(path, name, one)
+        policies[name] = _one_policy(path, name, one, required)
     selected = read_text(spec.get("policy"), f"{path}.policy")
     if selected is None:
         known = ", ".join(sorted(policies))
@@ -506,7 +532,17 @@ def _layout(
     for name in _TOP_SURFACES:
         if name not in raw:
             raise SectionError(f"{name}: is required — context.yaml defines it")
-        _parse_surface(name, raw.get(name), surfaces)
+    # `messages` is read before `tool_schema` so the selected live_context
+    # policy's required tool names are known when `autoload` is read: an
+    # omitted list defaults to them, and a written one must hold them.
+    _parse_surface("messages", raw.get("messages"), surfaces)
+    live = surfaces["messages.live_context"].policy()
+    _parse_surface(
+        "tool_schema",
+        raw.get("tool_schema"),
+        surfaces,
+        required=required_autoload(live),
+    )
     trace = parse_section(raw.get("trace"), "trace", TraceSettings(), _TRACE_FIELDS)
     raw_eval = raw.get("eval")
     settings = parse_section(raw_eval, "eval", EvalSettings(), _EVAL_FIELDS)
@@ -563,13 +599,19 @@ def builtin_context_config() -> ContextConfig:
     loaded from disk; no real home falls back to this.
     """
     shipped = shipped_messages_policy()
+    load = replace(
+        AUTOLOAD_UNLOAD,
+        settings=replace(
+            AUTOLOAD_UNLOAD.settings, autoload=required_autoload(shipped)
+        ),
+    )
     return ContextConfig(
         path=None,
         surfaces={
             "tool_schema.tool_load": Surface(
                 path="tool_schema.tool_load",
-                selected=AUTOLOAD_UNLOAD.name,
-                policies={AUTOLOAD_UNLOAD.name: AUTOLOAD_UNLOAD},
+                selected=load.name,
+                policies={load.name: load},
             ),
             "messages.tool_result": Surface(
                 path="messages.tool_result",

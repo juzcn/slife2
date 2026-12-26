@@ -865,6 +865,23 @@ class Catalogue:
             for name in await off_loop((await self.store()).forget_source, source)
         ]
 
+    def _visible_harness_tools(self) -> tuple[str, ...]:
+        """The selected live_context policy's model-visible harness tools.
+
+        **Read from the home's config**, because the kind owns its tool names:
+        the two `_`-prefixed pairs a kind writes are names only that kind's
+        policy can pass the catalogue's gate.  A catalogue built without a
+        config callable (a test's fixed store) answers for the shipped policy.
+        """
+        from slife2.libs.live_context import shipped_messages_policy
+
+        policy = (
+            self._config().messages_policy
+            if self._config is not None
+            else shipped_messages_policy()
+        )
+        return policy.model_visible_tools()
+
     async def injectable(self, sources: Sequence[str]) -> dict[str, Any]:
         """The tools the model may be given now.
 
@@ -872,7 +889,11 @@ class Catalogue:
         holding the connections, and a source is live when its tool list is in
         hand.  See `ToolStore.injectable`.
         """
-        return await off_loop((await self.store()).injectable, list(sources))
+        return await off_loop(
+            (await self.store()).injectable,
+            list(sources),
+            self._visible_harness_tools(),
+        )
 
     async def autoload(self) -> frozenset[str]:
         """The names the model may not unload: this home's `tool_schema.tool_load.autoload`.
@@ -893,7 +914,11 @@ class Catalogue:
         which tools are protected is a fact about the names the model calls, not
         about which server happens to offer them.
         """
-        found = await off_loop((await self.store()).evict, list(sources))
+        found = await off_loop(
+            (await self.store()).evict,
+            list(sources),
+            self._visible_harness_tools(),
+        )
         return [str(name) for name in found]
 
     async def route(self, name: str) -> dict[str, Any] | None:

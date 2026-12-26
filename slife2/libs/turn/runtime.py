@@ -51,7 +51,7 @@ from slife2.libs.host.config import (
     Config,
     for_the_call,
 )
-from slife2.libs.live_context.contract import MessagesPolicy
+from slife2.libs.live_context.contract import MessagesPolicy, tool_for
 from slife2.libs.live_context.kinds.dual_granularity import compact, decisions
 from slife2.libs.model.base import LLMBackend
 from slife2.libs.plugin.audience import (
@@ -71,10 +71,6 @@ from slife2.libs.turn.messages import Message, ToolCall
 from slife2.libs.turn.policy import ToolResultPolicy
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
-    CONTEXT_COMPACT,
-    CONTEXT_COMPACT_HELPER,
-    CONTEXT_REBUILD,
-    CONTEXT_REBUILD_HELPER,
     ApprovalRequest,
     ApprovalVerdict,
     ToolRegistry,
@@ -846,8 +842,9 @@ class TurnRuntime:
         *,
         context_tokens: int = 0,
         prompt_window: int = 0,
+        policy: MessagesPolicy | None = None,
     ) -> HelperReply:
-        """Ask `__context_rebuild_helper` for `_context_rebuild`'s raw arguments.
+        """Ask the policy's `select` helper for its tool's raw arguments.
 
         **The argument-assembly half of the automatic rebuild.**  The agent
         server's boundary calls this, then calls `_context_rebuild` with what
@@ -864,8 +861,12 @@ class TurnRuntime:
         trajectories); the pairs every turn leaves in the conversation are
         untouched here and in the record.
         """
+        select = tool_for(
+            policy if policy is not None else self.current().messages_policy,
+            "select",
+        )
         return await self._helper_reply(
-            CONTEXT_REBUILD_HELPER,
+            select.helper,
             _helper_fields(
                 identity,
                 [_context_message(message) for message in messages],
@@ -883,8 +884,9 @@ class TurnRuntime:
         *,
         context_tokens: int = 0,
         prompt_window: int = 0,
+        policy: MessagesPolicy | None = None,
     ) -> HelperArguments:
-        """The first boundary's `_context_rebuild` arguments — asked once.
+        """The first boundary's `select` tool arguments — asked once.
 
         **The helper assembles the arguments; the tool checks them.**  What the
         model returned is mapped to the tool's own argument names and passed on
@@ -907,6 +909,7 @@ class TurnRuntime:
             model,
             context_tokens=context_tokens,
             prompt_window=prompt_window,
+            policy=policy,
         )
         return _assembled(
             reply,
@@ -1055,8 +1058,9 @@ class TurnRuntime:
         model: str,
         prompt_window: int,
         context_tokens: int = 0,
+        policy: MessagesPolicy | None = None,
     ) -> HelperReply:
-        """Ask `__context_compact_helper` for `_context_compact`'s raw arguments.
+        """Ask the policy's `trim` helper for its tool's raw arguments.
 
         **The argument-assembly half of the automatic compaction.**  The model
         reaches compaction through `_context_compact`, and the harness asks here
@@ -1076,8 +1080,12 @@ class TurnRuntime:
         decision pairs from the selector's one-shot input; the view the tool
         itself applies a selection to is untouched.
         """
+        trim = tool_for(
+            policy if policy is not None else self.current().messages_policy,
+            "trim",
+        )
         return await self._helper_reply(
-            CONTEXT_COMPACT_HELPER,
+            trim.helper,
             _helper_fields(
                 identity,
                 [message.to_wire() for message in messages],
@@ -1097,8 +1105,9 @@ class TurnRuntime:
         *,
         context_tokens: int = 0,
         prompt_window: int = 0,
+        policy: MessagesPolicy | None = None,
     ) -> HelperArguments:
-        """The automatic `_context_compact` arguments — asked once.
+        """The automatic `trim` tool arguments — asked once.
 
         **The helper assembles the arguments; the tool checks them**, for
         `rebuild_arguments`' reason: what the model returned is passed on as it
@@ -1118,6 +1127,7 @@ class TurnRuntime:
             model,
             prompt_window,
             context_tokens=context_tokens,
+            policy=policy,
         )
         return _assembled(
             reply,
@@ -1245,7 +1255,8 @@ class TurnRuntime:
         if view.rebuilt or live is None:
             return None
         view.rebuilt = True
-        if not live.declares(CONTEXT_REBUILD):
+        select = tool_for(view.policy, "select")
+        if not live.declares(select.name):
             return None
         selection = await self.rebuild_arguments(
             identity,
@@ -1253,9 +1264,10 @@ class TurnRuntime:
             model,
             context_tokens=context_tokens,
             prompt_window=prompt_window,
+            policy=view.policy,
         )
         return AutoCall(
-            CONTEXT_REBUILD, arguments=selection.arguments, failure=selection.failure
+            select.name, arguments=selection.arguments, failure=selection.failure
         )
 
     async def compact_call(
@@ -1276,6 +1288,7 @@ class TurnRuntime:
         from a build that predates it from paying a decision call at every
         boundary.
         """
+        trim = tool_for(view.policy, "trim")
         asked = (
             view.policy.compact_due(
                 view.messages,
@@ -1285,7 +1298,7 @@ class TurnRuntime:
                 compact_at=view.policy.settings.compact_at,
                 held=view.compact_hold,
             )
-            if live is not None and live.declares(CONTEXT_COMPACT)
+            if live is not None and live.declares(trim.name)
             else None
         )
         if asked is None:
@@ -1298,6 +1311,7 @@ class TurnRuntime:
             model,
             context_tokens=context_tokens,
             prompt_window=prompt_window,
+            policy=view.policy,
         )
         if selection.failure:
             # **A failed assembly is a decision about the whole view**, like a
@@ -1305,7 +1319,7 @@ class TurnRuntime:
             # later boundary would pay the same failing model call again.
             view.compact_hold = True
         return AutoCall(
-            CONTEXT_COMPACT, arguments=selection.arguments, failure=selection.failure
+            trim.name, arguments=selection.arguments, failure=selection.failure
         )
 
     async def apply_compaction(

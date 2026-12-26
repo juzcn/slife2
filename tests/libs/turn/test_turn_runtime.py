@@ -24,6 +24,10 @@ from slife2.libs.host.config import (
 from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
 from slife2.libs.live_context.kinds.dual_granularity.compact import report
 from slife2.libs.live_context.kinds.dual_granularity.compact import view as compact_view
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
+    CONTEXT_COMPACT_HELPER,
+    CONTEXT_REBUILD_HELPER,
+)
 from slife2.libs.plugin.protocol import UnreadableAnswer, unreadable
 from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.messages import Message, ToolCall, Usage
@@ -34,11 +38,7 @@ from slife2.libs.turn.runtime import (
     measured_tokens,
 )
 from slife2.libs.turn.tokens import estimate_turn_tokens
-from slife2.libs.turn.tools import (
-    CONTEXT_COMPACT_HELPER,
-    CONTEXT_REBUILD_HELPER,
-    ToolRegistry,
-)
+from slife2.libs.turn.tools import ToolRegistry
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 

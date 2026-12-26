@@ -65,6 +65,7 @@ from slife2.libs.host.config import (
 )
 from slife2.libs.host.paths import agents_dir, subagent_dirs, subagent_file
 from slife2.libs.live_context.kinds.dual_granularity.decisions import RECALL_REPLY
+from slife2.libs.live_context.kinds.dual_granularity.tools import CONTEXT_REBUILD
 from slife2.libs.model.base import Chunk, Stream
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
@@ -98,7 +99,7 @@ from slife2.libs.turn.events import (
 )
 from slife2.libs.turn.loop import DENIED
 from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife2.libs.turn.tools import CHECK_NEW_INPUT, CONTEXT_REBUILD, INTERRUPTED
+from slife2.libs.turn.tools import CHECK_NEW_INPUT, INTERRUPTED
 from slife2.libs.turn.watch import (
     Closed,
     Snapshot,

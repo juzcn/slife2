@@ -345,24 +345,25 @@ def test_context_compact_is_held_together_across_the_same_boundaries() -> None:
     it.  A rename or a missing gate is a 400 one turn later, with nothing naming
     the tool.
     """
-    from slife2.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
-    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
-    from slife2.plugins.agent.server import CONTEXT_COMPACT
+    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife2.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
+    from slife2.libs.turn.policy import required_autoload
 
     assert CONTEXT_COMPACT == "_context_compact"
-    assert CONTEXT_COMPACT in REQUIRED_AUTOLOAD
-    assert CONTEXT_COMPACT in MODEL_VISIBLE_HARNESS_TOOLS
+    assert CONTEXT_COMPACT in required_autoload(DUAL_GRANULARITY)
+    assert CONTEXT_COMPACT in DUAL_GRANULARITY.model_visible_tools()
 
 
 def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     """The status read is the only way the model sees how close it is to the
     automatic pass.  A load step between the question and the answer is the turn
     model not asking, so the reader starts in the list."""
-    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
+    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife2.libs.turn.policy import required_autoload
     from slife2.plugins.agent.server import CONTEXT_USAGE
 
     assert CONTEXT_USAGE == "context_usage"
-    assert CONTEXT_USAGE in REQUIRED_AUTOLOAD
+    assert CONTEXT_USAGE in required_autoload(DUAL_GRANULARITY)
 
 
 # --- providers and models ----------------------------------------------------

@@ -24,19 +24,19 @@ from slife2.libs.live_context.kinds.dual_granularity.decisions import (
     rebuild_report,
     without_decision_pairs,
 )
-from slife2.libs.turn.context import (
-    turn_failed_error,
-    turn_failed_note,
-    turn_interrupted_note,
-    turn_interrupted_reason,
-)
-from slife2.libs.turn.tools import (
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_COMPACT_TEXT,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_TEXT,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
+)
+from slife2.libs.turn.context import (
+    turn_failed_error,
+    turn_failed_note,
+    turn_interrupted_note,
+    turn_interrupted_reason,
 )
 
 pytestmark = pytest.mark.unit

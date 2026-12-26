@@ -13,8 +13,9 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from slife2.libs.live_context.contract import MessagesSettings
+from slife2.libs.live_context.contract import HarnessTool, MessagesSettings
 from slife2.libs.live_context.kinds.dual_granularity import compact, decisions
+from slife2.libs.live_context.kinds.dual_granularity import tools as dual_tools
 from slife2.libs.turn.context import messages_from_turns
 from slife2.libs.turn.messages import Message
 from slife2.libs.turn.tokens import estimate_turn_tokens
@@ -47,6 +48,38 @@ class DualGranularityPolicy:
     @property
     def kind(self) -> str:
         return "dual_granularity"
+
+    def tools(self) -> tuple[HarnessTool, ...]:
+        return (
+            HarnessTool(
+                role="select",
+                name=dual_tools.CONTEXT_REBUILD,
+                description=dual_tools.CONTEXT_REBUILD_TEXT,
+                schema=decisions.RECALL_REPLY,
+                helper=dual_tools.CONTEXT_REBUILD_HELPER,
+            ),
+            HarnessTool(
+                role="trim",
+                name=dual_tools.CONTEXT_COMPACT,
+                description=dual_tools.CONTEXT_COMPACT_TEXT,
+                schema=self.compact_schema(),
+                helper=dual_tools.CONTEXT_COMPACT_HELPER,
+            ),
+            HarnessTool(
+                role="usage",
+                name=dual_tools.CONTEXT_USAGE,
+                description=dual_tools.CONTEXT_USAGE_TEXT,
+                schema=dual_tools.EMPTY_SCHEMA,
+            ),
+        )
+
+    def required_tools(self) -> tuple[str, ...]:
+        return tuple(tool.name for tool in self.tools())
+
+    def model_visible_tools(self) -> tuple[str, ...]:
+        return tuple(
+            tool.name for tool in self.tools() if tool.name.startswith("_")
+        )
 
     def turn_cost(self, messages: Sequence[Mapping[str, Any]]) -> int:
         return estimate_turn_tokens(messages)

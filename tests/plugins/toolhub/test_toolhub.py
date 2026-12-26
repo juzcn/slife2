@@ -3308,7 +3308,9 @@ async def test_a_catalogue_answer_without_tools_fails_the_list(
     refuses to list anything, so the list fails and names what came back
     (SDD Appendix C, "a value that cannot be read is not a value that is absent").
     """
-    monkeypatch.setattr(ToolStore, "injectable", lambda self, sources: {"rows": []})
+    monkeypatch.setattr(
+        ToolStore, "injectable", lambda self, sources, visible=(): {"rows": []}
+    )
 
     async with Client(hub_for()) as hub:
         # **The plugins are waited for, because this test is about the
@@ -3343,7 +3345,9 @@ async def test_a_damaged_schema_fails_the_list_rather_than_reading_as_no_argumen
         "status": "enabled",
         "load_status": "loaded",
     }
-    monkeypatch.setattr(ToolStore, "injectable", lambda self, sources: {"tools": [row]})
+    monkeypatch.setattr(
+        ToolStore, "injectable", lambda self, sources, visible=(): {"tools": [row]}
+    )
 
     async with Client(hub_for()) as hub:
         with pytest.raises(ToolError, match="cannot read"):

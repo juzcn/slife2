@@ -25,6 +25,10 @@ from slife2.libs.host.config import (
 )
 from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
 from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_REBUILD,
+)
 from slife2.libs.model.base import StreamChatResult
 from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.events import (
@@ -34,7 +38,7 @@ from slife2.libs.turn.events import (
     decode,
 )
 from slife2.libs.turn.messages import ToolCall, Usage
-from slife2.libs.turn.tools import CONTEXT_COMPACT, CONTEXT_REBUILD, CONTEXT_USAGE
+from slife2.libs.turn.tools import CONTEXT_USAGE
 from slife2.plugins.agent.server import build_server
 from slife2.plugins.context.server import build_server as build_context
 from slife2.plugins.toolhub.server import build_server as build_hub

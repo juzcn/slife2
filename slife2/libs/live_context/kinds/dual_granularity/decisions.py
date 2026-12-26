@@ -51,13 +51,13 @@ from pathlib import Path
 from typing import Any
 
 from slife2.helpers.timeutil import BOUND_GRAMMAR, can_place
-from slife2.libs.turn.context import normalise_ids, normalise_mids
-from slife2.libs.turn.prompt import render_instruction
-from slife2.libs.turn.tools import (
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_REBUILD,
     RECALL_SCREEN,
 )
+from slife2.libs.turn.context import normalise_ids, normalise_mids
+from slife2.libs.turn.prompt import render_instruction
 
 #: The directory holding this kind's forced-call instructions.
 TEMPLATES = Path(__file__).parent / "templates"

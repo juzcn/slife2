@@ -33,15 +33,7 @@ from slife2.libs.live_context.kinds.dual_granularity.decisions import (
     RECALL_REPLY,
     SCREEN_REPLY,
 )
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.libs.store.db import EMBED_TEXT_VERSION, TurnStore
-from slife2.libs.store.index import MAX_PAGE
-from slife2.libs.turn.context import (
-    turn_footnote,
-    turn_note,
-)
-from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife2.libs.turn.tools import (
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_COMPACT_HELPER,
     CONTEXT_COMPACT_TEXT,
@@ -51,6 +43,14 @@ from slife2.libs.turn.tools import (
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
 )
+from slife2.libs.plugin.audience import conversation_meta
+from slife2.libs.store.db import EMBED_TEXT_VERSION, TurnStore
+from slife2.libs.store.index import MAX_PAGE
+from slife2.libs.turn.context import (
+    turn_footnote,
+    turn_note,
+)
+from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
 from slife2.plugins.context.server import _ask_model, _ask_screen, build_server
 from tests.fakes import StubEmbedder, config_file
 

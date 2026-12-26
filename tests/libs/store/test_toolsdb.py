@@ -913,6 +913,36 @@ def test_a_harness_tool_is_injected_only_by_name(tmp_path) -> None:
     assert injected == ["_check_new_input", "func_tool_unload", "tool_search"]
 
 
+def test_a_policy_tool_is_injected_only_for_the_kind_that_names_it(tmp_path) -> None:
+    """**The kind owns its harness pair, so only its policy opens the gate.**
+
+    `_context_rebuild` and `_context_compact` are written as tool pairs by the
+    `dual_granularity` kind; a different kind names its own tools.  The fixed
+    base (`_check_new_input`) stays visible to every kind, and the selected
+    policy's `model_visible_tools()` is passed in as `visible` — without it the
+    kind's own pair stays out of the model's list, which is the bug this gate
+    exists to prevent.
+    """
+    store = store_at(tmp_path, autoload=("_check_new_input",))
+    merge(
+        store,
+        "agent",
+        "plugin",
+        [tool("_check_new_input"), tool("_context_rebuild"), tool("_other_kind")],
+    )
+    store.set_load("_context_rebuild", LOADED)
+    store.set_load("_other_kind", LOADED)
+
+    plain = [row["name"] for row in store.injectable(["agent"])["tools"]]
+    assert plain == ["_check_new_input"]
+
+    visible = ("_context_rebuild",)
+    injected = [
+        row["name"] for row in store.injectable(["agent"], visible)["tools"]
+    ]
+    assert injected == ["_check_new_input", "_context_rebuild"]
+
+
 def test_a_document_row_is_findable_and_never_injected(tmp_path) -> None:
     """A skill and a `cli:` entry are rows, and they are not tools.
 

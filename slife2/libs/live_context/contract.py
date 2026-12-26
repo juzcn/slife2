@@ -25,6 +25,36 @@ from slife2.libs.turn.messages import Message
 
 
 @dataclass(frozen=True)
+class HarnessTool:
+    """One harness tool a `messages.live_context` kind owns.
+
+    `role` is what the harness does with the call — `"select"` (the durable
+    selection at a turn boundary), `"trim"` (the transient selection over the
+    live view) or `"usage"` (the read of the last measured call) — and is the
+    stable handle the hosts dispatch on.  `name`, `description` and `schema`
+    are the model's.  `helper` is the agent-invisible endpoint that assembles a
+    parameterized call's arguments before the harness writes the pair; it is
+    empty for a parameterless trigger tool whose decision is asked inside its
+    own body.  `model_callable` false keeps the tool out of the model's list.
+    """
+
+    role: str
+    name: str
+    description: str
+    schema: Mapping[str, Any]
+    helper: str = ""
+    model_callable: bool = True
+
+
+def tool_for(policy: MessagesPolicy, role: str) -> HarnessTool:
+    """The policy's tool for *role*; a missing one is a kind that broke the contract."""
+    for tool in policy.tools():
+        if tool.role == role:
+            return tool
+    raise KeyError(f"the {policy.kind!r} policy defines no {role!r} tool")
+
+
+@dataclass(frozen=True)
 class MessagesSettings:
     """The parameters one `messages.live_context` policy definition carries.
 
@@ -109,6 +139,18 @@ class MessagesPolicy(Protocol):
     @property
     def settings(self) -> MessagesSettings:
         """The definition's parameters."""
+        ...
+
+    def tools(self) -> tuple[HarnessTool, ...]:
+        """The harness tools this kind owns, by role (`select`, `trim`, `usage`)."""
+        ...
+
+    def required_tools(self) -> tuple[str, ...]:
+        """The tool names a configuration's `tool_schema.tool_load.autoload` must hold."""
+        ...
+
+    def model_visible_tools(self) -> tuple[str, ...]:
+        """The `_`-prefixed harness tool names the catalogue must let into the model's list."""
         ...
 
     def turn_cost(self, messages: Sequence[Mapping[str, Any]]) -> int:

@@ -16,7 +16,7 @@ from slife2.libs.turn.policy import (
     DEFAULT_TOOL_LOAD,
     DEFAULT_TOOL_RESULT_BYTES,
     MIN_TOOL_RESULT_BYTES,
-    REQUIRED_AUTOLOAD,
+    required_autoload,
 )
 from tests.fakes import A_HOME_CONFIG
 
@@ -100,7 +100,9 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     assert loaded.tool_load_policy().name == "default"
     assert loaded.tool_load_policy().kind == "autoload_unload"
     assert loaded.tool_load_policy().settings.threshold == 50
-    assert loaded.tool_load_policy().settings.autoload == REQUIRED_AUTOLOAD
+    assert loaded.tool_load_policy().settings.autoload == required_autoload(
+        loaded.messages_policy()
+    )
     assert loaded.tool_result_policy().name == "head"
     assert loaded.tool_result_policy().kind == "keep_head_dump"
     assert loaded.tool_result_policy().settings.bytes == 4096
@@ -125,7 +127,9 @@ def test_the_defaults_are_one_policy_per_surface(tmp_path: Path) -> None:
     path = _write(tmp_path, MINIMAL)
     loaded = load_context_config(path)
     assert loaded.tool_load_policy().settings.threshold == DEFAULT_TOOL_LOAD
-    assert loaded.tool_load_policy().settings.autoload == REQUIRED_AUTOLOAD
+    assert loaded.tool_load_policy().settings.autoload == required_autoload(
+        loaded.messages_policy()
+    )
     assert loaded.tool_result_policy().settings.bytes == DEFAULT_TOOL_RESULT_BYTES
     assert loaded.messages_policy().name == "dual_granularity"
     assert loaded.trace.enabled is False
@@ -246,9 +250,10 @@ def test_the_load_policy_defaults_to_the_required_names(tmp_path: Path) -> None:
     does not declare.
     """
     loaded = load_context_config(_write(tmp_path, MINIMAL))
-    assert loaded.tool_load_policy().settings.autoload == REQUIRED_AUTOLOAD
+    required = required_autoload(loaded.messages_policy())
+    assert loaded.tool_load_policy().settings.autoload == required
 
-    mine = (*REQUIRED_AUTOLOAD, "turn_read", "serper__search")
+    mine = (*required, "turn_read", "serper__search")
     listed = "".join(f"        - {name}\n" for name in mine)
     loaded = load_context_config(
         _write(
