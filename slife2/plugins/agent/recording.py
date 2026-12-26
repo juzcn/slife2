@@ -435,7 +435,11 @@ class Recorder:
         and a rebuilt one address every message identically — without this the
         newest turns were the only ones a compaction could not reach.
         """
-        loop.turn_ids.append(turn_id)
+        from slife2.libs.live_context.registry import kind_runtime
+
+        kind_runtime(loop.policy).on_turn_saved(
+            loop.live_state, turn_id, outcome.messages
+        )
         annotate_turn(outcome, item, turn_id)
         for index, message in enumerate(outcome.messages):
             message.mid = loop.policy.turn_message_id(turn_id, index)

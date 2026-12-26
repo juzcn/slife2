@@ -10,18 +10,21 @@ selects it.
 
 from __future__ import annotations
 
-from slife2.libs.live_context.contract import MessagesPolicy
+from slife2.libs.live_context.contract import MessagesPolicy, MessagesRuntime
 from slife2.libs.live_context.registry import (
     SHIPPED_MESSAGES_KIND,
     build_messages_policy,
+    kind_runtime,
     messages_policy_kinds,
     shipped_messages_policy,
 )
 
 __all__ = [
     "MessagesPolicy",
+    "MessagesRuntime",
     "SHIPPED_MESSAGES_KIND",
     "build_messages_policy",
+    "kind_runtime",
     "messages_policy_kinds",
     "shipped_messages_policy",
 ]

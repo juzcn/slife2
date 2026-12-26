@@ -68,8 +68,7 @@ from slife2.libs.host.context_config import (
     ContextConfigError,
     load_context_config,
 )
-from slife2.libs.live_context.contract import MessagesPolicy
-from slife2.libs.live_context.kinds.dual_granularity import decisions
+from slife2.libs.live_context.contract import MessagesPolicy, gate_ranked, union_turns
 from slife2.libs.store.db import TurnStore
 from slife2.libs.store.index import MAX_PAGE
 from slife2.libs.turn.tokens import (
@@ -222,7 +221,7 @@ def _replayed_order(recall: Mapping[str, Any], policy: MessagesPolicy) -> list[i
         for pair in recall.get("ranked") or []
     ]
     gated = [
-        turn_id for turn_id, _ in decisions.gate(ranked, policy.settings.min_similarity)
+        turn_id for turn_id, _ in gate_ranked(ranked, policy.settings.min_similarity)
     ]
     reranked = [(int(pair[0]), float(pair[1])) for pair in recall.get("reranked") or []]
     if not reranked:
@@ -311,7 +310,7 @@ def replay_event(
             if name in recorded_settings and recorded_settings[name] != own.get(name)
         )
 
-    target = decisions.union(base, kept)
+    target = union_turns(base, kept)
     rows = [by_id[turn_id].to_wire() for turn_id in target if turn_id in by_id]
     if len(rows) != len(target):
         raise ValueError(

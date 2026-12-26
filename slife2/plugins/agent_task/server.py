@@ -118,8 +118,14 @@ from slife2.libs.host.config import (
 from slife2.libs.host.paths import home_key, subagent_file
 from slife2.libs.host.runtime import post_of
 from slife2.libs.host.subagents import subagent_spec
-from slife2.libs.live_context.contract import MessagesPolicy, tool_for
-from slife2.libs.live_context.kinds.dual_granularity import compact
+from slife2.libs.live_context.contract import (
+    AgentContext,
+    MessagesPolicy,
+    ToolRefusal,
+    measured_tokens,
+    tool_for,
+)
+from slife2.libs.live_context.registry import kind_runtime
 from slife2.libs.model.base import LLMBackend
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
@@ -158,10 +164,8 @@ from slife2.libs.turn.context import (
     with_lead,
 )
 from slife2.libs.turn.events import (
-    ContextRebuilt,
     TurnEvent,
     TurnObserver,
-    ViewCompacted,
 )
 from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall
@@ -169,7 +173,6 @@ from slife2.libs.turn.prompt import opening_messages, render_instruction
 from slife2.libs.turn.runtime import (
     ModelRef,
     TurnRuntime,
-    measured_tokens,
 )
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
@@ -429,23 +432,11 @@ class TaskTurn:
     #: media part is gated on these the same way `attach_image` is.
     accepts_documents: bool = False
     accepts_audio: bool = False
-    #: The turns `messages` is made of: the restored live-context list.  A
-    #: private `_context_rebuild` replaces them and carries the turn running
-    #: (from its opening user message on) verbatim.
-    turn_ids: list[int] = field(default_factory=list)
-    #: Whether this task's one automatic `_context_rebuild` has been tried —
-    #: set before the call, because a failed hub hop never reaches the body.
-    rebuilt: bool = False
-    #: The live ids this task's own compaction has hidden from its later model
-    #: calls.  The same turn-scoped projection the agent server keeps: the list
-    #: `run_turn` advances is the task's whole exchange, and only the view the
-    #: model is sent shrinks; the selected policy renders that view
-    #: (`slife2.libs.turn.compact`).
-    hidden: set[str] = field(default_factory=set)
-    #: Whether the automatic pass has stopped asking: a selector that kept
-    #: everything or failed has made a decision about the whole context.  A
-    #: later successful call — the model's own — resumes the pass.
-    compact_hold: bool = False
+    #: The selected kind's live state for this task's clone — the restored
+    #: selection and the turn-scoped working fields (the hidden set, the
+    #: compaction hold, the rebuild flag, the opening).  Runtime-owned and
+    #: opaque here, like the agent server's `Loop.live_state`.
+    state: Any = None
     #: The figure the last saved turn measured, read back with the list.  The
     #: task's own rebuild runs before its first call, so this is the context
     #: usage the decision is shown until one of the task's own calls completes.
@@ -688,6 +679,30 @@ def build_server(
             if name in declared
         }
 
+    def task_context(task: AgentTask, turn: TaskTurn) -> AgentContext:
+        """What the selected kind's agent-side runtime is handed for this task's turn.
+
+        **The task's own state and list, and `publish=False`.**  A task records
+        nothing, so its rebuild must not move the conversation it stands in for;
+        the runtime receives the clone's live state, its messages and the turn
+        runtime's RPC seam, and reports as a task (`recorded=False`).
+        """
+        return AgentContext(
+            identity=task.identity,
+            policy=turn.policy,
+            state=turn.state,
+            messages=turn.messages,
+            model=turn.model,
+            prompt_window=turn.prompt_window,
+            context_tokens=measured_tokens(turn.live, turn.context_tokens),
+            live=turn.live,
+            transport=runtime,
+            logger=logger,
+            subject=f"agent task {task.name}",
+            publish=False,
+            recorded=False,
+        )
+
     def live_bodies(task: AgentTask, turn: TaskTurn) -> dict[str, ToolFunc]:
         """The bodies behind `LIVE_CONVERSATION_TOOLS`, for **this task's own
         turn**.
@@ -776,8 +791,18 @@ def build_server(
                 "refused": refusals,
             }
 
+        async def context_body(tool_name: str, arguments: dict[str, Any]) -> str:
+            """Apply one kind-owned harness tool to this task's own clone."""
+            kind = kind_runtime(turn.policy)
+            try:
+                return await kind.apply_tool(
+                    task_context(task, turn), tool_name, arguments
+                )
+            except ToolRefusal as exc:
+                raise ToolFailed(str(exc)) from None
+
         async def context_compact(arguments: dict[str, Any]) -> str:
-            """Drop what this task no longer needs from its own model context.
+            """Apply the selected kind's transient trim tool to this task's clone.
 
             **The task's own list and the task's own state.**  The agent
             server's version resolves a loop by the conversation id, which is
@@ -787,30 +812,10 @@ def build_server(
             compaction here is a projection of `turn.messages` and touches no
             record at all.
             """
-            try:
-                result = await runtime.apply_compaction(
-                    task.identity,
-                    turn,
-                    turn.model,
-                    selection=arguments.get("compact"),
-                    context_tokens=measured_tokens(turn.live, turn.context_tokens),
-                    prompt_window=turn.prompt_window,
-                )
-            except compact.Refusal as exc:
-                raise ToolFailed(str(exc)) from None
-            if result.dropped and turn.live is not None:
-                turn.live.view_changed(ViewCompacted(tuple(sorted(turn.hidden))))
-            logger.info(
-                "agent task %s: context_compact seen=%d dropped=%d held=%d "
-                "decision=%s hold=%s",
-                task.name,
-                result.seen,
-                result.dropped,
-                len(result.held),
-                result.decision or "ok",
-                turn.compact_hold,
+            return await context_body(
+                tool_for(turn.policy, "trim").name,
+                {"compact": arguments.get("compact")},
             )
-            return compact.report(result, recorded=False)
 
         async def context_usage(_arguments: dict[str, Any]) -> str:
             """The task's own last measured call, never the maker's conversation.
@@ -820,58 +825,21 @@ def build_server(
             estimate; the agent server's body would read the maker's loop, the
             other live turn on the same conversation id.
             """
-            last = turn.live.last_usage.total_tokens if turn.live is not None else 0
-            return compact.usage_report(
-                last,
-                turn.prompt_window,
-                compact_at=turn.policy.settings.compact_at,
-            )
+            return await context_body(tool_for(turn.policy, "usage").name, {})
 
         async def context_rebuild(arguments: dict[str, Any]) -> str:
-            """Rebuild this task's own clone of the conversation's history.
+            """Apply the selected kind's durable selection tool to this task's clone.
 
             **The task's clone, and `publish=False`.**  The task records
             nothing, so its context decision must not move the conversation it
-            stands in for; the restored list is the snapshot and the rebuild
+            stands in for; the restored state is the snapshot and the rebuild
             replaces its historical prefix only.  The turn running is carried
-            verbatim, exactly as on the agent server, and the decision is made
-            from the live context — the task's own opening is in it.
+            verbatim, exactly as on the agent server.
             """
-            had_hidden = bool(turn.hidden)
-            try:
-                applied = await runtime.apply_rebuild(
-                    task.identity,
-                    turn,
-                    turn.model,
-                    publish=False,
-                    # The last LLM call: this task's own completed call when one
-                    # returned, otherwise the restored turn's last call.
-                    context_tokens=measured_tokens(turn.live, turn.context_tokens),
-                    prompt_window=turn.prompt_window,
-                    keep=arguments.get("keep"),
-                    recall=arguments.get("recall"),
-                )
-            except ValueError as exc:
-                raise ToolFailed(str(exc)) from None
-            if applied is None:
-                return "This task has no opening message; nothing to rebuild."
-            rebuilt = applied.rebuilt
-            if (rebuilt.changed or had_hidden) and turn.live is not None:
-                turn.live.view_changed(ContextRebuilt(tuple(turn.turn_ids)))
-            logger.info(
-                "agent task %s: context_rebuild changed=%s kept=%d in_hand=%d "
-                "outside=%d recalled=%d rerank=%s screen=%s decision=%s",
-                task.name,
-                rebuilt.changed,
-                rebuilt.kept,
-                rebuilt.in_hand,
-                rebuilt.outside,
-                rebuilt.recalled,
-                rebuilt.rerank or "-",
-                rebuilt.screen or "-",
-                rebuilt.decision or "-",
+            return await context_body(
+                tool_for(turn.policy, "select").name,
+                {"keep": arguments.get("keep"), "recall": arguments.get("recall")},
             )
-            return applied.text
 
         return {
             CHECK_NEW_INPUT: nothing_waiting,
@@ -966,7 +934,9 @@ def build_server(
         # records nothing, and a turn that leaves no record must not change what
         # the conversation comes back to.  No lock is needed: a read and a
         # private decision have no write to interleave.
-        restored = await runtime.restore(task.identity, head)
+        restored = await runtime.restore(
+            task.identity, head, policy=current.messages_policy
+        )
 
         # **The live half of the turn**, made before the loop because the list a
         # tool mutates is the one the rebuild decides on.  The registry closes
@@ -980,7 +950,7 @@ def build_server(
             accepts_audio=settings.accepts_audio,
             prompt_window=settings.prompt_window,
             policy=current.messages_policy,
-            turn_ids=restored.turn_ids,
+            state=restored.state,
             context_tokens=restored.context_tokens,
         )
 
@@ -1032,6 +1002,7 @@ def build_server(
                 model=turn.model,
             )
 
+        kind = kind_runtime(turn.policy)
         loop = await runtime.make_loop(
             task.identity,
             model,
@@ -1070,8 +1041,8 @@ def build_server(
             # from `turn.hidden`; the list `run_turn` advances is the task's
             # whole exchange, and the answer the task hands back is its own.
             # The task's policy snapshot renders the view.
-            present=lambda messages: turn.policy.compact_view(messages, turn.hidden),
-            live_id=turn.policy.live_id,
+            present=lambda messages: kind.present(messages, turn.state),
+            live_id=kind.live_id,
             background=False,
         )
         # **The loop, for the one tool that reads its bill.**  The registry was
@@ -1091,26 +1062,12 @@ def build_server(
             (`policy.compact_due`, `TurnRuntime.compact_arguments`): a task is
             one turn, so the same rule has to keep it alive.
             """
-            if call := await runtime.rebuild_call(
-                task.identity,
-                turn,
-                turn.live,
-                turn.model,
-                context_tokens=measured_tokens(turn.live, turn.context_tokens),
-                prompt_window=turn.prompt_window,
-            ):
+            if call := await kind.boundary_call(task_context(task, turn)):
                 return call
             # **A task is one turn and records nothing**, so a turn that
             # overflows has no next turn to recover on: the same threshold rule
             # as the agent server's is the bound that keeps it alive.
-            return await runtime.compact_call(
-                task.identity,
-                turn,
-                turn.live,
-                turn.model,
-                context_tokens=measured_tokens(turn.live, turn.context_tokens),
-                prompt_window=turn.prompt_window,
-            )
+            return await kind.trim_call(task_context(task, turn))
 
         # **The task's prompt marker, and no strip after it.**  A task's messages
         # are not recorded — the answer is what the conversation gains — so

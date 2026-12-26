@@ -4,25 +4,22 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastmcp import Client
-from fastmcp.exceptions import ToolError
 
 from slife2.lab.trace import read_events, trace_file
 from slife2.libs.host.config import default_config
-from slife2.libs.host.context_config import TraceSettings
+from slife2.libs.host.context_config import ContextConfigError, TraceSettings
 from slife2.libs.live_context.kinds.dual_granularity import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
     DualGranularitySettings,
 )
-from slife2.libs.turn.messages import Message
-from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.plugins.context.server import build_server
 from tests.fakes import StubEmbedder
 
@@ -95,18 +92,15 @@ class RerankingEmbedder(StubEmbedder):
 
 
 @dataclass(frozen=True)
-class NoRecallPolicy:
-    """A plain policy object: renders whole turns but never buys a recall."""
+class NoRecallPolicy(DualGranularityPolicy):
+    """A policy subclass: renders whole turns but never buys a recall.
+
+    The kind is still `dual_granularity` — a policy definition's kind is a
+    registered implementation, and a plain object cannot name an unknown one —
+    so the kind's runtime drives the pipeline with this object's arithmetic.
+    """
 
     name: str = "no_recall"
-    settings: DualGranularitySettings = field(default_factory=DualGranularitySettings)
-
-    @property
-    def kind(self) -> str:
-        return "no_recall"
-
-    def turn_cost(self, messages: Sequence[Mapping[str, Any]]) -> int:
-        return estimate_turn_tokens(messages)
 
     def recall_budget(
         self, *, prompt_window: int, base_cost: int, ceiling: float
@@ -122,76 +116,6 @@ class NoRecallPolicy:
         question: bool,
     ) -> list[int]:
         return []
-
-    def render(
-        self,
-        rows: Sequence[Mapping[str, Any]],
-        *,
-        head: Mapping[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        return DUAL_GRANULARITY.render(rows, head=head)
-
-    def turn_message_id(self, turn_id: int, index: int) -> str:
-        return DUAL_GRANULARITY.turn_message_id(turn_id, index)
-
-    def live_id(self, messages: Sequence[Message], index: int) -> str:
-        return DUAL_GRANULARITY.live_id(messages, index)
-
-    def compact_schema(self) -> dict[str, Any]:
-        return DUAL_GRANULARITY.compact_schema()
-
-    def compact_view(
-        self,
-        messages: Sequence[Message],
-        hidden: Collection[str],
-    ) -> list[Message]:
-        return DUAL_GRANULARITY.compact_view(messages, hidden)
-
-    def compact_selectable(self, view: Sequence[Message]) -> list[str]:
-        return DUAL_GRANULARITY.compact_selectable(view)
-
-    def compact_due(
-        self,
-        messages: Sequence[Message],
-        hidden: Collection[str],
-        *,
-        last_tokens: int,
-        prompt_window: int,
-        compact_at: float,
-        held: bool,
-    ) -> tuple[list[Message], list[str]] | None:
-        return DUAL_GRANULARITY.compact_due(
-            messages,
-            hidden,
-            last_tokens=last_tokens,
-            prompt_window=prompt_window,
-            compact_at=compact_at,
-            held=held,
-        )
-
-    def compact_unknown(
-        self,
-        selectable: Collection[str],
-        ids: Collection[str],
-        hidden: Collection[str] = (),
-    ) -> list[str]:
-        return DUAL_GRANULARITY.compact_unknown(selectable, ids, hidden)
-
-    def compact_apply(
-        self,
-        view: Sequence[Message],
-        hidden: Collection[str],
-        ids: Sequence[str],
-    ) -> tuple[list[str], list[list[str]]]:
-        return DUAL_GRANULARITY.compact_apply(view, hidden, ids)
-
-    def compact_usage(
-        self,
-        messages: Sequence[Message],
-        hidden: Collection[str],
-        prompt_window: int,
-    ) -> str:
-        return DUAL_GRANULARITY.compact_usage(messages, hidden, prompt_window)
 
 
 @dataclass(frozen=True)
@@ -271,6 +195,7 @@ async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list
 
 
 async def _rebuild(client: Client, **overrides: Any):
+    turn_ids = overrides.pop("turn_ids", [1])
     return await client.call_tool(
         "rebuild",
         {
@@ -280,7 +205,7 @@ async def _rebuild(client: Client, **overrides: Any):
                 {"role": "user", "content": "one"},
                 {"role": "assistant", "content": "1"},
             ],
-            "turn_ids": [1],
+            "state": {"turn_ids": turn_ids},
             **overrides,
         },
     )
@@ -427,7 +352,7 @@ async def test_a_plain_policy_object_is_run_when_selected(
     assert answer.data["headroom"] == "none"
     events = _trace_events(isolated_runtime)
     assert events[0]["policy"] == "no_recall"
-    assert events[0]["policy_kind"] == "no_recall"
+    assert events[0]["policy_kind"] == "dual_granularity"
 
 
 @pytest.mark.asyncio
@@ -446,17 +371,14 @@ async def test_restore_renders_through_the_selected_policy(
     assert restored.data["messages"][-1] == {"role": "assistant", "content": "MARK"}
 
 
-@pytest.mark.asyncio
-async def test_an_unknown_selection_fails_the_rebuild() -> None:
-    server = build_server(
-        _config(selected="nope"),
-        embedder=EMBEDDER,
-        ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
-    )
-    async with Client(server) as client:
-        await _seed(client, "jack", ("trump one", "1"))
-        with pytest.raises(ToolError, match="not a defined policy"):
-            await _rebuild(client)
+def test_an_unknown_selection_fails_the_build() -> None:
+    """The selected kind is resolved at the server build, and an unknown name is refused."""
+    with pytest.raises(ContextConfigError, match="not a defined policy"):
+        build_server(
+            _config(selected="nope"),
+            embedder=EMBEDDER,
+            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
+        )
 
 
 @pytest.mark.asyncio

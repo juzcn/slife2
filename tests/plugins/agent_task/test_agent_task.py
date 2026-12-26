@@ -1164,7 +1164,11 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
         await wait_for_handover(window, 2)
         assert len(built.backend.calls) == 2, "one model call per task"
 
-    turns = TurnStore(agent_dir(AGENT) / "turns.db").context_turns()
+    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife2.libs.live_context.registry import kind_runtime
+
+    stored = TurnStore(agent_dir(AGENT) / "turns.db").context()
+    turns = kind_runtime(DUAL_GRANULARITY).decode_state(stored.state).turn_ids  # type: ignore[union-attr, attr-defined]
     assert turns == ids, "a task does not move the conversation's live context"
 
     # Each task ran on its own decision: the first kept alpha, the second

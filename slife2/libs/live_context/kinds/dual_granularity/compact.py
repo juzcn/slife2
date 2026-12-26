@@ -71,19 +71,21 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from slife2.libs.live_context.contract import ToolRefusal
 from slife2.libs.turn.context import context_usage, with_note
 from slife2.libs.turn.messages import Message
 from slife2.libs.turn.tokens import estimate_turn_tokens
 
 
-class Refusal(Exception):
+class Refusal(ToolRefusal):
     """A `_context_compact` call that cannot be applied, in the tool's own words.
 
     **The sentence is shared; the exception type is the server's.**  The tool
     body's refusal, the unreadable selection and the parser's own refusal are
     one decision — the call is not applied — and both servers raise their own
     tool error with this text, so the wording lives here and the type does not
-    leak between plugins.
+    leak between plugins.  It is a `ToolRefusal` so a host catching the kind
+    contract refuses every kind's tool error the same way.
     """
 
 

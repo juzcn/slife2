@@ -9,6 +9,7 @@ that moved into the library.
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,22 +22,27 @@ from slife2.libs.host.config import (
     TOOLHUB_SERVER_NAME,
     default_config,
 )
+from slife2.libs.live_context.contract import (
+    AgentContext,
+    HelperArguments,
+    measured_tokens,
+)
 from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
 from slife2.libs.live_context.kinds.dual_granularity.compact import report
 from slife2.libs.live_context.kinds.dual_granularity.compact import view as compact_view
+from slife2.libs.live_context.kinds.dual_granularity.runtime import (
+    DualLiveState,
+    DualRuntime,
+)
 from slife2.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT_HELPER,
     CONTEXT_REBUILD_HELPER,
 )
+from slife2.libs.live_context.registry import kind_runtime
 from slife2.libs.plugin.protocol import UnreadableAnswer, unreadable
 from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.messages import Message, ToolCall, Usage
-from slife2.libs.turn.runtime import (
-    HelperArguments,
-    ModelRef,
-    TurnRuntime,
-    measured_tokens,
-)
+from slife2.libs.turn.runtime import ModelRef, TurnRuntime
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import ToolRegistry
 
@@ -81,6 +87,36 @@ def wired(store: Store) -> TurnRuntime:
     return TurnRuntime(default_config(), context_client=store)
 
 
+def dual() -> DualRuntime:
+    return kind_runtime(DUAL_GRANULARITY)  # type: ignore[return-value]
+
+
+def context(
+    transport: Any,
+    *,
+    messages: list[Message] | None = None,
+    state: DualLiveState | None = None,
+    model: str = REF.reference,
+    prompt_window: int = 0,
+    context_tokens: int = 0,
+    live: Any = None,
+    policy: Any = DUAL_GRANULARITY,
+) -> AgentContext:
+    """The agent context one dual runtime call is handed."""
+    return AgentContext(
+        identity=IDENTITY,
+        policy=policy,
+        state=DualLiveState() if state is None else state,
+        messages=list(messages or []),
+        model=model,
+        prompt_window=prompt_window,
+        context_tokens=context_tokens,
+        live=live,
+        transport=transport,
+        logger=logging.getLogger("tests.test_turn_runtime"),
+    )
+
+
 # ── restore ──────────────────────────────────────────────────────────────────
 
 
@@ -98,10 +134,10 @@ async def test_restore_reports_the_conversation_and_its_size() -> None:
         }
     )
 
-    restored = await wired(store).restore(IDENTITY, [head])
+    restored = await dual().restore(wired(store), IDENTITY, [head])
 
     assert [message.role for message in restored.messages] == ["system", "user"]
-    assert restored.turn_ids == [7]
+    assert restored.state.turn_ids == [7]
     assert [message.role for message in restored.messages] == ["system", "user"]
     assert restored.context_tokens == 1200
     assert store.calls == [
@@ -134,7 +170,7 @@ async def test_restore_refuses_an_answer_it_cannot_read(
     make a store from another build indistinguishable from a decision.
     """
     with pytest.raises(UnreadableAnswer, match=sentence):
-        await wired(Store(restore=answer)).restore(IDENTITY, [])
+        await dual().restore(wired(Store(restore=answer)), IDENTITY, [])
 
 
 @pytest.mark.parametrize("turn_ids", [[True], ["7"], [3.9], [None]])
@@ -152,7 +188,7 @@ async def test_restore_refuses_a_turn_id_that_is_not_one(
     """
     store = Store(restore={"messages": [], "turn_ids": turn_ids, "turns": []})
     with pytest.raises(UnreadableAnswer, match="turn-id list"):
-        await wired(store).restore(IDENTITY, [])
+        await dual().restore(wired(store), IDENTITY, [])
 
 
 @pytest.mark.parametrize(
@@ -169,7 +205,7 @@ async def test_restore_refuses_a_message_that_is_not_a_mapping(
     """
     store = Store(restore={"messages": messages, "turn_ids": [], "turns": []})
     with pytest.raises(UnreadableAnswer, match="message list"):
-        await wired(store).restore(IDENTITY, [])
+        await dual().restore(wired(store), IDENTITY, [])
 
 
 @pytest.mark.parametrize(
@@ -187,7 +223,7 @@ async def test_restore_reads_an_unmeasurable_size_as_zero(
 ) -> None:
     """A display fact is not a reason to fail a restore."""
     store = Store(restore={"messages": [], "turn_ids": [], "turns": turns})
-    assert (await wired(store).restore(IDENTITY, [])).context_tokens == 0
+    assert (await dual().restore(wired(store), IDENTITY, [])).context_tokens == 0
 
 
 @pytest.mark.parametrize(
@@ -212,7 +248,7 @@ async def test_restore_refuses_a_damaged_context(
         }
     )
     with pytest.raises(RuntimeError, match="cannot be restored") as raised:
-        await wired(store).restore(IDENTITY, [])
+        await dual().restore(wired(store), IDENTITY, [])
 
     assert str(damaged[0]) in str(raised.value)
     assert "repair the turn store" in str(raised.value)
@@ -231,7 +267,7 @@ async def test_restore_refuses_a_damage_report_it_cannot_read(damage: Any) -> No
         }
     )
     with pytest.raises(UnreadableAnswer, match="damage"):
-        await wired(store).restore(IDENTITY, [])
+        await dual().restore(wired(store), IDENTITY, [])
 
 
 # ── rebuild ──────────────────────────────────────────────────────────────────
@@ -274,17 +310,18 @@ async def test_rebuild_carries_the_running_turn_and_reports_the_decision() -> No
         Message(role="user", content="now"),
     ]
 
-    rebuilt = await wired(store).rebuild(
-        IDENTITY,
-        messages,
-        [7, 8],
-        REF.reference,
-        context_tokens=1234,
-        prompt_window=8192,
+    rebuilt = await dual().rebuild(
+        context(
+            wired(store),
+            messages=messages,
+            state=DualLiveState(turn_ids=[7, 8]),
+            context_tokens=1234,
+            prompt_window=8192,
+        )
     )
 
     assert rebuilt.covered == 2, "three rebuilt messages minus the carried user"
-    assert rebuilt.turn_ids == [7, 8]
+    assert rebuilt.state.turn_ids == [7, 8]
     assert (
         rebuilt.changed,
         rebuilt.kept,
@@ -304,7 +341,7 @@ async def test_rebuild_carries_the_running_turn_and_reports_the_decision() -> No
         "agent": "jack",
         "subagent": "",
         "messages": [message.to_wire() for message in messages],
-        "turn_ids": [7, 8],
+        "state": {"turn_ids": [7, 8]},
         "model": REF.reference,
         "carried": 1,
         "publish": True,
@@ -363,9 +400,9 @@ async def test_rebuild_carries_the_live_ids_and_channels_back_unchanged() -> Non
         ),
     ]
 
-    rebuilt = await wired(store).rebuild(
-        IDENTITY, messages, [7], REF.reference, publish=False
-    )
+    ctx = context(wired(store), messages=messages, state=DualLiveState(turn_ids=[7]))
+    ctx.publish = False
+    rebuilt = await dual().rebuild(ctx)
 
     _name, arguments = store.calls[0]
     sent = arguments["messages"]
@@ -400,18 +437,18 @@ async def test_a_private_rebuild_asks_for_no_write_and_adopts_its_own_answer() -
         }
     )
 
-    rebuilt = await wired(store).rebuild(
-        IDENTITY,
-        [Message(role="system", content="sys")],
-        [],
-        REF.reference,
-        publish=False,
+    ctx = context(
+        wired(store),
+        messages=[Message(role="system", content="sys")],
+        state=DualLiveState(turn_ids=[]),
     )
+    ctx.publish = False
+    rebuilt = await dual().rebuild(ctx)
 
     name, arguments = store.calls[0]
     assert name == "rebuild"
     assert arguments["publish"] is False
-    assert rebuilt.turn_ids == [], "the task adopts the clone's own decision"
+    assert rebuilt.state.turn_ids == [], "the task adopts the clone's own decision"
 
 
 @pytest.mark.parametrize(
@@ -534,7 +571,7 @@ async def test_rebuild_refuses_an_answer_it_cannot_read(
 ) -> None:
     """A reply missing the counts is not a rebuild of zero of each."""
     with pytest.raises(UnreadableAnswer, match=sentence):
-        await wired(Store(rebuild=answer)).rebuild(IDENTITY, [], [], REF.reference)
+        await dual().rebuild(context(wired(Store(rebuild=answer))))
 
 
 @pytest.mark.parametrize("turn_ids", [[True], ["8"], [3.9]])
@@ -556,7 +593,7 @@ async def test_rebuild_refuses_a_turn_id_that_is_not_one(
         "decision": "",
     }
     with pytest.raises(UnreadableAnswer, match="turn-id list"):
-        await wired(Store(rebuild=answer)).rebuild(IDENTITY, [], [], REF.reference)
+        await dual().rebuild(context(wired(Store(rebuild=answer))))
 
 
 @pytest.mark.parametrize(("kept", "recalled"), [(True, 0), ("2", 1), (0, 2.0)])
@@ -583,7 +620,7 @@ async def test_rebuild_refuses_counts_that_are_not_ints(
         "decision": "",
     }
     with pytest.raises(UnreadableAnswer, match="counts"):
-        await wired(Store(rebuild=answer)).rebuild(IDENTITY, [], [], REF.reference)
+        await dual().rebuild(context(wired(Store(rebuild=answer))))
 
 
 async def test_a_malformed_rebuild_leaves_the_callers_list_alone() -> None:
@@ -604,7 +641,7 @@ async def test_a_malformed_rebuild_leaves_the_callers_list_alone() -> None:
     messages = [Message(role="system", content="sys")]
 
     with pytest.raises(UnreadableAnswer, match="counts"):
-        await wired(store).rebuild(IDENTITY, messages, [], REF.reference)
+        await dual().rebuild(context(wired(store), messages=messages))
 
     assert messages == [Message(role="system", content="sys")]
 
@@ -638,31 +675,15 @@ def a_view() -> list[Message]:
 
 async def test_a_model_selection_is_read_by_the_selector_parser() -> None:
     """The model's own call and the selector's answer are one shape, one read."""
-    hidden: set[str] = set()
+    state = DualLiveState()
 
-    result = await wired(Store()).compact_context(
-        IDENTITY,
-        a_view(),
-        hidden,
-        REF.reference,
-        8192,
+    result = await dual().compact_context(
+        context(wired(Store()), messages=a_view(), state=state, prompt_window=8192),
         selection=["6.1", "6.2"],
     )
 
     assert (result.dropped, result.refused) == (2, "")
-    assert hidden == {"6.1", "6.2"}
-
-
-class View:
-    """The mutable state `apply_compaction` edits, as `LiveView` spells it."""
-
-    def __init__(self, messages: list[Message]) -> None:
-        self.messages = messages
-        self.turn_ids: list[int] = []
-        self.hidden: set[str] = set()
-        self.compact_hold = False
-        self.policy = DUAL_GRANULARITY
-        self.rebuilt = False
+    assert state.hidden == {"6.1", "6.2"}
 
 
 async def test_a_compaction_reports_the_view_it_leaves() -> None:
@@ -670,36 +691,37 @@ async def test_a_compaction_reports_the_view_it_leaves() -> None:
     changes what the next request carries and no model call has measured that
     list; the estimate is over the projection the model will be sent, so the
     dropped message is not in it and the annotations are."""
-    state = View(
-        [
-            Message(role="system", content="sys"),
-            Message(role="user", content="old question", mid="6.0"),
-            Message(
-                role="assistant",
-                content=None,
-                thinking="spent " * 500,
-                tool_calls=[ToolCall(id="c1", name="fake__echo")],
-                mid="6.1",
-            ),
-            Message(role="tool", content="old result", tool_call_id="c1", mid="6.2"),
-            Message(role="assistant", content="old answer", mid="6.3"),
-            Message(role="user", content="now"),
-        ]
-    )
-    before = estimate_turn_tokens([message.to_record() for message in state.messages])
+    messages = [
+        Message(role="system", content="sys"),
+        Message(role="user", content="old question", mid="6.0"),
+        Message(
+            role="assistant",
+            content=None,
+            thinking="spent " * 500,
+            tool_calls=[ToolCall(id="c1", name="fake__echo")],
+            mid="6.1",
+        ),
+        Message(role="tool", content="old result", tool_call_id="c1", mid="6.2"),
+        Message(role="assistant", content="old answer", mid="6.3"),
+        Message(role="user", content="now"),
+    ]
+    state = DualLiveState()
+    before = estimate_turn_tokens([message.to_record() for message in messages])
 
-    result = await wired(Store()).apply_compaction(
-        IDENTITY,
-        state,
-        REF.reference,
+    result = await dual().apply_compaction(
+        context(
+            wired(Store()),
+            messages=messages,
+            state=state,
+            context_tokens=600,
+            prompt_window=8192,
+        ),
         selection=["6.1", "6.2"],
-        context_tokens=600,
-        prompt_window=8192,
     )
 
     assert result.dropped == 2
     after = estimate_turn_tokens(
-        [message.to_record() for message in compact_view(state.messages, state.hidden)]
+        [message.to_record() for message in compact_view(messages, state.hidden)]
     )
     assert after < before, "the dropped message is not in the estimate"
     assert result.tokens == context_usage(after, 8192)[0]
@@ -735,38 +757,30 @@ async def test_a_half_named_exchange_stays_while_the_rest_is_applied() -> None:
     the other ids the model named are still applied.  Refusing the whole answer
     would let one missed member discard every valid drop beside it.
     """
-    hidden: set[str] = set()
+    state = DualLiveState()
 
-    result = await wired(Store()).compact_context(
-        IDENTITY,
-        an_exchange_view(),
-        hidden,
-        REF.reference,
-        8192,
+    result = await dual().compact_context(
+        context(wired(Store()), messages=an_exchange_view(), state=state, prompt_window=8192),
         selection=["cur.1", "cur.2", "cur.3"],
     )
 
     assert (result.dropped, result.refused) == (2, "")
     assert result.held == [["cur.3", "cur.4"]]
-    assert hidden == {"cur.1", "cur.2"}
+    assert state.hidden == {"cur.1", "cur.2"}
 
 
 async def test_a_half_named_exchange_alone_drops_nothing() -> None:
     """The old refusal's case: only one member is named, so nothing moves."""
-    hidden: set[str] = set()
+    state = DualLiveState()
 
-    result = await wired(Store()).compact_context(
-        IDENTITY,
-        an_exchange_view(),
-        hidden,
-        REF.reference,
-        8192,
+    result = await dual().compact_context(
+        context(wired(Store()), messages=an_exchange_view(), state=state, prompt_window=8192),
         selection=["cur.3"],
     )
 
     assert (result.dropped, result.refused) == (0, "")
     assert result.held == [["cur.3", "cur.4"]]
-    assert hidden == set()
+    assert state.hidden == set()
 
 
 async def test_a_selection_naming_an_id_the_view_does_not_offer_is_refused() -> None:
@@ -775,32 +789,24 @@ async def test_a_selection_naming_an_id_the_view_does_not_offer_is_refused() -> 
     A fixed message and an id no build wrote are ids the view did not offer; the
     caller turns the refusal into a tool error for the model's own call.
     """
-    hidden: set[str] = set()
+    state = DualLiveState()
 
-    result = await wired(Store()).compact_context(
-        IDENTITY,
-        a_view(),
-        hidden,
-        REF.reference,
-        8192,
+    result = await dual().compact_context(
+        context(wired(Store()), messages=a_view(), state=state, prompt_window=8192),
         selection=["6.1", "9.9"],
     )
 
     assert result.dropped == 0
     assert "does not offer" in result.refused
-    assert hidden == set(), "nothing named is applied when part cannot be"
+    assert state.hidden == set(), "nothing named is applied when part cannot be"
 
 
 async def test_an_already_hidden_id_is_not_an_error() -> None:
     """A model repeating a cumulative list is asking for the same view."""
-    hidden = {"6.1", "6.2"}
+    state = DualLiveState(hidden={"6.1", "6.2"})
 
-    result = await wired(Store()).compact_context(
-        IDENTITY,
-        a_view(),
-        hidden,
-        REF.reference,
-        8192,
+    result = await dual().compact_context(
+        context(wired(Store()), messages=a_view(), state=state, prompt_window=8192),
         selection=["6.1", "6.2"],
     )
 
@@ -809,20 +815,16 @@ async def test_an_already_hidden_id_is_not_an_error() -> None:
 
 async def test_a_malformed_model_selection_is_refused_as_unreadable() -> None:
     """A string is iterable; reading it as ids would hide the wrong messages."""
-    hidden: set[str] = set()
+    state = DualLiveState()
 
-    result = await wired(Store()).compact_context(
-        IDENTITY,
-        a_view(),
-        hidden,
-        REF.reference,
-        8192,
+    result = await dual().compact_context(
+        context(wired(Store()), messages=a_view(), state=state, prompt_window=8192),
         selection="6.1",
     )
 
     assert result.dropped == 0
     assert "could not be read" in result.refused
-    assert hidden == set()
+    assert state.hidden == set()
 
 
 async def test_a_compaction_with_no_selection_asks_the_selector() -> None:
@@ -841,14 +843,14 @@ async def test_a_compaction_with_no_selection_asks_the_selector() -> None:
             }
         }
     )
-    hidden: set[str] = set()
+    state = DualLiveState()
 
-    result = await wired(store).compact_context(
-        IDENTITY, a_view(), hidden, REF.reference, 8192
+    result = await dual().compact_context(
+        context(wired(store), messages=a_view(), state=state, prompt_window=8192)
     )
 
     assert (result.dropped, result.decision, result.refused) == (2, "", "")
-    assert hidden == {"6.1", "6.2"}
+    assert state.hidden == {"6.1", "6.2"}
     name, arguments = store.calls[0]
     assert name == CONTEXT_COMPACT_HELPER
     assert arguments["selectable"] == ["6.1", "6.2"]
@@ -859,14 +861,14 @@ async def test_a_selector_failure_is_reported_and_nothing_is_hidden() -> None:
     store = Store(
         **{CONTEXT_COMPACT_HELPER: {"arguments": "", "failure": "RuntimeError: down"}}
     )
-    hidden: set[str] = set()
+    state = DualLiveState()
 
-    result = await wired(store).compact_context(
-        IDENTITY, a_view(), hidden, REF.reference, 8192
+    result = await dual().compact_context(
+        context(wired(store), messages=a_view(), state=state, prompt_window=8192)
     )
 
     assert (result.dropped, result.decision) == (0, "RuntimeError: down")
-    assert hidden == set()
+    assert state.hidden == set()
     assert "did not answer" in report(result)
 
 
@@ -886,8 +888,8 @@ async def test_the_automatic_arguments_carry_a_failure_as_the_tools_result() -> 
             }
         )
     )
-    assert await runtime.compact_arguments(
-        IDENTITY, a_view(), ["6.0"], REF.reference, prompt_window=1024
+    assert await dual().compact_arguments(
+        runtime, IDENTITY, a_view(), ["6.0"], REF.reference, prompt_window=1024
     ) == HelperArguments(
         failure=(
             "argument assembly failed: RuntimeError: down; nothing was compacted, "
@@ -905,8 +907,8 @@ async def test_the_automatic_arguments_carry_a_failure_as_the_tools_result() -> 
             }
         )
     )
-    assert await runtime.rebuild_arguments(
-        IDENTITY, a_view(), REF.reference, prompt_window=1024
+    assert await dual().rebuild_arguments(
+        runtime, IDENTITY, a_view(), REF.reference, prompt_window=1024
     ) == HelperArguments(
         failure=(
             "argument assembly failed: TimeoutError: slow; nothing was rebuilt, and "
@@ -932,8 +934,8 @@ async def test_a_decision_in_another_shape_is_passed_to_the_tool() -> None:
             }
         )
     )
-    result = await runtime.rebuild_arguments(
-        IDENTITY, a_view(), REF.reference, prompt_window=1024
+    result = await dual().rebuild_arguments(
+        runtime, IDENTITY, a_view(), REF.reference, prompt_window=1024
     )
 
     assert result == HelperArguments(arguments={"keep": None, "recall": {}})
@@ -949,8 +951,8 @@ async def test_a_decision_in_another_shape_is_passed_to_the_tool() -> None:
             }
         )
     )
-    assert await runtime.rebuild_arguments(
-        IDENTITY, a_view(), REF.reference, prompt_window=1024
+    assert await dual().rebuild_arguments(
+        runtime, IDENTITY, a_view(), REF.reference, prompt_window=1024
     ) == HelperArguments(arguments={"keep": {"turn_ids": [7]}, "recall": {}})
 
 
@@ -976,9 +978,9 @@ async def test_a_helper_that_cannot_be_called_is_not_a_helper_failure() -> None:
     )
 
     with pytest.raises(RuntimeError, match="the provider is down"):
-        await runtime.rebuild_arguments(IDENTITY, a_view(), REF.reference)
+        await dual().rebuild_arguments(runtime, IDENTITY, a_view(), REF.reference)
     with pytest.raises(RuntimeError, match="the provider is down"):
-        await runtime.compact_arguments(IDENTITY, a_view(), ["6.0"], REF.reference)
+        await dual().compact_arguments(runtime, IDENTITY, a_view(), ["6.0"], REF.reference)
 
 
 async def test_the_helper_carries_the_conversation_as_the_agent_holds_it() -> None:
@@ -1007,7 +1009,7 @@ async def test_the_helper_carries_the_conversation_as_the_agent_holds_it() -> No
         }
     )
 
-    await wired(store).context_rebuild_helper(IDENTITY, messages, REF.reference)
+    await dual().rebuild_helper(wired(store), IDENTITY, messages, REF.reference)
 
     sent = store.calls[0][1]["messages"]
     assert [message["role"] for message in sent] == ["user", "assistant", "tool"]
@@ -1026,9 +1028,9 @@ async def test_an_unreadable_answer_fails_the_turn_rather_than_becoming_argument
     runtime = TurnRuntime(default_config(), context_client=Down(failure))
 
     with pytest.raises(UnreadableAnswer):
-        await runtime.rebuild_arguments(IDENTITY, a_view(), REF.reference)
+        await dual().rebuild_arguments(runtime, IDENTITY, a_view(), REF.reference)
     with pytest.raises(UnreadableAnswer):
-        await runtime.compact_arguments(IDENTITY, a_view(), ["6.0"], REF.reference)
+        await dual().compact_arguments(runtime, IDENTITY, a_view(), ["6.0"], REF.reference)
 
 
 async def test_the_context_figure_falls_back_to_the_saved_measurement() -> None:

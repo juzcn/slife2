@@ -19,12 +19,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from slife2.libs.host.section import Field
-from slife2.libs.live_context.contract import MessagesPolicy, MessagesSettings
+from slife2.libs.live_context.contract import (
+    MessagesPolicy,
+    MessagesRuntime,
+    MessagesSettings,
+)
 
 
 @dataclass(frozen=True)
 class KindSpec:
-    """What one kind gives the config surface: its settings, fields and builder."""
+    """What one kind gives the config surface: its settings, fields, builder and runtime."""
 
     kind: str
     #: The settings dataclass — called with no arguments, its defaults.
@@ -32,11 +36,14 @@ class KindSpec:
     #: The fields a definition of this kind may write.
     fields: tuple[Field, ...]
     build: Callable[[str, Any], MessagesPolicy]
+    #: The kind's runtime, built for one selected policy definition.
+    runtime: Callable[[MessagesPolicy], MessagesRuntime]
 
 
 def _dual_granularity() -> KindSpec:
     """The shipped kind: turns rebuilt whole, messages compacted from the view."""
     from slife2.libs.live_context.kinds.dual_granularity import DualGranularityPolicy
+    from slife2.libs.live_context.kinds.dual_granularity.runtime import DualRuntime
     from slife2.libs.live_context.kinds.dual_granularity.settings import (
         FIELDS,
         DualGranularitySettings,
@@ -49,6 +56,7 @@ def _dual_granularity() -> KindSpec:
         build=lambda name, settings: DualGranularityPolicy(
             name=name, settings=settings
         ),
+        runtime=lambda policy: DualRuntime(policy),  # type: ignore[arg-type]
     )
 
 
@@ -87,3 +95,8 @@ def shipped_messages_policy() -> MessagesPolicy:
     """The surface's shipped definition, for the in-memory base a config with no file gets."""
     spec = kind_spec(SHIPPED_MESSAGES_KIND)
     return spec.build(SHIPPED_MESSAGES_KIND, spec.settings())
+
+
+def kind_runtime(policy: MessagesPolicy) -> MessagesRuntime:
+    """The runtime of the kind *policy* names — the one place a host reaches a kind."""
+    return kind_spec(policy.kind).runtime(policy)

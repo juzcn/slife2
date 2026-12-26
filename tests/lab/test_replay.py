@@ -152,7 +152,7 @@ async def _traced(home: Path, *, window: int = 1000) -> None:
                     {"role": "user", "content": "one"},
                     {"role": "assistant", "content": "1"},
                 ],
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
             },
         )
 
@@ -300,7 +300,7 @@ async def test_a_recorded_no_headroom_recall_is_replayed_as_no_headroom(
                     {"role": "user", "content": "one"},
                     {"role": "assistant", "content": "1"},
                 ],
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
             },
         )
 
@@ -450,7 +450,7 @@ async def test_the_corpus_composition_separates_thinking_from_text(
             {
                 "agent": "jack",
                 "messages": [SYSTEM, {"role": "user", "content": "one"}],
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
             },
         )
     report = replay.run(home, out=tmp_path / "report.json")
@@ -579,7 +579,7 @@ async def _traced_with_rerank(home: Path) -> None:
                     SYSTEM,
                     {"role": "user", "content": "what about trump important?"},
                 ],
-                "turn_ids": [],
+                "state": {"turn_ids": []},
             },
         )
 
@@ -811,7 +811,7 @@ async def test_a_no_headroom_event_reports_the_pool_a_higher_ceiling_cannot_inve
             {
                 "agent": "jack",
                 "messages": [SYSTEM, {"role": "user", "content": "trump?"}],
-                "turn_ids": [],
+                "state": {"turn_ids": []},
             },
         )
     report = replay.run(

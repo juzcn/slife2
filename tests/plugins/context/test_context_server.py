@@ -24,10 +24,12 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+import slife2.libs.live_context.kinds.dual_granularity.runtime as dual_runtime
 import slife2.plugins.context.server as context_server
 from slife2.helpers.timeutil import BOUND_GRAMMAR
 from slife2.libs.host.config import default_config, load_cached
 from slife2.libs.host.paths import agent_dir, register_home, subagent_path
+from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
 from slife2.libs.live_context.kinds.dual_granularity.compact import live_schema
 from slife2.libs.live_context.kinds.dual_granularity.decisions import (
     RECALL_REPLY,
@@ -230,6 +232,30 @@ async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list
     return written
 
 
+def _context_turns(store: TurnStore) -> list[int]:
+    """The dual live context's stored turn ids (the store holds opaque state)."""
+    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife2.libs.live_context.registry import kind_runtime
+
+    stored = store.context()
+    if stored is None:
+        return []
+    runtime = kind_runtime(DUAL_GRANULARITY)
+    return runtime.decode_state(stored.state).turn_ids  # type: ignore[attr-defined]
+
+
+def _set_context_turns(store: TurnStore, turn_ids: list[int]) -> None:
+    """Write a dual live context selecting *turn_ids* into *store*."""
+    from slife2.libs.live_context.kinds.dual_granularity.runtime import DualLiveState
+    from slife2.libs.live_context.registry import kind_runtime
+
+    runtime = kind_runtime(DUAL_GRANULARITY)
+    store.set_context(
+        "dual_granularity",
+        runtime.encode_state(DualLiveState(turn_ids=list(turn_ids))),  # type: ignore[arg-type]
+    )
+
+
 # --- the turn log -------------------------------------------------------------
 
 
@@ -307,7 +333,7 @@ async def test_a_saved_turn_joins_the_live_context() -> None:
 
     assert first.data["turn_id"] == 1
     store = TurnStore(agent_dir("jack") / "turns.db")
-    assert store.context_turns() == [1, 2]
+    assert _context_turns(store) == [1, 2]
 
 
 @pytest.mark.asyncio
@@ -719,7 +745,7 @@ async def test_a_search_can_leave_the_context_out() -> None:
     """
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         ids = await _seed(client, "jack", ("trump one", "1"), ("trump two", "2"))
-        TurnStore(agent_dir("jack") / "turns.db").set_context_turns([ids[0]])
+        _set_context_turns(TurnStore(agent_dir("jack") / "turns.db"), [ids[0]])
         whole = await client.call_tool(
             "turn_search", {"sentences": ["trump"]}, meta=conversation_meta("jack")
         )
@@ -1025,7 +1051,7 @@ async def test_a_restore_keeps_the_lists_order_and_not_the_rowids() -> None:
 
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         ids = await _seed(client, "jack", ("first", "1"), ("second", "2"))
-        TurnStore(agent_dir("jack") / "turns.db").set_context_turns(list(reversed(ids)))
+        _set_context_turns(TurnStore(agent_dir("jack") / "turns.db"), list(reversed(ids)))
         answer = await client.call_tool(
             "restore", {"agent": "jack", "messages": [SYSTEM]}
         )
@@ -1048,7 +1074,7 @@ async def test_a_restore_reports_a_turn_that_is_no_longer_stored() -> None:
 
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("kept", "yes"))
-        TurnStore(agent_dir("jack") / "turns.db").set_context_turns([1, 404])
+        _set_context_turns(TurnStore(agent_dir("jack") / "turns.db"), [1, 404])
         answer = await client.call_tool(
             "restore", {"agent": "jack", "messages": [SYSTEM]}
         )
@@ -1095,6 +1121,8 @@ async def test_a_damaged_body_is_reported_and_never_read_as_empty() -> None:
 
 
 async def _rebuild(client: Client, reply: str, **overrides):
+    """Call the rebuild RPC with turn ids as the caller's live state payload."""
+    turn_ids = overrides.pop("turn_ids", [1])
     return await client.call_tool(
         "rebuild",
         {
@@ -1104,7 +1132,7 @@ async def _rebuild(client: Client, reply: str, **overrides):
                 {"role": "user", "content": "one"},
                 {"role": "assistant", "content": "1"},
             ],
-            "turn_ids": [1],
+            "state": {"turn_ids": turn_ids},
             **overrides,
         },
     )
@@ -1519,8 +1547,8 @@ async def test_the_similarity_floor_drops_a_diluted_candidate() -> None:
 
 def test_a_long_question_does_not_cut_the_answer_out_of_the_rerank_document() -> None:
     """The pair is the signal; clipping the join would throw half of it away."""
-    limit = context_server.RERANK_DOC_CHARS
-    text = context_server._rerank_text(
+    limit = dual_runtime.RERANK_DOC_CHARS
+    text = dual_runtime._rerank_text(
         [
             {"role": "user", "content": "q" * (limit * 2)},
             {"role": "assistant", "content": "the answer"},
@@ -1598,7 +1626,7 @@ async def test_the_second_keep_sees_the_complete_context_in_time_order(
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1643,7 +1671,7 @@ async def test_the_second_keep_is_authoritative() -> None:
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1674,11 +1702,11 @@ async def test_the_second_keep_empty_list_empties_the_context() -> None:
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
-        assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == []
+        assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == []
 
     assert answer.data["turn_ids"] == []
     assert answer.data["changed"] is True
@@ -1705,7 +1733,7 @@ async def test_the_second_keep_naming_every_shown_turn_keeps_them_all() -> None:
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1756,7 +1784,7 @@ async def test_a_failed_or_unreadable_second_keep_falls_back_to_the_recall(
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1813,7 +1841,7 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
         {"role": "user", "content": "the current question"},
     ]
 
-    answer = await _ask_screen(object(), {}, asyncio.Lock(), "jack", "", "m", context)
+    answer = await _ask_screen(default_config(), {}, asyncio.Lock(), "jack", "", "m", context)
 
     assert answer == '{"keep": {"turn_ids": [7]}}'
     call = seen[0]
@@ -1857,7 +1885,7 @@ async def test_a_decision_to_keep_everything_rebuilds_nothing() -> None:
             {
                 "agent": "jack",
                 "messages": hold,
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
             },
         )
 
@@ -1869,7 +1897,7 @@ async def test_a_decision_to_keep_everything_rebuilds_nothing() -> None:
     assert answer.data["reason"] == "asked", (
         "the report says which no-op this was, not merely that nothing moved"
     )
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -1895,7 +1923,7 @@ async def test_a_recall_that_finds_nothing_says_which_no_op_it_was() -> None:
         ids = await _seed(client, "jack", ("工具", "1"), ("trump", "2"))
         answer = await client.call_tool(
             "rebuild",
-            {"agent": "jack", "messages": hold, "turn_ids": [ids[0]]},
+            {"agent": "jack", "messages": hold, "state": {"turn_ids": [ids[0]]}},
         )
 
     assert answer.data["changed"] is False
@@ -1931,7 +1959,7 @@ async def test_the_report_counts_survive_the_screen_dropping_the_recall() -> Non
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1974,7 +2002,7 @@ async def test_a_keep_list_that_names_no_known_turn_is_a_tool_error() -> None:
         with pytest.raises(ToolError, match="the keep-list named no turn in hand"):
             await _rebuild(client, "", messages=hold, turn_ids=ids)
 
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == ids
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == ids
 
 
 async def _down(*arguments: Any, **keywords: Any) -> str:
@@ -2016,12 +2044,12 @@ async def test_a_decision_that_decided_nothing_says_the_recall_failed(
                 {
                     "agent": "jack",
                     "messages": hold,
-                    "turn_ids": [1],
+                    "state": {"turn_ids": [1]},
                 },
             )
 
     assert reason in str(refused.value)
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -2046,7 +2074,7 @@ async def test_a_clear_empties_the_context_and_is_published() -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM, {"role": "user", "content": "one"}],
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
             },
         )
 
@@ -2056,7 +2084,7 @@ async def test_a_clear_empties_the_context_and_is_published() -> None:
     assert answer.data["kept"] == 0, "the clear dropped the only turn in hand"
     assert answer.data["in_hand"] == 1, "and the report says what it was kept out of"
     assert answer.data["outside"] == 1, "the second turn is the recall's domain"
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == []
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == []
 
 
 @pytest.mark.asyncio
@@ -2085,7 +2113,7 @@ async def test_a_keep_list_intersects_with_what_is_in_hand() -> None:
                     {"role": "user", "content": "one"},
                     {"role": "user", "content": "two"},
                 ],
-                "turn_ids": [1, 2],
+                "state": {"turn_ids": [1, 2]},
             },
         )
 
@@ -2125,7 +2153,7 @@ async def test_a_recall_adds_to_what_was_kept() -> None:
                     {"role": "user", "content": "something else"},
                     {"role": "assistant", "content": "2"},
                 ],
-                "turn_ids": [ids[1]],
+                "state": {"turn_ids": [ids[1]]},
             },
         )
 
@@ -2161,7 +2189,7 @@ async def test_a_recall_does_not_bring_back_a_turn_already_kept() -> None:
                     {"role": "user", "content": kept},
                     {"role": "assistant", "content": "1"},
                 ],
-                "turn_ids": [ids[0]],
+                "state": {"turn_ids": [ids[0]]},
             },
         )
 
@@ -2201,7 +2229,7 @@ async def test_a_recall_does_not_bring_back_a_turn_the_decision_dropped() -> Non
                     {"role": "user", "content": "trump one"},
                     {"role": "assistant", "content": "1"},
                 ],
-                "turn_ids": [ids[0]],
+                "state": {"turn_ids": [ids[0]]},
             },
         )
 
@@ -2229,7 +2257,7 @@ async def test_a_sentence_recall_reads_the_decisions_sentences() -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM],
-                "turn_ids": [],
+                "state": {"turn_ids": []},
             },
         )
 
@@ -2257,7 +2285,7 @@ async def test_a_keyword_recall_keeps_the_query_as_its_one_meaning_question() ->
             {
                 "agent": "jack",
                 "messages": [SYSTEM],
-                "turn_ids": [],
+                "state": {"turn_ids": []},
             },
         )
 
@@ -2281,7 +2309,7 @@ async def test_a_period_recall_is_not_narrowed_by_the_input() -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM],
-                "turn_ids": [],
+                "state": {"turn_ids": []},
             },
         )
 
@@ -2317,7 +2345,7 @@ async def test_a_recall_runs_on_a_sentence_when_the_query_has_no_term() -> None:
                     {"role": "user", "content": "something else"},
                     {"role": "assistant", "content": "2"},
                 ],
-                "turn_ids": [ids[1]],
+                "state": {"turn_ids": [ids[1]]},
             },
         )
 
@@ -2340,10 +2368,10 @@ async def test_a_context_list_that_cannot_be_written_fails_the_rebuild(
     the tolerance it named — a busy or full disk raised out of `rebuild` anyway.
     """
 
-    def refuse(self, turn_ids, **kwargs):
+    def refuse(self, kind, state, **kwargs):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(TurnStore, "set_context_turns", refuse)
+    monkeypatch.setattr(TurnStore, "set_context", refuse)
 
     async with Client(
         build_server(
@@ -2363,7 +2391,7 @@ async def test_a_context_list_that_cannot_be_written_fails_the_rebuild(
                         {"role": "user", "content": "one"},
                         {"role": "assistant", "content": "1"},
                     ],
-                    "turn_ids": ids,
+                    "state": {"turn_ids": ids},
                 },
             )
 
@@ -2402,7 +2430,7 @@ async def test_a_private_rebuild_decides_without_moving_the_conversation() -> No
                         *_exchange("zero", "0"),
                         *_exchange("one", "1"),
                     ],
-                    "turn_ids": ids,
+                    "state": {"turn_ids": ids},
                     "publish": False,
                 },
             )
@@ -2418,7 +2446,7 @@ async def test_a_private_rebuild_decides_without_moving_the_conversation() -> No
 
     assert rebuilt.data["turn_ids"] == [], "the task adopts its own decision"
     assert rebuilt.data["changed"] is True
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [
         ids[0],
         ids[1],
         saved.data["turn_id"],
@@ -2452,7 +2480,7 @@ async def test_a_recall_query_with_no_term_is_dropped_rather_than_widened() -> N
         ids = await _seed(client, "jack", ("one", "1"), ("two", "2"))
         answer = await client.call_tool(
             "rebuild",
-            {"agent": "jack", "messages": hold, "turn_ids": [ids[1]]},
+            {"agent": "jack", "messages": hold, "state": {"turn_ids": [ids[1]]}},
         )
 
     assert answer.data["changed"] is False
@@ -2490,7 +2518,7 @@ async def test_a_model_the_config_cannot_resolve_is_loud_rather_than_sized_by_co
                 {
                     "agent": "jack",
                     "messages": [SYSTEM, {"role": "user", "content": "one"}],
-                    "turn_ids": [1],
+                    "state": {"turn_ids": [1]},
                     "model": "no-such-provider/model",
                 },
             )
@@ -2514,14 +2542,14 @@ async def test_an_unreadable_reply_is_a_tool_error() -> None:
         with pytest.raises(ToolError) as refused:
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
 
     assert len(replies.asked) == 1, (
         "the decision is asked once; the failure is reported"
     )
     assert "the reply is not one JSON object" in str(refused.value)
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -2706,7 +2734,7 @@ async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
     hold = [SYSTEM, {"role": "user", "content": "test the tools yourself"}]
 
     answer = await _ask_model(
-        object(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
+        default_config(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
     )
     assert answer == '{"context": "clear"}', "the tool arguments are the decision"
     call = seen[0]
@@ -2792,7 +2820,7 @@ async def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory(
     ]
 
     await _ask_model(
-        object(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
+        default_config(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
     )
 
     assert seen[0][:-1] == [
@@ -2826,7 +2854,7 @@ async def test_a_call_to_another_tool_is_not_a_decision(monkeypatch) -> None:
     monkeypatch.setattr(context_server, "_stream_chat", capture)
 
     with pytest.raises(RuntimeError, match="not '_context_rebuild'"):
-        await _ask_model(object(), {}, asyncio.Lock(), "jack", "", "m", [SYSTEM])
+        await _ask_model(default_config(), {}, asyncio.Lock(), "jack", "", "m", [SYSTEM])
 
 
 @pytest.mark.asyncio
@@ -3004,7 +3032,7 @@ async def test_the_screen_reads_the_conversation_text_not_its_tool_trajectory(
         {"role": "user", "content": "the current question"},
     ]
 
-    await _ask_screen(object(), {}, asyncio.Lock(), "jack", "", "m", hold)
+    await _ask_screen(default_config(), {}, asyncio.Lock(), "jack", "", "m", hold)
 
     assert seen[0][:-1] == [
         SYSTEM,
@@ -3036,12 +3064,12 @@ async def test_a_recall_bound_the_grammar_does_not_know_is_a_tool_error() -> Non
         with pytest.raises(ToolError) as refused:
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
 
     assert "recall.since" in str(refused.value)
     assert "not a time I can place" in str(refused.value)
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -3067,7 +3095,7 @@ async def test_the_carried_tail_survives_a_rebuild() -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM, {"role": "user", "content": "one"}, tail],
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -3464,18 +3492,18 @@ async def test_the_ways_a_rebuild_can_fail_and_change_nothing_are_logged_apart(
         with pytest.raises(ToolError):
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
         answers.append(
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
         )
         answers.append(
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
         )
         with pytest.raises(ToolError) as missing:
@@ -3486,7 +3514,7 @@ async def test_the_ways_a_rebuild_can_fail_and_change_nothing_are_logged_apart(
                     # 99 is in the caller's list and nowhere in the log, which
                     # is the disagreement this exit exists for.
                     "messages": [SYSTEM, {"role": "user", "content": "one"}],
-                    "turn_ids": [1, 99],
+                    "state": {"turn_ids": [1, 99]},
                 },
             )
 
@@ -3510,7 +3538,7 @@ async def test_the_ways_a_rebuild_can_fail_and_change_nothing_are_logged_apart(
         "one line per decision, and none for the unreadable reply"
     )
     # It stayed [1] throughout: a failed selection writes nothing.
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -3540,7 +3568,7 @@ async def test_the_decisions_fields_are_logged(caplog) -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM, {"role": "user", "content": "one"}],
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
             },
         )
 

@@ -70,7 +70,13 @@ from slife2.libs.host.config import Config
 from slife2.libs.host.paths import home, subagent_file
 from slife2.libs.host.runtime import STAFFING_ATTENDED, post_of, staffing_of
 from slife2.libs.host.subagents import SubagentSpec, subagent_spec
-from slife2.libs.live_context.kinds.dual_granularity import compact
+from slife2.libs.live_context.contract import (
+    AgentContext,
+    ToolRefusal,
+    measured_tokens,
+    tool_for,
+)
+from slife2.libs.live_context.registry import kind_runtime
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
     ConversationId,
@@ -102,13 +108,11 @@ from slife2.libs.turn.context import (
 )
 from slife2.libs.turn.events import (
     ApprovalDelegated,
-    ContextRebuilt,
     SurfaceRequested,
     ToolApprovalRequested,
     ToolsCounted,
     TurnEvent,
     TurnObserver,
-    ViewCompacted,
     emit,
     encode,
 )
@@ -121,7 +125,6 @@ from slife2.libs.turn.prompt import (
 from slife2.libs.turn.runtime import (
     ModelRef,
     TurnRuntime,
-    measured_tokens,
 )
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
@@ -745,6 +748,7 @@ class AgentCore:
         # while this turn awaited something before reaching here; the turn
         # keeps the backend it started on, and only the next turn reads the
         # loop's current reference.
+        runtime = kind_runtime(loop.policy)
         return await self.runtime.make_loop(
             conversation_id,
             ModelRef(
@@ -765,11 +769,11 @@ class AgentCore:
             compress=None if compressor is None else compressor(conversation_id),
             media=attach_media,
             # **The projection and the state are both this loop's.**  A turn's
-            # compaction hides messages from `loop.hidden`; the list the loop
-            # advances, the record and the store never see that view.  The
-            # conversation's policy snapshot renders the view.
-            present=lambda messages: loop.policy.compact_view(messages, loop.hidden),
-            live_id=loop.policy.live_id,
+            # compaction hides messages from the kind's live state; the list the
+            # loop advances, the record and the store never see that view.  The
+            # selected kind's runtime renders the view.
+            present=lambda messages: runtime.present(messages, loop.live_state),
+            live_id=runtime.live_id,
         )
 
     def reap(self) -> None:
@@ -902,6 +906,10 @@ class AgentCore:
             # an edit reaches the next conversation, not a turn already running
             # under the old number.
             policy=live.messages_policy,
+            # The selected kind's live state: the saved selection and the
+            # turn-scoped working fields (`Loop.live_state`), owned by the kind
+            # whose runtime encodes and decodes it.
+            live_state=kind_runtime(live.messages_policy).fresh_state(),
             # **A run is an organization run when it took a post.**  The claim
             # records the role (`--post coder.dev`), so this is the same moment
             # the prompt's charter is read and the same fact: the tool schema and
@@ -962,20 +970,21 @@ class AgentCore:
         context half the runtime's and half the loop's would not be either's.
         """
         restored = await self.runtime.restore(
-            (loop.agent, loop.subagent), loop.messages
+            (loop.agent, loop.subagent), loop.messages, policy=loop.policy
         )
         loop.messages = restored.messages
-        loop.turn_ids = restored.turn_ids
+        loop.live_state = restored.state
         # **The status bar's figure, taken from the turn it restored.**  A window
         # that has only restored has run no turn of its own, so `context_tokens`
         # would otherwise be 0 while the bar (which reads the same column,
         # `tui.app.context_of`) shows the last stored turn's size.  A size nobody
         # measured reads 0, the bar's own rule.
         loop.context_tokens = restored.context_tokens
-        if loop.turn_ids:
+        turns = kind_runtime(loop.policy).state_turns(loop.live_state)
+        if turns:
             logger.info(
                 "restored %d turn(s) for %s",
-                len(loop.turn_ids),
+                len(turns),
                 describe((loop.agent, loop.subagent)),
             )
 
@@ -1107,13 +1116,9 @@ class AgentCore:
             first.**  A cut-in is a person waiting; a compaction can wait one
             iteration, and the message may be what makes the turn grow anyway.
             """
-            if call := await self.runtime.rebuild_call(
-                (loop.agent, loop.subagent),
-                loop,
-                agent_loop,
-                loop.turn_model,
-                context_tokens=measured_tokens(loop.live, loop.context_tokens),
-                prompt_window=loop.turn_prompt_window,
+            runtime = kind_runtime(loop.policy)
+            if call := await runtime.boundary_call(
+                self._context_ctx(loop, agent_loop)
             ):
                 return call
             if loop.inbox:
@@ -1126,14 +1131,7 @@ class AgentCore:
                         channel=waiting.channel,
                         receipt=waiting.receipt,
                     )
-            return await self.runtime.compact_call(
-                (loop.agent, loop.subagent),
-                loop,
-                agent_loop,
-                loop.turn_model,
-                context_tokens=measured_tokens(loop.live, loop.context_tokens),
-                prompt_window=loop.turn_prompt_window,
-            )
+            return await runtime.trim_call(self._context_ctx(loop, agent_loop))
 
         def injected_count() -> int:
             """How many messages this turn has taken, for the early cut-in."""
@@ -1177,11 +1175,11 @@ class AgentCore:
         # both are needed, and neither can be derived from the other without
         # reading the store's own timestamp format back (see `Outcome.elapsed`).
         started_mono = time.monotonic()
-        # **The opening is the record's boundary, and a field because a rebuild
-        # can move it.**  `_context_rebuild` replaces the historical prefix
-        # under the running turn; the suffix from this index on is the turn's
-        # own and is carried verbatim.
-        loop.turn_opening = len(loop.messages)
+        # **The opening is the record's boundary, and the live state holds it
+        # because a rebuild can move it.**  `_context_rebuild` replaces the
+        # historical prefix under the running turn; the suffix from this index
+        # on is the turn's own and is carried verbatim.
+        kind_runtime(loop.policy).set_opening(loop.live_state, len(loop.messages))
         # **The turn's model facts are taken at the same boundary, as one
         # snapshot and before the first await below.**  A `model_switch`
         # arriving mid-turn moves the conversation for the next one
@@ -1201,10 +1199,9 @@ class AgentCore:
         )
         # **The turn's view starts whole.**  A compaction is the turn's own: a
         # message it hid must not outlive it, and the next turn's rebuild is
-        # what decides that turn's context.
-        loop.hidden.clear()
-        loop.compact_hold = False
-        loop.rebuilt = False
+        # what decides that turn's context.  The kind's runtime resets the
+        # turn-scoped fields of its live state.
+        kind_runtime(loop.policy).new_turn(loop.live_state)
         outcome.started_at = now()
         # **The model is taken here, and that is a turn boundary.**  `loop_for`
         # below resolves the backend from this same snapshot, so the backend
@@ -1577,7 +1574,11 @@ class AgentCore:
                         loop.messages[0] = refreshed[0]
                     else:
                         loop.messages.insert(0, refreshed[0])
-                        loop.turn_opening += 1
+                        _rt = kind_runtime(loop.policy)
+                        _rt.set_opening(
+                            loop.live_state,
+                            _rt.opening(loop.live_state) + 1,
+                        )
         try:
             # **The loop is opened inside the turn's own `try`.**  It is the
             # turn's first step and it asks the hub for the tool list
@@ -1635,7 +1636,9 @@ class AgentCore:
             # (`Recorder.remember_turn`).  Put in before the snapshot below, so the
             # record, the `[TURN:]` footnote and `roll_back` all see it as the
             # turn's own opening message.
-            if len(loop.messages) == loop.turn_opening:
+            if len(loop.messages) == kind_runtime(loop.policy).opening(
+                loop.live_state
+            ):
                 loop.messages.append(Message(role="user", content=user))
             # **What a folded message is owed, settled where the turn
             # ends.**  A turn that produced a result has answered for
@@ -1687,7 +1690,9 @@ class AgentCore:
             loop.injected.clear()
             # The turn's snapshot, taken after the loop settled everything
             # the turn wrote.
-            outcome.messages = list(loop.messages[loop.turn_opening :])
+            outcome.messages = list(
+                loop.messages[kind_runtime(loop.policy).opening(loop.live_state) :]
+            )
             outcome.completed_at = now()
             outcome.elapsed = time.monotonic() - started_mono
             # **The bill is taken from the loop, not from the result.**
@@ -2060,7 +2065,9 @@ class AgentCore:
                 # claims its opening message against this boundary.  A
                 # successful restore replaces the list, so the index is taken
                 # again below.
-                loop.turn_opening = len(loop.messages)
+                kind_runtime(loop.policy).set_opening(
+                    loop.live_state, len(loop.messages)
+                )
                 try:
                     # **Inside the lock, and here rather than when the loop is
                     # built.**  A restore replaces the message list wholesale, so
@@ -2074,7 +2081,9 @@ class AgentCore:
                     if not loop.restored:
                         await self.restore_into(loop)
                         loop.restored = True
-                        loop.turn_opening = len(loop.messages)
+                        kind_runtime(loop.policy).set_opening(
+                            loop.live_state, len(loop.messages)
+                        )
                     tap = self.watching.start_tap(
                         key, TurnStarted(item.prompt, item.channel)
                     )
@@ -2673,45 +2682,50 @@ class AgentCore:
             return False
         return bool(loop.inbox[0].images)
 
+    def _context_ctx(
+        self, loop: Loop, agent_loop: AgentLoop | None = None
+    ) -> AgentContext:
+        """What the selected kind's agent-side runtime is handed for this turn.
+
+        One object carries every fact the runtime needs and no fact it owns: the
+        live state and message list are the loop's (mutated in place), the
+        transport is the turn runtime's RPC seam, and the model/window figures
+        are the turn's snapshot.
+        """
+        return AgentContext(
+            identity=(loop.agent, loop.subagent),
+            policy=loop.policy,
+            state=loop.live_state,
+            messages=loop.messages,
+            model=loop.turn_model,
+            prompt_window=loop.turn_prompt_window,
+            context_tokens=measured_tokens(loop.live, loop.context_tokens),
+            live=agent_loop if agent_loop is not None else loop.live,
+            transport=self.runtime,
+            logger=logger,
+            subject=describe((loop.agent, loop.subagent)),
+        )
+
     async def context_rebuild(
         self,
         ctx: Context,
         keep: Any = None,
         recall: Any = None,
     ) -> str:
-        """Rebuild the conversation's live context — its historical turns.
+        """Apply the selected kind's durable selection tool to this turn's loop.
 
-        **The model-facing description is `CONTEXT_REBUILD_TEXT`** in
-        `slife2.libs.turn.tools` — one text for the model in a turn and for the
-        forced decision call.  This docstring is the code reader's.
+        **The kind owns the body.**  Its runtime's `apply_tool` parses the
+        arguments (`keep`/`recall` or a parameterless trigger), runs the
+        rebuild through the context plugin's RPC, adopts the new state and
+        answers the model-facing report.  This handler owns only the live-loop
+        lookup and the turn-token check; a call from another turn on the same
+        conversation is answered as a sentence, not an error.
 
         **`keep` and `recall` are `Any` at the signature on purpose.**  The
-        model's own call carries whatever the provider decoded, and the automatic
-        call carries the helper's answer as it came; a typed signature would
-        reject a wrong shape at dispatch, before the body could turn it into the
-        tool error the agent reads.  `rebuild_selection` is the one check, and
-        it names the shape the fields take.
-
-        The tool edits the turns the conversation is made of: it may drop some
-        of them and recall others from the turn log. **The turn running is never
-        touched** — it has no turn id yet, so it is carried verbatim while the
-        history around it is rebuilt. The answer reports how many of the turns
-        in hand it kept, how many turns outside the context it recalled, and an
-        estimate of the context this turn runs on from here.
-
-        **`keep` and `recall` are the two halves of the decision, and both are
-        required.** `keep` is one object holding an explicit `turn_ids` list of
-        whole-number turn ids (`[]` keeps none — no action word exists); `recall`
-        is the query condition for the turn log, and `{}` is no recall.  The model's
-        own call passes both; the harness's automatic call carries the arguments
-        `__context_rebuild_helper` assembled.  A call missing either is refused
-        — argument assembly happens before the call, never inside an empty
-        call's body.
-
-        **A turn is named by the id its footnote carries.**  Every turn in the
-        conversation opens with `[TURN:{"turn_id": …}]`, and a keep-list is
-        those ids; kept and recalled turns are joined, so naming a turn on both
-        sides is still one turn.
+        model's own call carries whatever the provider decoded, and the
+        automatic call carries what the helper or the kind produced; a typed
+        signature would reject a wrong shape at dispatch, before the body could
+        turn it into the tool error the agent reads.
         """
         conversation_id = request_conversation(ctx)
         if not conversation_id:
@@ -2720,90 +2734,29 @@ class AgentCore:
         caller = turn_of(request_meta(ctx))
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to rebuild."
-        had_hidden = bool(loop.hidden)
+        runtime = kind_runtime(loop.policy)
+        tool = tool_for(loop.policy, "select")
         try:
-            applied = await self.runtime.apply_rebuild(
-                (loop.agent, loop.subagent),
-                loop,
-                loop.turn_model,
-                publish=True,
-                # **The last LLM call's figure.**  A completed call of this turn
-                # is newer than the previous turn's last call; before the first
-                # call — where the automatic rebuild runs — the saved call
-                # stands.
-                context_tokens=measured_tokens(loop.live, loop.context_tokens),
-                prompt_window=loop.turn_prompt_window,
-                keep=keep,
-                recall=recall,
+            return await runtime.apply_tool(
+                self._context_ctx(loop), tool.name, {"keep": keep, "recall": recall}
             )
-        except ValueError as exc:
+        except ToolRefusal as exc:
             raise ToolError(str(exc)) from None
-        if applied is None:
-            return "This turn has no opening message; nothing to rebuild."
-        loop.turn_opening = applied.opening
-        rebuilt = applied.rebuilt
-        if (rebuilt.changed or had_hidden) and loop.live is not None:
-            # **The view the turn now runs on**, for a display following the
-            # model's live context.  A no-op selection still resets a
-            # compaction's projection, so a cleared view is a change too.
-            loop.live.view_changed(ContextRebuilt(tuple(loop.turn_ids)))
-        logger.info(
-            "context_rebuilt %s changed=%s kept=%d in_hand=%d outside=%d "
-            "recalled=%d rerank=%s screen=%s decision=%s",
-            describe((loop.agent, loop.subagent)),
-            rebuilt.changed,
-            rebuilt.kept,
-            rebuilt.in_hand,
-            rebuilt.outside,
-            rebuilt.recalled,
-            rebuilt.rerank or "-",
-            rebuilt.screen or "-",
-            rebuilt.decision or "-",
-        )
-        return applied.text
 
     async def context_compact(self, ctx: Context, compact: Any = None) -> str:
-        """Drop what this turn no longer needs from the view it is running on.
+        """Apply the selected kind's transient trim tool to this turn's loop.
 
-        **The model-facing description is `CONTEXT_COMPACT_TEXT`** in
-        `slife2.libs.turn.tools` — one text for the model in a turn and for the
-        forced decision call.  This docstring is the code reader's.
+        **The kind owns the body.**  Its runtime's `apply_tool` checks the
+        selection against the live view, hides what it names, updates the
+        turn-scoped state and answers the report.  This handler owns only the
+        live-loop lookup and the turn-token check.
 
-        **The tool, not the decision.**  The selector is the context plugin's
-        (`__context_compact_helper`), and what this side owns is the live loop: the
-        state a compaction hides (`Loop.hidden`), the list it must never touch,
-        and the answer's voice in the transcript.  The harness calls this when a
-        turn's measured context crosses the selected policy's `compact_at`, and
-        the model may call it itself — the call does the same thing either way.
-
-        **The record is untouched, and the view is the whole list.**  A
-        historical turn's messages are hidden the same transient way a spent
-        tool result is; the candidates are the tool results, thinking messages
-        and tool-exchange leaders, which are the ones that can be named (a
-        turn's opening user message is fixed; a historical turn as a whole is
-        `_context_rebuild`'s).  Hidden messages stay in
-        `loop.messages`, the turn's saved row and the store's live-context list;
-        only the list the model is sent shrinks (`slife2.libs.turn.compact`).
-        The next turn starts from the full conversation; `_context_rebuild` is
-        the tool that changes the durable live-context list.
-
-        **The arguments are the selection, and a call must carry one.**  The
-        model's own call passes `compact`; the harness's automatic call carries
-        the ids its selector returned.  A call without `compact` is refused —
-        the selector is asked by the harness before the call, never by an empty
-        call's body.  An id is written exactly as its `[MESSAGE:{"id": …}]`
-        annotation shows it; the schema states the fixed two and the exchange
-        rule.  **A half-named exchange stays whole and the rest of the
-        selection applies**; the answer names the pair that stayed.  A selection
-        naming an id the view did not offer is refused with a tool error naming
-        why, so it can be corrected while the view stays whole.
+        **The arguments are the selection, and a call must carry one** for a
+        parameterized kind; a kind whose tool is parameterless ignores the
+        argument and asks its decision inside the body.  The model's own call
+        passes `compact`; the harness's automatic call carries what its helper
+        or the kind returned.
         """
-        # The parameter shadows the module for this body; the view helpers are
-        # this alias, and `compact` is the selection the model named.
-        from slife2.libs.live_context.kinds.dual_granularity import (
-            compact as compact_view,
-        )
-
         conversation_id = request_conversation(ctx)
         if not conversation_id:
             return "No live conversation to compact."
@@ -2815,53 +2768,33 @@ class AgentCore:
         # an untokened call cannot be the other live turn's.
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to compact."
-        at = compact_view.opening(loop.messages)
-        if at is None:
-            return "This turn has no opening message; nothing to compact."
+        runtime = kind_runtime(loop.policy)
+        tool = tool_for(loop.policy, "trim")
         try:
-            result = await self.runtime.apply_compaction(
-                conversation_id,
-                loop,
-                loop.turn_model,
-                selection=compact,
-                context_tokens=measured_tokens(loop.live, loop.context_tokens),
-                prompt_window=loop.turn_prompt_window,
+            return await runtime.apply_tool(
+                self._context_ctx(loop), tool.name, {"compact": compact}
             )
-        except compact_view.Refusal as exc:
+        except ToolRefusal as exc:
             raise ToolError(str(exc)) from None
-        if result.dropped and loop.live is not None:
-            # **The whole hidden set**, for a display following the model's
-            # live view; a selection that dropped nothing changed nothing.
-            loop.live.view_changed(ViewCompacted(tuple(sorted(loop.hidden))))
-        logger.info(
-            "context_compact %s seen=%d dropped=%d held=%d decision=%s hold=%s",
-            describe((loop.agent, loop.subagent)),
-            result.seen,
-            result.dropped,
-            len(result.held),
-            result.decision or "ok",
-            loop.compact_hold,
-        )
-        return compact_view.report(result)
 
     async def context_usage(self, ctx: Context) -> str:
         """How full this turn's context is — the model's own read, on demand.
 
         **The bar's figure is the person's; this is the model's.**  The status
-        bar shows the last measured call and the reports carry an estimate after
-        a rebuild or compaction; between them the model had no way to know how
-        close it was to the automatic threshold.  It asks here instead, and the
-        answer is the last completed call's own `total_tokens` — the same figure
-        the bar shows and the policy's due check compares — plus the threshold
-        it will be compacted at.  **Not an estimate**: a measurement is what the
-        threshold acts on, so the model decides on the same number the harness
-        will.
+        bar shows the last measured call and the reports carry an estimate
+        after a rebuild or compaction; between them the model had no way to
+        know how close it was to the automatic threshold.  It asks here
+        instead, and the answer is the last completed call's own
+        `total_tokens` — the same figure the bar shows and the policy's due
+        check compares — plus the threshold it will be compacted at.  **Not an
+        estimate**: a measurement is what the threshold acts on.
 
         **The same live-turn rule as the other live tools.**  A call from
         another turn on this conversation is not this turn's, and a missing
         conversation has nothing to measure; both are answered as sentences
-        rather than errors, because "there is no live turn" is an answer to the
-        question that was asked.
+        rather than errors, because "there is no live turn" is an answer to
+        the question that was asked.  The selected kind's runtime formats the
+        answer.
         """
         conversation_id = request_conversation(ctx)
         if not conversation_id:
@@ -2870,12 +2803,9 @@ class AgentCore:
         caller = turn_of(request_meta(ctx))
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to measure."
-        last = loop.live.last_usage.total_tokens if loop.live is not None else 0
-        return compact.usage_report(
-            last,
-            loop.turn_prompt_window,
-            compact_at=loop.policy.settings.compact_at,
-        )
+        runtime = kind_runtime(loop.policy)
+        tool = tool_for(loop.policy, "usage")
+        return await runtime.apply_tool(self._context_ctx(loop), tool.name, {})
 
     async def check_background_call(self, task_id: str, ctx: Context) -> dict[str, Any]:
         """Where one background call stands.

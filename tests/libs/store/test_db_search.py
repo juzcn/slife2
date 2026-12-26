@@ -1025,9 +1025,9 @@ async def test_the_writes_happen_on_another_thread(tmp_path) -> None:
     seen: dict[str, int] = {}
     original = store._write_turn
 
-    def spy(record, vectors):
+    def spy(record, vectors, messages, live):
         seen["writes"] = threading.get_ident()
-        return original(record, vectors)
+        return original(record, vectors, messages, live)
 
     store._write_turn = spy  # type: ignore[method-assign]
     seen["loop"] = threading.get_ident()

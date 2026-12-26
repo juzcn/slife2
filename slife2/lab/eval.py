@@ -70,6 +70,8 @@ from slife2.libs.host.context_config import (
     TraceSettings,
     load_context_config,
 )
+from slife2.libs.live_context.contract import MessagesPolicy
+from slife2.libs.live_context.registry import kind_runtime
 from slife2.libs.model.base import LLMBackend, Stream
 from slife2.libs.store.db import TurnStore, database_path
 from slife2.libs.store.index import MAX_PAGE
@@ -189,6 +191,7 @@ async def _run_case(
     *,
     agent: str,
     trace_dir: Path,
+    policy: MessagesPolicy,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Run one case in a fresh conversation named *agent*.
 
@@ -209,10 +212,16 @@ async def _run_case(
         if turn_id <= 0:
             raise RuntimeError("remember answered without a turn id")
         history_ids.append(turn_id)
+    runtime = kind_runtime(policy)
     if case.history:
         store = TurnStore(database_path(agent))
         wanted = [history_ids[index - 1] for index in case.initial_context()]
-        store.set_context_turns(wanted)
+        records, _missing = store.fetch_turns(wanted)
+        counts = {
+            record.turn_id: record.messages for record in records if not record.body_unreadable
+        }
+        state = runtime.initial_state(wanted, counts)
+        store.set_context(policy.kind, runtime.encode_state(state))
     answers: list[str] = []
     usages: list[dict[str, Any]] = []
     iterations = 0
@@ -236,7 +245,12 @@ async def _run_case(
     answer = answers[-1] if answers else ""
     success, failed = evaluate_expectation(case.expect, answer)
     store = TurnStore(database_path(agent))
-    final_context = store.context_turns()
+    stored_context = store.context()
+    final_context = (
+        runtime.state_turns(runtime.decode_state(stored_context.state))
+        if stored_context is not None and stored_context.kind == policy.kind
+        else []
+    )
     records = _read_turns(store)
     history_set = set(history_ids)
     task_records = [record for record in records if record.turn_id not in history_set]
@@ -677,6 +691,7 @@ async def _run_condition(
                                 case,
                                 agent=agent,
                                 trace_dir=trace_dir,
+                                policy=cond_config.messages_policy,
                             )
                         except Exception as exc:  # noqa: BLE001 — one failed run is a row
                             row = {

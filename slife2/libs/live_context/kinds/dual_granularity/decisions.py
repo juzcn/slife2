@@ -669,36 +669,6 @@ def parse_screen(text: str) -> tuple[list[int] | None, str]:
     return selection["context"], ""
 
 
-def union(base: Sequence[int], recalled: Sequence[int]) -> list[int]:
-    """Kept and recalled, joined by id, in time order.
-
-    Sorted and not concatenated: membership is the union and *order* is time,
-    because the render order is chronological in every case — that is the
-    restore contract and not a choice.  A set rather than a merge, so that a turn
-    both kept and recalled appears once without anything having to notice.
-    """
-    return sorted(set(base) | set(recalled))
-
-
-def gate(
-    ranked: Sequence[tuple[int, float | None]], minimum: float
-) -> list[tuple[int, float | None]]:
-    """Drop the ranked candidates whose *measured* similarity is below a floor.
-
-    **A candidate with no number is exempt**, and that is the half worth stating:
-    a fused score is a function of rank position and carries no magnitude to
-    threshold, so a floor can only gate a similarity the store actually
-    measured — and a turn found by the keyword leg alone has not been measured
-    against anything.  An exact match is a stronger signal than a cosine
-    neighbourhood, and "no number" is not evidence against it.
-    """
-    return [
-        (turn_id, similarity)
-        for turn_id, similarity in ranked
-        if similarity is None or similarity >= minimum
-    ]
-
-
 def fit_budget(
     ranked: Sequence[int], costs: Mapping[int, int], budget: int
 ) -> list[int]:
