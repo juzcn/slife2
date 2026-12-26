@@ -163,8 +163,8 @@ markers = [
 line-length = 88
 target-version = "py313"
 # Content, not project source: skills and jobs are somebody else's playbooks and
-# the home's own code, and tools/ is what the model composes for one job.
-extend-exclude = ["skills", "jobs", "tools"]
+# the home's own code.
+extend-exclude = ["skills", "jobs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "BLE"]
