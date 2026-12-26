@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `messages.live_context` kinds are now isolated library packages under
+  `slife2/libs/live_context/kinds/`: the registry builds a kind lazily by name
+  and the kind owns its policy rules, settings class and `context.yaml`
+  fields, harness tools (names, descriptions, schemas, helpers) and decision
+  templates. The dual-granularity kind moved to `kinds/dual_granularity/`
+  unchanged. The tool schema is policy-derived: `required_autoload(policy)` is
+  the base required set plus the selected policy's tools, and the catalogue's
+  model-visible harness set is the fixed base plus the policy's
+  `model_visible_tools()`, so only the selected kind's harness pairs pass the
+  gate.
 - A home that is a checkout reads its own `machine.yaml` instead of
   `~/.slife2/machine.yaml`, by the same `checkout_root` test as `data_dir` asked
   of the home — so a client and the servers it spawns (whose home arrives as

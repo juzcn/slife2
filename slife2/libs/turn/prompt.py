@@ -1,12 +1,12 @@
 """Rendering the text this system puts in front of a model.
 
-Four templates, and two entry points: the **system prompt** (`system.j2`),
-rendered when a conversation starts; the **recall instruction**, which
-`slife2.libs.turn.context` renders per turn; the **agent-task opening**
-(`slife2.plugins.agent_task.server`); and the **subagent's prompt**
-(`subagent.j2`), which says what a subagent is, whose it is, and where its
-work comes from.  All four ship in `slife2/libs/turn/templates/`.  They are
-all prompts with holes in them, so they are all templates here rather than one
+The shipped prompt templates — the **system prompt** (`system.j2`), rendered
+when a conversation starts; the **agent-task opening** (`slife2.plugins.agent_task.server`);
+and the **subagent's prompt** (`subagent.j2`) — live in
+`slife2/libs/turn/templates/`.  A `messages.live_context` kind's decision
+instructions are its own templates beside its package
+(`slife2.libs.live_context.kinds.dual_granularity/templates/`).  They are all
+prompts with holes in them, so they are all templates here rather than one
 template and one f-string.
 
 **The two entry points are the difference between the prompt and an

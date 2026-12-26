@@ -1403,13 +1403,13 @@ dotted path.
 
 | Surface | Policy | Keys |
 |---|---|---|
-| `tool_schema.tool_load` | Shipped kind `autoload_unload`; no new kinds planned. | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `REQUIRED_AUTOLOAD` must be present). |
+| `tool_schema.tool_load` | Shipped kind `autoload_unload`; no new kinds planned. | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `required_autoload(policy)` — the base `REQUIRED_AUTOLOAD` plus the selected `messages.live_context` policy's required tools — must be present). |
 | `messages.tool_result` | Shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — the UTF-8 byte window (default 32768, minimum 2048), shared by the harness's fitting and the cabinet readers' cap. |
-| `messages.live_context` | Shipped kind `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together. | `ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`, `rerank_min_score`, `compact_at` (below). |
+| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kind `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together. | The kind's own settings class and fields (`dual_granularity`: `ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`, `rerank_min_score`, `compact_at`, below). |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
-| `kind` | The policy implementation (`slife2.libs.turn.policy`); shipped: `dual_granularity`. |
+| `kind` | The policy implementation (`slife2.libs.live_context.kinds.<kind>`); shipped: `dual_granularity`. |
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
@@ -1428,7 +1428,7 @@ view check of a selection (`compact_unknown`); compaction methods render the
 live view (`compact_view`), decide whether the threshold is due and project the
 selector's view and candidates (`compact_due`), hide the selected messages
 under the policy's exchange rule (`compact_apply`), and price the view left
-(`compact_usage`) (`slife2.libs.turn.policy`). The decision model's
+(`compact_usage`) (`slife2.libs.live_context.contract`). The decision model's
 `keep`/`recall`, the screen and the live selector are the judgement halves; the
 harness still checks selections against the view. The `tool_load` policy owns
 the loaded set's autoload and unload; the `tool_result` policy owns the fitting
@@ -1437,10 +1437,19 @@ example `dual_granularity_tight` with a lower ceiling or a different
 `compact_at`) gives two selectable, comparable policies — an experiment is a
 definition and a one-line selection, not a code change. `dual_granularity` is
 the shipped `messages.live_context` definition and the behaviour the rules above describe;
-a new kind is registered in that surface's registry (`MESSAGES_POLICY_KINDS`,
-`TOOL_LOAD_POLICY_KINDS`, `TOOL_RESULT_POLICY_KINDS`), and the live agent, its
-subagents, agent tasks and the eval lane all read the selected `messages`
-policy's `compact_at`. Offline replay (`slife2.lab.replay`) recomputes the
+a new `messages.live_context` kind is one package under
+`slife2.libs.live_context.kinds/`, registered lazily by name in
+`slife2.libs.live_context.registry` (`kind_spec`: its settings class, its
+definition fields, its policy builder) — shared code imports the contract and
+the registry, never a kind package.  **The kind owns its harness tools**:
+`MessagesPolicy.tools()` names the select, trim and usage tools, their
+descriptions, schemas and helpers; the agent server registers them by role,
+`required_autoload(policy)` is the base list plus the policy's required names,
+and the catalogue's model-visible harness set is the fixed base plus the
+selected policy's `model_visible_tools()`.  The `tool_load` and `tool_result`
+kinds stay in `slife2.libs.turn.policy` (`TOOL_LOAD_POLICY_KINDS`,
+`TOOL_RESULT_POLICY_KINDS`).  The live agent, its subagents, agent tasks and
+the eval lane all read the selected `messages` policy's `compact_at`. Offline replay (`slife2.lab.replay`) recomputes the
 `messages.live_context` definition's rebuild half — ceiling, `min_similarity`,
 `rerank_min_score`, cost, fit and render — from the recorded funnel;
 `keyword_weight` and `recall_page_limit` shaped the live retrieval, so they are

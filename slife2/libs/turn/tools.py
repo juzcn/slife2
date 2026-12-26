@@ -29,10 +29,11 @@ that varies about it, which is who calls it:
   machinery calls it on the model's behalf, at a moment the machinery decides,
   and it would be called whether or not the model ever chose it.  *LLM-visible*
   is why there are so few: the call is written into the conversation as a pair,
-  and a pair has to name a tool the request declares.  **There are three**,
-  `_check_new_input`, `_context_compact` and `_context_rebuild`, and that is the
-  whole class.  The last two are the ones whose model call is *wanted* as well
-  as harmless: a turn that sees its own context filling may ask for the same
+  and a pair has to name a tool the request declares.  **The fixed one is
+  `_check_new_input`**; the other two are the selected `messages.live_context`
+  policy's own tools (`MessagesPolicy.tools()`; the shipped kind names them
+  `_context_compact` and `_context_rebuild`), and that is the whole class.  The
+  policy's two are the ones whose model call is *wanted* as well as harmless: a turn that sees its own context filling may ask for the same
   compaction the harness would have asked for at the next threshold, and a turn
   that sees an unrelated message arrive may ask for the history to be rebuilt
   around it.
