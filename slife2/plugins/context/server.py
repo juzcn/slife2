@@ -2063,16 +2063,14 @@ def build_server(
         # a rebuild cannot reconstruct — and dropping it would silently delete
         # the user's own message from a turn that was cut off mid-flight.
         #
-        # **`carried` is a count *from the end*, and it is the caller's word that
-        # the run is the end.**  Nothing here can check that: the ids and the
-        # messages arrive as two shapes and are joined by neither, so a caller
-        # whose unbacked messages sat somewhere else would be handed back the
-        # wrong slice and told nothing.  `AgentCore.context_rebuild` is the
-        # caller that can pass a nonzero `carried`, and `Loop.covered` is where
-        # it keeps the run at the end — a turn that follows unbacked messages
-        # does not join `turn_ids`, which is what keeps the count honest.  An
-        # agent task's own `context_rebuild` carries its opening the same way
-        # with `publish=False`; it records nothing, but it still has a turn.
+        # **`carried` is a count *from the end*, and it is the caller's word
+        # that the tail is at the end.**  Nothing here can check that: the ids
+        # and the messages arrive as two shapes and are joined by neither.
+        # `AgentCore.context_rebuild` passes a nonzero `carried` for the turn
+        # running, whose messages follow the backed prefix (`Loop.covered`
+        # equals its opening index), so the tail is always the end of the list.
+        # An agent task's own `context_rebuild` carries its opening the same
+        # way with `publish=False`; it records nothing, but it still has a turn.
         if carried > 0:
             rebuilt.extend(dict(message) for message in messages[-carried:])
         if tracing:

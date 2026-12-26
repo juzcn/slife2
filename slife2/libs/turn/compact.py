@@ -44,7 +44,7 @@ only trims what lies between a turn's question and the running turn's opening.
 A tool exchange is dropped by naming both members (see :func:`split_exchanges`);
 a half-named exchange stays whole and the rest of the selection applies.  One
 row is one complete turn, so every message of a historical turn carries its
-turn's id; an unbacked carried message carries none and is never a candidate.
+turn's id; a message with no turn id (the system prompt) is never a candidate.
 
 **The selection is the model's; the harness checks it against the view.**  The
 selector is asked which live messages this turn no longer needs, over the same
@@ -196,7 +196,7 @@ def _turn_position(mid: str) -> tuple[str, int] | None:
     """`(turn prefix, row index)` of a historical live id, or `None`.
 
     The running turn's `cur.N` ids are not historical positions, and an empty
-    id (system, or an unbacked carried message) has no turn at all.
+    id (the system prompt) has no turn at all.
     """
     if not mid or mid.startswith(CURRENT_PREFIX):
         return None
@@ -430,10 +430,9 @@ def split_exchanges(view: Sequence[Message], ids: Collection[str]) -> list[list[
     rest of the selection is applied**.  The harness does **not** complete a
     half-named exchange: the safe direction is to keep the pair.  Every
     message of a historical turn carries the turn's id and a turn is stored
-    whole, so the exchange's members are all nameable; an unbacked carried
-    exchange carries no ids and is never named in the first place.  The
-    returned groups are the ids that stayed; `compact_context` filters them out
-    of the drop and records them in `Compacted.held`.
+    whole, so the exchange's members are all nameable.  The returned groups
+    are the ids that stayed; `compact_context` filters them out of the drop
+    and records them in `Compacted.held`.
     """
     chosen = set(ids)
     split: list[list[str]] = []

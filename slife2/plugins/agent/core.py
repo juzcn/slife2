@@ -1792,8 +1792,8 @@ class AgentCore:
         answered 500 — and it is not what this changes.  What it changes is the
         one part of a failed turn that can make every *later* turn fail the same
         way: an attached image the provider refuses is carried by every request
-        that follows, because a failed turn's messages are left unbacked and ride
-        the next rebuild's carried tail verbatim.  There is then no way forward
+        that follows, because a failed turn's messages stay in the conversation
+        and in the record.  There is then no way forward
         at all — not a retry, not a new terminal, because the loop lives in this
         process — and that is the state this repairs.
 
@@ -2063,6 +2063,14 @@ class AgentCore:
                 # announcement, so the handler can tell a turn announced from one
                 # that died before it could be.
                 tap: Tap | None = None
+                # **The opening's index, set before anything in the turn can
+                # fail.**  `covered` is the list length a backed prefix ends
+                # at, so before a turn starts the two are the same number; a
+                # turn that dies before `run_turn_into` (a restore that cannot
+                # be made) still claims its opening message against this
+                # boundary.  A successful restore replaces the list and
+                # resets `covered`, so the index is taken again below.
+                loop.turn_opening = len(loop.messages)
                 try:
                     # **Inside the lock, and here rather than when the loop is
                     # built.**  A restore replaces the message list wholesale, so
@@ -2076,6 +2084,7 @@ class AgentCore:
                     if not loop.restored:
                         await self.restore_into(loop)
                         loop.restored = True
+                        loop.turn_opening = len(loop.messages)
                     tap = self.watching.start_tap(
                         key, TurnStarted(item.prompt, item.channel)
                     )
@@ -2167,13 +2176,10 @@ class AgentCore:
                     # before its announcement has no tap to tell.
                     if tap is not None:
                         tap.writing = written
-                    # An id backs a *prefix*, so it can only be claimed when
-                    # this turn began on a wholly backed list — where it began
-                    # being `began`, derived rather than kept because
-                    # `keep_opening` may have put the opening message in here.
-                    # The field is the opening's index, moved by a rebuild's
-                    # prefix replacement.
-                    began = loop.turn_opening
+                    # **The id is claimed to the end of the list.**  `covered`
+                    # was the list length when the turn opened and moved with a
+                    # rebuild's prefix replacement, so the messages after it are
+                    # exactly this turn's own; claiming advances it to the end.
                     if isinstance(exc, Exception):
                         # **A failure waits for its own row.**  A store or
                         # cabinet refusal is a hard failure: the turn is
@@ -2185,10 +2191,7 @@ class AgentCore:
                         try:
                             turn_id = await asyncio.shield(written)
                         except asyncio.CancelledError:
-                            if loop.covered == began:
-                                loop.record_pending = PendingRecord(
-                                    written, outcome, item
-                                )
+                            loop.record_pending = PendingRecord(written, outcome, item)
                             raise
                         except Exception as refusal:  # noqa: BLE001 - a refused write is a hard failure
                             logger.warning(
@@ -2202,10 +2205,10 @@ class AgentCore:
                             if tap is not None:
                                 self.watching.drop_if(key, tap)
                         else:
-                            if turn_id is not None and loop.covered == began:
-                                loop.covered += len(loop.messages) - began
+                            if turn_id is not None:
+                                loop.covered = len(loop.messages)
                                 self.recorder.address_turn(loop, outcome, item, turn_id)
-                    elif loop.covered == began:
+                    else:
                         # **An interruption is claimed once its row lands.**
                         # The picture is in the cabinet, so an id no longer
                         # risks the retry image; a refused write is a hard
@@ -2227,11 +2230,9 @@ class AgentCore:
                         turn_id = await asyncio.shield(written)
                     except asyncio.CancelledError:
                         # The turn itself succeeded; its messages stay and the
-                        # row is on its way.  The next turn writes the footnote —
-                        # but only a turn that began on a wholly backed list can
-                        # have its id claimed (the same prefix rule as above).
-                        if loop.covered == loop.turn_opening:
-                            loop.record_pending = PendingRecord(written, outcome, item)
+                        # row is on its way.  The next turn settles the task,
+                        # claims its id and writes the footnote.
+                        loop.record_pending = PendingRecord(written, outcome, item)
                         raise
                     except Exception as refusal:  # noqa: BLE001 - a refused write is a hard failure
                         # **A record that is refused fails the turn.**  Roll the
@@ -2258,42 +2259,15 @@ class AgentCore:
                     # The store has this turn now, and `record_into` has put its
                     # id on the tap — where a watcher's snapshot decision reads
                     # it.  The local `turn_id` is what `covered` and
-                    # `address_turn` below are built from.
-                    # **A turn joins `turn_ids` only when the list it follows is
-                    # wholly accounted for**, and this is the second half of what
-                    # `covered` means.  `covered` is a count from the *start*, so
-                    # the ids it stands for have to describe a prefix of
-                    # `messages` — and an unbacked run in front of this turn (a
-                    # cancelled or failed turn, or one the store refused to
-                    # record) makes that impossible: the id would be counted as
-                    # covering messages that are not its own, and the next
-                    # rebuild's `carried = len(messages) - covered` would then be
-                    # read off the wrong end of the list — silently dropping the
-                    # unbacked messages *and* re-appending this turn's own tail a
-                    # second time.
-                    #
-                    # Such a turn's messages stay in the carried run instead:
-                    # verbatim, in order, and not addressable (a keep-list cannot
-                    # name a turn the loop cannot name either).  The row is still
-                    # written — a turn that happened is recorded however it ended
-                    # (`remember_turn`) — and the rebuild that next changes the
-                    # context carries the whole run back in beside the turns it
-                    # keeps, which is what makes this a delay rather than a loss.
-                    if turn_id is not None and loop.covered == loop.turn_opening:
-                        # **Only what this turn appended is covered.**  Setting
-                        # `covered` to the whole list counted the carried tail
-                        # with it — a cancelled turn's unbacked messages, which
-                        # no id here accounts for — and the next rebuild reads
-                        # `carried = len(messages) - covered`, so its tail came
-                        # out zero and the user's own message was dropped from
-                        # the conversation.  The turn's own messages are exactly
-                        # the ones appended since `before`, and they are the whole
-                        # of the run because the guard above says nothing was
-                        # carried into this turn.
-                        loop.covered += len(loop.messages) - loop.turn_opening
-                        # ...and it is addressable now, which is what the next
-                        # turn's decision needs: a turn it cannot name is
-                        # one a keep-list cannot keep.
+                    # `address_turn` below are built from.  **The id covers
+                    # exactly what follows the backed prefix**: `covered` was
+                    # the list length when the turn opened (or the rebuild's
+                    # opening index afterwards, moved with it), so the messages
+                    # after it are this turn's own; claiming advances `covered`
+                    # to the end and makes the turn addressable — a keep-list
+                    # can name it from then on.
+                    if turn_id is not None:
+                        loop.covered = len(loop.messages)
                         self.recorder.address_turn(loop, outcome, item, turn_id)
         finally:
             # On every path, including a cancellation while queued: the turn

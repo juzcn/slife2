@@ -2373,27 +2373,20 @@ async def test_a_subagents_failed_turn_is_recorded_in_its_own_store(
 async def test_a_turn_that_follows_an_unrecorded_one_keeps_it_in_the_context(
     hub,
 ) -> None:
-    """**The turn after a failed one takes up the failed turn's id.**
+    """**The turn after a failed one keeps it in the conversation, once.**
 
-    A turn whose `record` could not be waited for — a failed turn, whose write is
-    detached because a cancelled handler cannot await — is left unbacked for one
-    turn, and the next rebuild carries its messages verbatim.  That is only
-    expressible while the unbacked run is still at the end of the list: a
-    *later* turn that does get an id sits behind messages its id does not
-    describe, and `covered` can no longer be read as a prefix.  Reading
-    `len(messages) - covered` off the wrong end then took the newest turn's own
-    tail, re-appended it *after* a list the log had just rebuilt it into, and
-    silently dropped the message the mechanism exists to keep.
+    A failed turn stays in the live list and its row is written; the rebuild
+    carries the turn running's own messages verbatim (`len(messages) - covered`),
+    so reading that count off the wrong end would re-append a list the log had
+    just rebuilt it into and silently drop the message the mechanism exists to
+    keep.
 
-    **And the id has to be picked up, or the run never becomes backed at all.**
-    Left unclaimed, `covered` can never advance again — the guard a turn joins
-    `turn_ids` by is never true once a carried run exists, and a rebuild
-    re-appends that run at the end of a list `covered` does not count — so every
-    later turn is unaddressable *and* recallable: the store holds its row, and a
-    recall that names it renders that turn from the row and re-appends the same
-    messages verbatim.  The exchange then appears twice in the list the turn runs
-    on, which is what the recall below is here to catch: it names the recorded
-    turn, and the same conversation is asserted to come out of it once.
+    **And the interrupted turn's write is settled at the next turn's start**
+    (`settle_record`), so `covered` and `turn_ids` stay in step: a turn that is
+    not claimed is unaddressable *and* recallable — the store holds its row and
+    a recall would render it from the row beside the live copy, so the same
+    exchange appears twice.  The recall below names the recorded turn and the
+    same conversation is asserted to come out of it once.
 
     Asserted through the model, which is the only reader that matters: the third
     turn is sent the whole conversation, in order, once.
@@ -2958,10 +2951,10 @@ async def test_a_refused_image_does_not_end_the_conversation(context, hub) -> No
     """The repair: the pixels go, the words stay, and the next turn runs.
 
     What is wrong without it is not the failed turn — that is recorded, and the
-    person's own message stays in the conversation — but every turn *after* it.
-    A failed turn's messages are left unbacked, so the next rebuild carries them
-    verbatim, and a picture the provider refused is refused again by every
-    request that follows.  The loop lives in the server process and outlives the
+    person's own message stays in the conversation — but every turn *after* it:
+    the failed turn's messages stay in the conversation and in the record, so a
+    picture the provider refused is refused again by every request that
+    follows.  The loop lives in the server process and outlives the
     terminal, so there is no restart that gets back to a usable conversation:
     that is the state this asserts against.
     """

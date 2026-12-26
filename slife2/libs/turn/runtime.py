@@ -104,10 +104,9 @@ class Restored:
     """A conversation put back on the context it had when it last stopped.
 
     `covered` is every message, because a restore carries nothing in front of
-    it: an unbacked tail is a fact about the list the caller held, not about
-    the store's answer.  `context_tokens` is the last restored turn's own
-    figure — the number a status bar would show — or 0 when no size was
-    measured.
+    it: the stored list is the whole conversation it answers with.
+    `context_tokens` is the last restored turn's own figure — the number a
+    status bar would show — or 0 when no size was measured.
     """
 
     messages: list[Message]
@@ -121,7 +120,8 @@ class Rebuilt:
     """What a turn runs on after the decision was made.
 
     `covered` counts the rebuilt turns; what follows them is the caller's
-    carried tail, which the store re-appended verbatim.  The decision's own
+    carried tail — the turn running's own messages — which the store
+    re-appended verbatim.  The decision's own
     counts and statuses travel here rather than as an event: the call is a
     harness tool's, and the pair it writes is what reports it.
     """
@@ -943,11 +943,12 @@ class TurnRuntime:
         are carried so the decision's instruction prints the same one.
 
         `carried` is what the message list holds beyond the turns in
-        `turn_ids`: the **unbacked run at its end** — a cancelled turn's
-        repair, a failed turn, a turn the store would not record.  It is
-        exactly `len(messages) - covered` because `covered` counts a prefix.
-        The store puts those messages back verbatim, so a rebuild replaces the
-        *turns* without destroying something that has no turn to be replaced by.
+        `turn_ids`: **the turn running's own messages** — its opening and
+        anything appended so far.  It is exactly `len(messages) - covered`
+        because `covered` counts a prefix and equals the opening's index while
+        a turn runs.  The store puts those messages back verbatim, so a
+        rebuild replaces the *turns* without destroying the message that opened
+        the turn it is running on.
 
         **`publish=False` is the clone an agent task runs on.**  The decision is
         that turn's own and is not written back: a task records nothing, so its

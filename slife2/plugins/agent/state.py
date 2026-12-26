@@ -288,50 +288,31 @@ class Loop:
     turn_ids: list[int] = field(default_factory=list)
     #: How many of `messages` those ids account for — the system prompt, then
     #: each turn in the list, in order.  What follows is the **carried tail**:
-    #: messages this conversation holds that no turn in the list covers, which a
-    #: rebuild takes back verbatim rather than reconstructing.
+    #: the turn running's own messages (its opening and anything appended so
+    #: far), which no turn in `turn_ids` covers yet and a rebuild takes back
+    #: verbatim rather than reconstructing.
     #:
-    #: **The ids have to describe a *prefix*, and that is the invariant the whole
-    #: count rests on.**  `_context_rebuild`'s body hands `len(messages) - covered`
-    #: to the store as "how many messages at the end no turn accounts for", and
-    #: the store re-appends `messages[-carried:]` — so an unbacked run that is not
-    #: at the end would be read off the wrong end of the list entirely.
-    #:
-    #: A turn is unbacked only while its write is *pending*: it was interrupted
-    #: (the caller is gone) or its caller was cancelled during the save of a turn
-    #: that had already finished.  `Recorder.settle_record` takes the id up on the next
-    #: turn and the messages become addressable.  **A write that is refused is a
-    #: hard failure**: the turn's messages are rolled back to this prefix, so a
-    #: silent unaddressable run cannot be left behind.  A count is enough here
-    #: because of that rule, and it is what lets a rebuild replace the turns
-    #: without destroying a message that has no turn to be replaced by.
+    #: **The ids have to describe a *prefix*.**  `_context_rebuild`'s body hands
+    #: `len(messages) - covered` to the store as "how many messages at the end
+    #: no turn accounts for", and the store re-appends `messages[-carried:]`.
+    #: While a turn runs `covered` equals `turn_opening` (both set at the turn's
+    #: start and moved together by a rebuild's prefix replacement), so the tail
+    #: is exactly that turn's own messages.  A turn claims its id at its end
+    #: (`covered = len(messages)`); an interrupted turn's write is pending in
+    #: `record_pending` and settled at the next turn's start before anything
+    #: reads `turn_ids` or `covered`.  **A write that is refused is a hard
+    #: failure**: the turn's messages are rolled back to this prefix.
     covered: int = 0
     #: The write of a turn whose caller could not wait for it, kept until the
     #: turn that follows can take up the id it answered with — see
     #: `Recorder.settle_record`.
     #:
-    #: **The id is what makes the run backed, and the write is where it is.**  The
-    #: write is detached because an interrupted caller cannot await and a
-    #: cancellation would cancel an awaited one at its next checkpoint, so by the
-    #: time the turn ends it has not answered.  Left unclaimed for good, the
-    #: turn's messages would stay in the carried run — and once one turn has left
-    #: a run there, the guard below (`covered == before`) is never true again,
-    #: because a rebuild re-appends the run at the end of a list `covered` does
-    #: not count.  Every later turn would then be unaddressable *and*
-    #: recallable: its id never joins `turn_ids`, so `annotate_turn` never writes
-    #: a footnote the model can name it by, while the row is in the log for a
-    #: query recall to find — and the store would render that turn from its row
-    #: and re-append the same messages verbatim, so the exchange appears twice in
-    #: the list the turn runs on.
-    #:
-    #: Set only when the turn began on a wholly backed list (`covered == began`),
-    #: because that is what makes its id describe the whole of what follows that
-    #: prefix.  A refused write does not leave the run: `Recorder.settle_record` rolls it
-    #: back (a hard failure).
-    #:
-    #: **The outcome and item travel with the task** so that `Recorder.settle_record` can
-    #: write the turn's footnote in the same step that claims its id
-    #: (`PendingRecord` says why the two cannot be separated).
+    #: **The write is detached because an interrupted caller cannot await** (and
+    #: a cancellation would cancel an awaited one at its next checkpoint), so
+    #: by the time the turn ends it has not answered.  The next turn settles the
+    #: task, claims the id and writes the footnote in the same step
+    #: (`address_turn`); a refused write rolls the turn back instead.  **The
+    #: outcome and item travel with the task** so that one step can do both.
     record_pending: PendingRecord | None = None
     #: **Set when this conversation has been removed.**  A message already
     #: queued on the loop is waiting for the lock; when it gets in, this is what
