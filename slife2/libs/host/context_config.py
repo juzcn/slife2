@@ -3,15 +3,15 @@
 **No global context policy: context engineering is a tree of surfaces.**  Each
 surface — and, in time, each sub-surface — owns its own named policies and its
 own selection; `slife2.yaml` carries no context section.  Today the tree has
-two top-level surfaces:
+two top-level surfaces, each a container of two leaf sub-surfaces:
 
-* `tool_schema` is a container with two sub-surfaces: `tool_load` (autoload +
-  unload/threshold, kind `autoload_unload`) and `tool_result` (the head of an
-  oversized result + its dump file, kind `keep_head_dump`).
-* `messages` is a leaf (no sub-surfaces yet): each definition is a `kind` plus
-  its parameters (`ceiling`, `recall_page_limit`, `min_similarity`,
-  `keyword_weight`, `rerank_min_score`, `compact_at`), a dual-granularity
-  contract of a turn-granularity rebuild and a message-granularity compaction.
+* `tool_schema` holds `tool_load` (autoload + unload/threshold, kind
+  `autoload_unload`), the tool definitions the model holds.
+* `messages` holds `tool_result` (the head of an oversized result + its dump
+  file, kind `keep_head_dump`) and `live_context` (each definition is a `kind`
+  plus its parameters — `ceiling`, `recall_page_limit`, `min_similarity`,
+  `keyword_weight`, `rerank_min_score`, `compact_at` — a dual-granularity
+  contract of a turn-granularity rebuild and a message-granularity compaction).
 
 Every leaf surface node has `policy:` (the selected definition name) and
 `policies:` (named definitions, each a `kind` and that surface's parameters);
@@ -109,7 +109,7 @@ class TraceSettings:
 class EvalSettings:
     """What `python -m slife2.lab.replay` compares by default for this home."""
 
-    #: Messages policy definition names to replay each event through.  Left out
+    #: `messages.live_context` policy names to replay each event through.  Left out
     #: of the file, load uses `dual_granularity` when defined, otherwise every
     #: defined name; an explicit list is validated against the definitions.
     policies: tuple[str, ...] = ("dual_granularity",)
@@ -182,20 +182,20 @@ class ContextConfig:
         return self.selected("tool_schema.tool_load")
 
     def tool_result_policy(self) -> ToolResultPolicy:
-        """The selected `tool_schema.tool_result` policy."""
-        return self.selected("tool_schema.tool_result")
+        """The selected `messages.tool_result` policy."""
+        return self.selected("messages.tool_result")
 
     def messages_policy(self) -> MessagesPolicy:
-        """The selected `messages` policy."""
-        return self.selected("messages")
+        """The selected `messages.live_context` policy."""
+        return self.selected("messages.live_context")
 
     def messages_names(self) -> tuple[str, ...]:
-        """The defined `messages` policy names, sorted."""
-        return tuple(sorted(self.surfaces["messages"].policies))
+        """The defined `messages.live_context` policy names, sorted."""
+        return tuple(sorted(self.surfaces["messages.live_context"].policies))
 
     def messages_named(self, name: str) -> MessagesPolicy:
-        """The `messages` definition *name* names, or a refusal naming the defined ones."""
-        return self.named("messages", name)
+        """The `messages.live_context` definition *name* names, or a refusal."""
+        return self.named("messages.live_context", name)
 
     def selected_policies(self) -> dict[str, Any]:
         """The selected policy of every surface, keyed by its dotted path."""
@@ -225,7 +225,7 @@ class ContextConfig:
         return path if path.is_absolute() else self._home(home) / path
 
 
-#: The parameters a `messages` policy definition may write.
+#: The parameters a `messages.live_context` policy definition may write.
 _MESSAGES_FIELDS: tuple[Field, ...] = (
     Field(
         "ceiling",
@@ -372,10 +372,11 @@ _TOOL_RESULT_FIELDS: tuple[Field, ...] = (
 
 #: The sub-surfaces each container surface accepts.
 _SURFACE_CHILDREN: dict[str, tuple[str, ...]] = {
-    "tool_schema": ("tool_load", "tool_result"),
-    "messages": (),
+    "tool_schema": ("tool_load",),
+    "messages": ("tool_result", "live_context"),
     "tool_schema.tool_load": (),
-    "tool_schema.tool_result": (),
+    "messages.tool_result": (),
+    "messages.live_context": (),
 }
 
 #: Each leaf surface's settings type, field tuple, kind list and builder.
@@ -394,13 +395,13 @@ _LEAF_SURFACES: dict[
         tool_load_policy_kinds,
         build_tool_load_policy,
     ),
-    "tool_schema.tool_result": (
+    "messages.tool_result": (
         ToolResultSettings(),
         _TOOL_RESULT_FIELDS,
         tool_result_policy_kinds,
         build_tool_result_policy,
     ),
-    "messages": (
+    "messages.live_context": (
         MessagesSettings(),
         _MESSAGES_FIELDS,
         messages_policy_kinds,
@@ -504,7 +505,7 @@ def _layout(
     trace = parse_section(raw.get("trace"), "trace", TraceSettings(), _TRACE_FIELDS)
     raw_eval = raw.get("eval")
     settings = parse_section(raw_eval, "eval", EvalSettings(), _EVAL_FIELDS)
-    messages = surfaces["messages"].policies
+    messages = surfaces["messages.live_context"].policies
     # **An absent `eval.policies` follows the definitions when
     # `dual_granularity` is not one of them.**  The default stays
     # `dual_granularity` when the home defines it; a home that names its
@@ -519,7 +520,7 @@ def _layout(
     for name in settings.policies:
         if name not in messages:
             raise SectionError(
-                f"eval.policies: {name!r} is not a defined messages policy "
+                f"eval.policies: {name!r} is not a defined live_context policy "
                 f"(defined: {defined})"
             )
     return surfaces, trace, settings
@@ -563,13 +564,13 @@ def builtin_context_config() -> ContextConfig:
                 selected=AUTOLOAD_UNLOAD.name,
                 policies={AUTOLOAD_UNLOAD.name: AUTOLOAD_UNLOAD},
             ),
-            "tool_schema.tool_result": Surface(
-                path="tool_schema.tool_result",
+            "messages.tool_result": Surface(
+                path="messages.tool_result",
                 selected=KEEP_HEAD_DUMP.name,
                 policies={KEEP_HEAD_DUMP.name: KEEP_HEAD_DUMP},
             ),
-            "messages": Surface(
-                path="messages",
+            "messages.live_context": Surface(
+                path="messages.live_context",
                 selected=DUAL_GRANULARITY.name,
                 policies={DUAL_GRANULARITY.name: DUAL_GRANULARITY},
             ),

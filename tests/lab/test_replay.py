@@ -32,25 +32,26 @@ tool_schema:
     policies:
       default:
         kind: autoload_unload
+messages:
   tool_result:
     policy: keep_head_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
-messages:
-  policy: dual_granularity
-  policies:
-    dual_granularity:
-      kind: dual_granularity
-      ceiling: 0.8
-      recall_page_limit: 80
-      min_similarity: 0.52
-      keyword_weight: 1.0
-      rerank_min_score: 0.3
-      compact_at: 0.9
-    dual_granularity_tiny:
-      kind: dual_granularity
-      ceiling: 0.0001
+  live_context:
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
+        ceiling: 0.8
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+        compact_at: 0.9
+      dual_granularity_tiny:
+        kind: dual_granularity
+        ceiling: 0.0001
 trace:
   enabled: true
   path: runtime/context-trace
@@ -506,30 +507,31 @@ tool_schema:
     policies:
       default:
         kind: autoload_unload
+messages:
   tool_result:
     policy: keep_head_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
-messages:
-  policy: dual_granularity
-  policies:
-    dual_granularity:
-      kind: dual_granularity
-      ceiling: 0.8
-      recall_page_limit: 80
-      min_similarity: 0.52
-      keyword_weight: 1.0
-      rerank_min_score: 0.3
-      compact_at: 0.9
-    low_floor:
-      kind: dual_granularity
-      ceiling: 0.8
-      rerank_min_score: 0.0
-    different_weight:
-      kind: dual_granularity
-      ceiling: 0.8
-      keyword_weight: 0.5
+  live_context:
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
+        ceiling: 0.8
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+        compact_at: 0.9
+      low_floor:
+        kind: dual_granularity
+        ceiling: 0.8
+        rerank_min_score: 0.0
+      different_weight:
+        kind: dual_granularity
+        ceiling: 0.8
+        keyword_weight: 0.5
 trace:
   enabled: true
   path: runtime/context-trace
@@ -784,7 +786,7 @@ async def test_a_no_headroom_event_reports_the_pool_a_higher_ceiling_cannot_inve
     config = replace(
         _config_with_window(1000),
         context_config=load_context_config(home / "context.yaml").selecting(
-            "messages", "dual_granularity_tiny"
+            "messages.live_context", "dual_granularity_tiny"
         ),
     )
     server = build_server(

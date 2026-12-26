@@ -2318,7 +2318,7 @@ class Config:
 
     @property
     def messages_policy(self) -> MessagesPolicy:
-        """The policy this home's `messages` surface selects from `context.yaml`."""
+        """The policy `messages.live_context` selects from `context.yaml`."""
         return self.context_config.messages_policy()
 
     @property
@@ -2328,7 +2328,7 @@ class Config:
 
     @property
     def tool_result_policy(self) -> ToolResultPolicy:
-        """The policy `tool_schema.tool_result` selects: how a large result is fitted."""
+        """The policy `messages.tool_result` selects: how a large result is fitted."""
         return self.context_config.tool_result_policy()
 
     #: How the window displays the conversation, from `tui:`.  Read by the

@@ -5,7 +5,7 @@ carry, and that text is then carried by *every* request the conversation makes
 afterwards.  Nothing here decides whether an output is the right length — that
 is the tool designer's business — so the whole of it is kept (a `dump`, in the
 cabinet) and what the conversation gets is the **head** of it, cut to
-`tool_schema.tool_result.bytes`, and an address: the `[DUMP:…]` marker names the call, the
+`messages.tool_result.bytes`, and an address: the `[DUMP:…]` marker names the call, the
 file's size and its path, and the model reads the rest with `dump_read` or
 finds a part of it with `dump_grep`.
 
@@ -113,7 +113,7 @@ def window(*, call: str, text: str, where: str, size: int, budget: int) -> str:
 
     if text_size(render(0)) > budget:
         raise ValueError(
-            f"a `tool_schema.tool_result.bytes` window of {budget} cannot hold the "
+            f"a `messages.tool_result.bytes` window of {budget} cannot hold the "
             f"window's own address ({text_size(render(0))} bytes), so the "
             f"output could not be read back — raise it"
         )

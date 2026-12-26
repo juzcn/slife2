@@ -852,7 +852,7 @@ socket, or clock. The iteration cap is `agent.max_iterations` and the compaction
 threshold is the selected `messages` surface policy's `compact_at`; both are
 read when the conversation starts — the same moment its model and system prompt
 are read — so an edit reaches the next conversation, not the one already capped
-by the old value. The `messages` policy owns both granularities of its contract:
+by the old value. The `messages.live_context` policy owns both granularities of its contract:
 a turn-granularity rebuild and a message-granularity compaction, used together
 (§5.5). `max_iterations: 0`
 or an absent key means no cap: a number nobody wrote is a bound nobody chose. A
@@ -875,7 +875,7 @@ stored body with the same damage fails at the row instead (§8.1).
 **The context compaction is a view, not an edit.** The loop is handed a `present`
 callback with the list it advances; the model is sent `present(messages)` and
 the record is `messages`. `_context_compact` (§5.3) is called by the harness when
-the last call's `total_tokens` crosses the selected `messages` policy's `compact_at` of the
+the last call's `total_tokens` crosses the selected `messages.live_context` policy's `compact_at` of the
 conversation's **prompt budget** — the model's window minus the completion
 request it carries (`max_tokens`), because a provider counts both against one
 window — or by the model itself. A compaction that dropped something leaves the
@@ -936,13 +936,13 @@ a worker — is readable by any caller.
 
 A tool result too large for the conversation is stored whole as a `dump` row in
 the cabinet, keyed by the tool call id. The conversation carries a fixed
-**head** of it within the selected `tool_schema.tool_result` policy's `bytes`; the marker in front of the head names
+**head** of it within the selected `messages.tool_result` policy's `bytes`; the marker in front of the head names
 the call, the file's byte size, and its path relative to the data directory, so
 moving the home does not invalidate the marker. The size is one `stat` of the
 file the cabinet wrote; the marker counts no lines and no characters.
 
 **The bound is bytes, not tokens.** It is a size cap on one result, not a token
-accounting of the conversation; the selected `messages` policy's `ceiling` is
+accounting of the conversation; the selected `messages.live_context` policy's `ceiling` is
 the token guard. Bytes cost one expression to measure and track text volume
 across scripts better than characters do; the readers' addresses stay
 characters.
@@ -1322,7 +1322,7 @@ Rules:
 
 **The context compaction is a view, not an edit.** `_context_compact` hides the
 live ids this turn no longer needs from the list the rest of the turn is sent.
-The selected `messages` policy's compaction half renders that view and decides the exchange
+The selected `messages.live_context` policy's compaction half renders that view and decides the exchange
 rule (`libs/turn/policy.py`); the shipped kind's pure rules live in
 `libs/turn/compact.py`. A call with `compact` is a selection checked against
 the view; a call with no `compact` is refused, and the harness asks
@@ -1370,8 +1370,8 @@ Each surface — and, where a surface has them, each sub-surface — defines its
 own named policies and selects one with `policy:`; a leaf surface node carries
 `policy:` (the selected name) and `policies:` (named definitions, each a `kind`
 plus that surface's parameters), and any other key is a sub-surface. Today
-`tool_schema` is a container with two sub-surfaces, `tool_load` and
-`tool_result`, and `messages` is a leaf (sub-surfaces there are future work).
+`tool_schema` holds `tool_load`, and `messages` holds `tool_result` and
+`live_context`.
 `context.yaml` is delivered like `slife2.yaml`: the installer seeds it (a
 changed shipped copy follows the release, the replaced one is kept as
 `context-deprecated.yaml`), the sdist ships it, and `load` refuses a home
@@ -1383,18 +1383,18 @@ dotted path.
 | Surface | Policy | Keys |
 |---|---|---|
 | `tool_schema.tool_load` | Shipped kind `autoload_unload`; no new kinds planned. | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `REQUIRED_AUTOLOAD` must be present). |
-| `tool_schema.tool_result` | Shipped kind `keep_head_dump`: an oversized result keeps its head within `bytes`, is truncated, and the whole output is dumped to a file. A head-and-tail kind is a future candidate. | `bytes` — the UTF-8 byte window (default 32768, minimum 2048), shared by the harness's fitting and the cabinet readers' cap. |
-| `messages` | Shipped kind `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together. | `ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`, `rerank_min_score`, `compact_at` (below). |
+| `messages.tool_result` | Shipped kind `keep_head_dump`: an oversized result keeps its head within `bytes`, is truncated, and the whole output is dumped to a file. A head-and-tail kind is a future candidate. | `bytes` — the UTF-8 byte window (default 32768, minimum 2048), shared by the harness's fitting and the cabinet readers' cap. |
+| `messages.live_context` | Shipped kind `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together. | `ceiling`, `recall_page_limit`, `min_similarity`, `keyword_weight`, `rerank_min_score`, `compact_at` (below). |
 
-| Key (in a `messages` policy definition) | Meaning |
+| Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
 | `kind` | The policy implementation (`slife2.libs.turn.policy`); shipped: `dual_granularity`. |
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
-| `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected `messages` policy's weight. |
+| `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected `messages.live_context` policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
-| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected `messages` policy when it starts, like `agent.max_iterations`. |
+| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected `messages.live_context` policy when it starts, like `agent.max_iterations`. |
 
 **Each surface owns the mechanical half of its policy.** The `messages` kind is
 the contract between a turn-granularity rebuild and a message-granularity
@@ -1411,12 +1411,12 @@ of an oversized result. The same kind defined twice under different names (for
 example `dual_granularity_tight` with a lower ceiling or a different
 `compact_at`) gives two selectable, comparable policies — an experiment is a
 definition and a one-line selection, not a code change. `dual_granularity` is
-the shipped `messages` definition and the behaviour the rules above describe;
+the shipped `messages.live_context` definition and the behaviour the rules above describe;
 a new kind is registered in that surface's registry (`MESSAGES_POLICY_KINDS`,
 `TOOL_LOAD_POLICY_KINDS`, `TOOL_RESULT_POLICY_KINDS`), and the live agent, its
 subagents, agent tasks and the eval lane all read the selected `messages`
 policy's `compact_at`. Offline replay (`slife2.lab.replay`) recomputes the
-`messages` definition's rebuild half — ceiling, `min_similarity`,
+`messages.live_context` definition's rebuild half — ceiling, `min_similarity`,
 `rerank_min_score`, cost, fit and render — from the recorded funnel;
 `keyword_weight` and `recall_page_limit` shaped the live retrieval, so they are
 inherited from the recorded event and a definition that changes them is flagged
@@ -1901,7 +1901,7 @@ schema.
 - **Two tools answer with text rather than JSON, because the text is the
   thing.** `_check_new_input` hands over a message from this conversation's
   queue mid-turn; `skill_use` hands over the skill's whole `SKILL.md`.
-- **No answer exceeds the selected `tool_schema.tool_result` policy's `bytes`** (default 32 KiB; minimum 2 KiB). A
+- **No answer exceeds the selected `messages.tool_result` policy's `bytes`** (default 32 KiB; minimum 2 KiB). A
   listing pages; an output that cannot be bounded is the harness's dump, and
   `dump_read` and `dump_grep` are bounded readers within the same budget.
 
@@ -1917,7 +1917,7 @@ advertised schema and stripped before dispatch, so no tool server sees them.
 | Parameter | Semantics |
 |---|---|
 | `_timeout` | Seconds for this call: a positive, finite number, overriding the tool's default. Any other value — `0`, negative, text, `inf` — fails the call with an error the model reads; the value is never read as "no limit" or as the default. A tool that declares its own `timeout` argument enforces it itself. With neither, the call runs until it finishes. There is no default budget. |
-| `_async` | Run the call in the background. The model receives a task id; the result is handed back into the conversation. The result is still bound by the selected `tool_schema.tool_result` policy's `bytes`. An agent task is one turn: its loop refuses `_async`, and its prompt says not to start another task. |
+| `_async` | Run the call in the background. The model receives a task id; the result is handed back into the conversation. The result is still bound by the selected `messages.tool_result` policy's `bytes`. An agent task is one turn: its loop refuses `_async`, and its prompt says not to start another task. |
 | `_approve` | Ask before running: `true` asks the local window; a post name delegates; `{"post": ..., "class": ...}` delegates and declares the action's class. A classic profile advertises `true` only, and a post target there is refused rather than read as a local approval. Any other shape is answered by the loop with its sentence and the call is not dispatched. The terminal draws an inline row and answers through `answer_approval`; a channel with no person behind it does not ask and the call runs. A caller that can answer declares `watched=true`; a window started `--headless` has nobody at it and declares `watched=false`, so it follows the no-person rule, and a subagent's turns are never watched. |
 
 The loop reads these parameters off the call and strips them before dispatch. The
@@ -2141,7 +2141,7 @@ continue from a match. All four stream: `file_grep` holds only the page, and
 PDF, image or archive is a bounded escaped rendering of its bytes. Path
 resolution, the binary rendering and the encoding sniff are one function each, so
 the paired readers cannot disagree about the text. Every answer stays within
-the selected `tool_schema.tool_result` policy's `bytes`, enforced where the answer leaves.
+the selected `messages.tool_result` policy's `bytes`, enforced where the answer leaves.
 
 ### 8.4 Embeddings
 
@@ -2582,7 +2582,7 @@ task's own single user message, `_context_compact` compacts the task's own view 
 never the agent server's loop, `_context_rebuild` edits the task's clone with
 `publish=False`, and `context_usage` answers the task's own estimate and
 threshold. The task runs the same automatic passes as an agent server
-turn — the rebuild at its first boundary, and the selected `messages` policy's
+turn — the rebuild at its first boundary, and the selected `messages.live_context` policy's
 `compact_due` against `turn.live.last_usage` and the task's window — because a
 task is one turn and records nothing: a turn that overflows has no next turn to
 recover on. Both servers reach the same rule and failure sentences through
@@ -2978,8 +2978,8 @@ user message rather than an answer call.
 One `slife2.yaml` and its sibling `context.yaml` inside a home, and one
 `machine.yaml` per machine. `slife2.yaml`'s sections are the system's per-home
 vocabulary; context engineering is `context.yaml`'s tree of surfaces
-(`tool_schema.tool_load`, `tool_schema.tool_result`, `messages`), each defining
-and selecting its own policy (§5.5):
+(`tool_schema.tool_load`, `messages.tool_result`, `messages.live_context`),
+each defining and selecting its own policy (§5.5):
 
 | Section | Reader |
 |---|---|
@@ -3023,10 +3023,10 @@ process also reads is a shared fact, stated rather than accidental: the plugin
 reads its own address from the machine file's `servers:`; the agent server resolves
 `provider/model` from `providers:`; the agent-task server reads `agent:` because
 a task is the agent working; the agent server, the agent-task server and the
-context plugin all read the selected `messages` policy in `context.yaml` — its
+context plugin all read the selected `messages.live_context` policy in `context.yaml` — its
 two halves are the rebuild and the compaction of the same conversation; the
 tool hub reads the selected `tool_schema.tool_load` policy, and the harness and
-the cabinet read `tool_schema.tool_result`; the terminal holds its own
+the cabinet read `messages.tool_result`; the terminal holds its own
 `peer_agent:` mesh connection. No other section is read by a second process.
 
 `wsl_port_offset` is a top-level number in the machine file rather than a
@@ -3564,7 +3564,7 @@ and two optional research sections, inert unless written:
 
 **The eval lane** (`slife2.lab.cases`, `slife2.lab.eval`) runs a case suite
 through the real turn pipeline — agent server, context plugin, tool hub — under
-each named `messages` policy definition, with an isolated conversation per case
+each named `messages.live_context` policy definition, with an isolated conversation per case
 and repeat. Each condition runs that definition's whole contract: the rebuild
 arithmetic and its `compact_at` compaction threshold, so two policies may
 differ in either granularity; the report's provenance records the definition's

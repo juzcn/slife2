@@ -179,7 +179,8 @@ def test_the_tool_surfaces_have_their_shipped_definitions() -> None:
 
 def test_an_unknown_kind_names_the_known_ones() -> None:
     with pytest.raises(
-        ValueError, match="messages: unknown policy kind 'nope'.*known kinds"
+        ValueError,
+        match="messages.live_context: unknown policy kind 'nope'.*known kinds",
     ):
         build_messages_policy("p", "nope", MessagesSettings())
     with pytest.raises(
@@ -187,6 +188,6 @@ def test_an_unknown_kind_names_the_known_ones() -> None:
     ):
         build_tool_load_policy("p", "nope", ToolLoadSettings())
     with pytest.raises(
-        ValueError, match="tool_schema.tool_result: unknown policy kind 'nope'"
+        ValueError, match="messages.tool_result: unknown policy kind 'nope'"
     ):
         build_tool_result_policy("p", "nope", ToolResultSettings())

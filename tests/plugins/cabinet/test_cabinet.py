@@ -1297,7 +1297,7 @@ async def test_a_binary_sniff_beats_a_wrong_guess() -> None:
 async def test_a_saved_file_is_read_in_windows_like_a_dump() -> None:
     """**The same window over a file that `dump_read` gives a dump.**
 
-    The file on disk stays whole; the answer is bounded by `tool_schema.tool_result.bytes`
+    The file on disk stays whole; the answer is bounded by `messages.tool_result.bytes`
     and `next` names the line the following window starts at.
     """
     source = data_dir() / "long.txt"
@@ -2491,7 +2491,7 @@ async def test_dump_save_answers_the_files_size_and_a_relative_path() -> None:
 async def test_a_dump_read_never_returns_more_than_the_budget() -> None:
     """**The property the arrangement rests on**, and not a nicety.
 
-    A reader of ours handing back more than `tool_schema.tool_result.bytes` would be one
+    A reader of ours handing back more than `messages.tool_result.bytes` would be one
     system at both ends of a loop: the harness truncates a result, the model
     reads it back, and the truncation fires again on our own tool's answer.  So
     the bound is on the whole answer — envelope included, which is why the
@@ -2520,7 +2520,7 @@ async def test_a_dump_read_never_returns_more_than_the_budget() -> None:
 async def test_a_budget_edit_reaches_the_next_dump_read() -> None:
     """**The reader's budget is read per call, not captured at boot.**
 
-    The harness reads `tool_schema.tool_result.bytes` live, and the reader's cap and that
+    The harness reads `messages.tool_result.bytes` live, and the reader's cap and that
     budget are one number.  A cabinet that captured the boot snapshot would
     diverge from it after an operator edit until a restart — the reader handing
     back more (or less) than the budget.  The source seam is what makes the

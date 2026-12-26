@@ -969,7 +969,7 @@ def run(
 ) -> dict[str, Any]:
     """Replay *home_dir*'s trace through the selected policies and write a report.
 
-    *home_dir*'s `context.yaml` is the source: its `messages` policies are what
+    *home_dir*'s `context.yaml` is the source: its `messages.live_context` policies are what
     `--policy` (or `eval.policies`) names, its `trace.path` is where the trace
     is read from unless `trace` names another, and `eval.out` is the default
     report path.  A named policy the file does not define is refused, naming
@@ -1145,7 +1145,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         dest="policies",
         default=None,
-        help="a policy name; repeat to compare (default: context.yaml's eval.policies)",
+        help="a live_context policy name; repeat to compare "
+        "(default: context.yaml's eval.policies)",
     )
     parser.add_argument(
         "--ceiling",

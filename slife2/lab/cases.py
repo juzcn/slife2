@@ -4,7 +4,8 @@
 (optional), the user turns the task sends, what the final answer must satisfy
 for the case to count as a success, and — optionally — which historical turns
 the rebuilt context should hold for the recall metric.  The runner in
-`slife2.lab.eval` executes the same cases under each named context policy.
+`slife2.lab.eval` executes the same cases under each named
+`messages.live_context` policy.
 
 **History vs context.**  `history` is written to the turn store as ordinary
 turns (ids 1..N in order).  `context` is the starting live-context list: omitted

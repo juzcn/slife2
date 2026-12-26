@@ -2,13 +2,14 @@
 
 **What it measures.**  A case file (`slife2.lab.cases`) names tasks, optional
 conversation histories, success checks and relevant turns.  This module runs the
-whole suite under each named context policy from the home's `context.yaml`,
-through the real agent server, the real context plugin and the real tool hub —
-so the decision model's keep/recall, the recall funnel, the screen, the live
-selector's compaction and the tools are the ones production runs.  Each
-condition runs the selected policy's whole dual-granularity contract — its
-rebuild arithmetic and its `compact_at` compaction threshold — and the report's
-provenance records the kind and settings.  Only the two external edges may be
+whole suite under each named `messages.live_context` policy from the home's
+`context.yaml`, through the real agent server, the real context plugin and the
+real tool hub — so the decision model's keep/recall, the recall funnel, the
+screen, the live selector's compaction and the tools are the ones production
+runs.  Each condition runs that definition's whole dual-granularity contract —
+its rebuild arithmetic and its `compact_at` compaction threshold — and the
+report's provenance records the kind and settings and every surface's selected
+policy.  Only the two external edges may be
 substituted: an injectable embedding model, decision/screen seams and the
 agent's model backend are for tests; the CLI opens the configured model and
 embeddings server exactly as a live turn does.
@@ -800,7 +801,7 @@ async def run(
             cond_config = replace(
                 config,
                 context_config=replace(
-                    loaded.selecting("messages", name),
+                    loaded.selecting("messages.live_context", name),
                     trace=TraceSettings(enabled=True, path=str(trace_dir)),
                 ),
             )
@@ -955,7 +956,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         dest="policies",
         default=None,
-        help="a policy name; repeat to compare (default: context.yaml's eval.policies)",
+        help="a live_context policy name; repeat to compare "
+        "(default: context.yaml's eval.policies)",
     )
     parser.add_argument(
         "--repeat", type=int, default=1, help="runs per case per policy (default: 1)"

@@ -228,14 +228,16 @@ def _config(
         else {"dual_granularity": DUAL_GRANULARITY}
     )
     base = _config_with_window(window)
-    surface = base.context_config.surfaces["messages"]
+    surface = base.context_config.surfaces["messages.live_context"]
     return replace(
         base,
         context_config=replace(
             base.context_config,
             surfaces={
                 **base.context_config.surfaces,
-                "messages": replace(surface, selected=selected, policies=definitions),
+                "messages.live_context": replace(
+                    surface, selected=selected, policies=definitions
+                ),
             },
             trace=trace if trace is not None else TraceSettings(enabled=False),
         ),

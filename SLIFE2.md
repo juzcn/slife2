@@ -39,7 +39,7 @@ job 是 home 的 `jobs/<name>.py` 里的一个 Python 函数：它成为一个�
 - **后台就是离开这一轮。** 调用不再占用本轮的等待，也不受本轮取消的影响；harness 不设时限，唯一的时限是调用自带的 `_timeout`。任务只存在于进程内存里，进程退出即消失。
 - **结果自己回来。** 完成、失败或取消都会以一条消息送回对话；送不到窗口时，结果留给 `check_async`。`check_async` 报告任务的状态，`cancel_async` 放弃一个运行中的调用；模型不必轮询。
 - **任务 id 不是能力。** 每个任务记录它被调度所在的对话；`check_async` 和 `cancel_async` 只在该对话里回答，另一个对话拿同一个 id 来问，得到的拒绝与未知 id 没有区别。
-- **结果仍守上下文预算。** 后台结果回到对话时同样经过 `tool_schema.tool_result` 策略的头部截断与 dump，不因为来自后台就多占上下文。
+- **结果仍守上下文预算。** 后台结果回到对话时同样经过 `messages.tool_result` 策略的头部截断与 dump，不因为来自后台就多占上下文。
 
 ## 五、Agent Task：异步分身，只做一轮
 
@@ -83,7 +83,7 @@ SLIFE2 用已发布的 A2A-over-MQTT profile 0.1（基于 A2A v1.0.0）承载 Ag
 
 ## 九、工具输出自动 dump：留全部，给头部
 
-一个工具的输出再大，也不会把上下文撑破。超过 `tool_schema.tool_result` 策略 `bytes`（默认 32 KiB）的结果整个存进 cabinet，成为一条 dump；对话里只保留头部和一枚 `[DUMP:{…}]` 标记。标记给出工具调用 id、文件字节数和相对数据目录的路径，模型用 `dump_read` 或 `dump_grep` 读回其余部分。
+一个工具的输出再大，也不会把上下文撑破。超过 `messages.tool_result` 策略 `bytes`（默认 32 KiB）的结果整个存进 cabinet，成为一条 dump；对话里只保留头部和一枚 `[DUMP:{…}]` 标记。标记给出工具调用 id、文件字节数和相对数据目录的路径，模型用 `dump_read` 或 `dump_grep` 读回其余部分。
 
 - **固定头部，不替模型挑重点。** 让模型挑选哪些行重要，意味着每个超长结果多付一次携带它的模型调用，而且那次调用的输入本身可能就是整个输出——本该保护上下文的一步反而会撑破它。固定头部截断成本固定，被截掉的部分模型可以自己读回来；头部本身也告诉模型这是什么输出（文本、JSON、日志，还是根本不是文本）。
 - **边界是字节，不是 token。** 这是对单个结果的容量上限，不是对整段对话的记账——token 守卫在上下文决策的 `ceiling`。字节一个表达式就能量出，跨书写系统也比字符量得准。
@@ -154,14 +154,14 @@ SLIFE2 的"计划模式"几乎没有模式：没有开关、没有状态机，�
 - **文件就是文档。** 笔记、日记的某一天和报告的正文写在各自文件里，先写入旁侧临时文件、落盘并替换到位，再提交行；行只存元数据和地址，不存第二份正文。每个回答都带着相对数据目录的 `path`，所以模型能直接把同一份文件交给 `rg`、`pandoc` 或 shell。
 - **语义只给模型写的东西。** 语义检索按全文覆盖笔记、日记的某一天和报告；已保存的文件只按词找到，dump 和图片则通过轮次中的 marker 寻址。
 - **dump 和图片由 harness 写。** 过大的工具输出按工具调用 id 存为 dump，图片按内容摘要存进 `pictures/` 并留下 `[Image:…]` 引用；模型读回分别用 `dump_read`/`dump_grep` 和 `attach_image`，没有面向模型的写入工具。
-- **回读有界。** `file_read` 和 `dump_read` 按行号或字符偏移分页，返回下一个窗口的位置；`file_grep` 和 `dump_grep` 在单行内做字面匹配，同时给出行号和字符偏移。PDF、图片或压缩包按有界转义渲染，所有回答都不超过 `tool_schema.tool_result` 策略的 `bytes`。
+- **回读有界。** `file_read` 和 `dump_read` 按行号或字符偏移分页，返回下一个窗口的位置；`file_grep` 和 `dump_grep` 在单行内做字面匹配，同时给出行号和字符偏移。PDF、图片或压缩包按有界转义渲染，所有回答都不超过 `messages.tool_result` 策略的 `bytes`。
 - **保存是复制，不是移动。** `file_save` 复制本地文件或抓取 `http(s)` URL；本地文件保持原位，抓取拒绝 URL 里的凭据、`localhost` 和不可全局路由的地址，并检查每一次重定向。一次调用里的多个来源各自独立，成功的落盘、失败的列出原因。
 
 ## 十七、Context Engineering 科研与实验：同一套流水线
 
 SLIFE2 的科研能力不是外挂的模拟器，而是通用 Agent 的上下文流水线对外开放的实验界面：策略可定义、过程可观测、结果可离线重放、在真实流水线上可度量。
 
-- **策略即定义，粒度到 surface。** 没有总的 context policy：`context.yaml` 是一棵 surface 树，每个 surface（今天 `tool_schema.tool_load`、`tool_schema.tool_result`、`messages`）各自定义并选择自己的策略，每个定义是一个 `kind` 加该 surface 的参数。`messages` 的策略是双粒度契约——turn 粒度的重建与消息粒度的压缩，联合使用（参数 `ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`、`compact_at`）；`tool_load` 当前只有 autoload + unload 一个默认策略；`tool_result` 当前是保留头部、截断并 dump 到文件的策略（头尾保留是候选策略）。同一 kind 可以用不同名字定义多份做对比——一个实验是“定义 + 一行选择”，不是改代码；`slife2.lab.eval` 还能直接把这组定义作为 live 矩阵的条件，每个条件运行该 `messages` 定义的完整契约（重建算术及其 `compact_at` 压缩阈值）。
+- **策略即定义，粒度到 surface。** 没有总的 context policy：`context.yaml` 是一棵 surface 树，每个 surface（今天 `tool_schema.tool_load`、`messages.tool_result`、`messages.live_context`）各自定义并选择自己的策略，每个定义是一个 `kind` 加该 surface 的参数。`messages.live_context` 的策略是双粒度契约——turn 粒度的重建与消息粒度的压缩，联合使用（参数 `ceiling`、`recall_page_limit`、`min_similarity`、`keyword_weight`、`rerank_min_score`、`compact_at`）；`tool_schema.tool_load` 当前只有 autoload + unload 一个默认策略；`messages.tool_result` 当前是保留头部、截断并 dump 到文件的策略（头尾保留是候选策略）。同一 kind 可以用不同名字定义多份做对比——一个实验是“定义 + 一行选择”，不是改代码；`slife2.lab.eval` 还能直接把这组定义作为 live 矩阵的条件，每个条件运行该 `live_context` 定义的完整契约（重建算术及其 `compact_at` 压缩阈值）。
 - **观测即数据。** `trace.enabled: true` 时，context 插件每次 rebuild 在 `turns.db` 之外写一条 JSONL 事件：事件 id、slife2 版本、policy 名与 kind、决策、embedding/rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算。
 - **离线 replay。** `slife2.lab.replay` 从记录的决策与候选漏斗重算 ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render，报告溢出、token、利用率、headroom、超预算和匹配情况，附带 bootstrap 置信区间和策略间配对检验。无法离线重跑的检索参数（`keyword_weight`、`recall_page_limit`）显式继承并标记；记录时 `no_headroom` 的事件在被放大 ceiling 重放时报告 `pool_missing`，不伪装成空 recall。
 - **带 ground truth 的召回评估。** `slife2.lab.labels` 读取 JSONL 相关性标注；replay 据此计算漏斗各阶段的 Recall@k、MRR、nDCG@k 以及每个 policy 的 context recall/precision/hit rate，并列出未匹配的标注键。

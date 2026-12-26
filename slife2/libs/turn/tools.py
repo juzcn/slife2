@@ -215,7 +215,7 @@ def as_tool_text(answer: Any) -> str:
     **`ensure_ascii=False`, and then a real UTF-8 encode.**  `True` would escape
     every character outside ASCII — a note written in Chinese would reach the
     model as six characters per word, and be *counted* that way against
-    `tool_schema.tool_result.bytes`, which is a bound this system spends on purpose and not
+    `messages.tool_result.bytes`, which is a bound this system spends on purpose and not
     on escapes.  The `backslashreplace` is the half that keeps the choice safe:
     a lone surrogate becomes the `\\uXXXX` escape it would have been, which is
     text the model reads and a request that is still sendable.

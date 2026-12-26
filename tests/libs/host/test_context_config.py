@@ -30,16 +30,17 @@ tool_schema:
     policies:
       default:
         kind: autoload_unload
+messages:
   tool_result:
     policy: keep_head_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
-messages:
-  policy: dual_granularity
-  policies:
-    dual_granularity:
-      kind: dual_granularity
+  live_context:
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
 """
 
 VALID = """\
@@ -51,23 +52,24 @@ tool_schema:
       default:
         kind: autoload_unload
         threshold: 50
+messages:
   tool_result:
     policy: head
     policies:
       head:
         kind: keep_head_dump
         bytes: 4096
-messages:
-  policy: dual_granularity
-  policies:
-    dual_granularity:
-      kind: dual_granularity
-      ceiling: 0.8
-    dual_granularity_tight:
-      kind: dual_granularity
-      ceiling: 0.6
-      recall_page_limit: 120
-      compact_at: 0.75
+  live_context:
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
+        ceiling: 0.8
+      dual_granularity_tight:
+        kind: dual_granularity
+        ceiling: 0.6
+        recall_page_limit: 120
+        compact_at: 0.75
 trace:
   enabled: true
   path: runtime/context-trace
@@ -91,9 +93,9 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     loaded = load_context_config(path)
     assert loaded.path == path
     assert sorted(loaded.surfaces) == [
-        "messages",
+        "messages.live_context",
+        "messages.tool_result",
         "tool_schema.tool_load",
-        "tool_schema.tool_result",
     ]
     assert loaded.tool_load_policy().name == "default"
     assert loaded.tool_load_policy().kind == "autoload_unload"
@@ -132,14 +134,14 @@ def test_the_defaults_are_one_policy_per_surface(tmp_path: Path) -> None:
 
 
 def test_an_absent_eval_follows_the_defined_message_names(tmp_path: Path) -> None:
-    """A home naming its only messages policy something else loads without `eval:`."""
+    """A home naming its only live_context policy something else loads without `eval:`."""
     path = _write(
         tmp_path,
         MINIMAL.replace(
-            "messages:\n  policy: dual_granularity\n  policies:\n"
-            "    dual_granularity:\n      kind: dual_granularity\n",
-            "messages:\n  policy: tight\n  policies:\n"
-            "    tight:\n      kind: dual_granularity\n      ceiling: 0.6\n",
+            "  live_context:\n    policy: dual_granularity\n    policies:\n"
+            "      dual_granularity:\n        kind: dual_granularity\n",
+            "  live_context:\n    policy: tight\n    policies:\n"
+            "      tight:\n        kind: dual_granularity\n        ceiling: 0.6\n",
         ),
     )
     loaded = load_context_config(path)
@@ -167,10 +169,24 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
     [
         MINIMAL.replace("version: 2", "version: 1"),
         MINIMAL.replace("version: 2\n", "version: 2\nunknown: 1\n"),
-        "version: 2\nmessages:\n  policy: dual_granularity\n  policies:\n"
-        "    dual_granularity:\n      kind: dual_granularity\n",
+        "version: 2\nmessages:\n  tool_result:\n    policy: keep_head_dump\n"
+        "    policies:\n      keep_head_dump:\n        kind: keep_head_dump\n",
         MINIMAL.replace("tool_schema:\n", "tool_schema:\n  nope: {}\n"),
-        MINIMAL.replace("  tool_result:\n", ""),
+        MINIMAL.replace(
+            "messages:\n  tool_result:\n    policy: keep_head_dump\n"
+            "    policies:\n      keep_head_dump:\n        kind: keep_head_dump\n",
+            "messages:\n",
+        ),
+        MINIMAL.replace(
+            "messages:\n  tool_result:\n    policy: keep_head_dump\n"
+            "    policies:\n      keep_head_dump:\n        kind: keep_head_dump\n",
+            "messages:\n  nope: {}\n",
+        ),
+        MINIMAL.replace(
+            "  tool_result:\n    policy: keep_head_dump\n    policies:\n"
+            "      keep_head_dump:\n        kind: keep_head_dump\n",
+            "",
+        ),
         MINIMAL.replace(
             "    policies:\n      default:\n        kind: autoload_unload\n",
             "    policies: {}\n",
@@ -197,12 +213,12 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
             "        kind: keep_head_dump\n        tokens: 8000\n",
         ),
         MINIMAL.replace(
-            "      kind: dual_granularity\n",
-            "      kind: dual_granularity\n      ceiling: 2\n",
+            "        kind: dual_granularity\n",
+            "        kind: dual_granularity\n        ceiling: 2\n",
         ),
         MINIMAL.replace(
-            "      kind: dual_granularity\n",
-            "      kind: dual_granularity\n      compact_at: -0.1\n",
+            "        kind: dual_granularity\n",
+            "        kind: dual_granularity\n        compact_at: -0.1\n",
         ),
         MINIMAL + "trace:\n  enabled: 'yes'\n",
         MINIMAL + "eval:\n  policies: [nope]\n",
@@ -296,7 +312,7 @@ def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
     _write(
         home,
         VALID.replace(
-            "  policy: dual_granularity\n", "  policy: dual_granularity_tight\n"
+            "    policy: dual_granularity\n", "    policy: dual_granularity_tight\n"
         ),
     )
     config = load(home / "slife2.yaml")
@@ -313,7 +329,7 @@ def test_an_undefined_selection_is_refused_at_load(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     (home / "slife2.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
-    _write(home, VALID.replace("  policy: dual_granularity\n", "  policy: nope\n"))
+    _write(home, VALID.replace("    policy: dual_granularity\n", "    policy: nope\n"))
     with pytest.raises(ConfigError, match="'nope'.*defined: dual_granularity"):
         load(home / "slife2.yaml")
 

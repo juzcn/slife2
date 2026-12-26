@@ -148,14 +148,14 @@ def config_over(*, compact_at: float = 0.9):
         DUAL_GRANULARITY,
         settings=replace(DUAL_GRANULARITY.settings, compact_at=compact_at),
     )
-    surface = base.context_config.surfaces["messages"]
+    surface = base.context_config.surfaces["messages.live_context"]
     config = replace(
         base,
         context_config=replace(
             base.context_config,
             surfaces={
                 **base.context_config.surfaces,
-                "messages": replace(
+                "messages.live_context": replace(
                     surface,
                     selected=policy.name,
                     policies={**surface.policies, policy.name: policy},
@@ -170,7 +170,7 @@ def config_over(*, compact_at: float = 0.9):
 def cabinet_stub() -> FastMCP:
     """A cabinet with just the write the harness makes for a fitted result.
 
-    This turn makes none — the result is well under `tool_schema.tool_result.bytes` — so the
+    This turn makes none — the result is well under `messages.tool_result.bytes` — so the
     server is here to be a reachable peer rather than to be called.
     """
     server = FastMCP("cabinet-stub")

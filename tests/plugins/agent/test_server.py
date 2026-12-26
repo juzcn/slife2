@@ -1720,7 +1720,7 @@ async def test_a_cut_in_whose_pair_never_landed_runs_its_own_turn(context) -> No
         async with hub_client:
             first = asyncio.create_task(send(server, "one"))
             await wait_for_streams(backend)
-            # Over `tool_schema.tool_result.bytes`, so the fit is the cabinet's call.
+            # Over `messages.tool_result.bytes`, so the fit is the cabinet's call.
             second = asyncio.create_task(send(server, "two " * 20_000))
             await asyncio.wait_for(entered.wait(), 5)
             first.cancel()

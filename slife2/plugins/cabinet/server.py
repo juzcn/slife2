@@ -682,7 +682,7 @@ def build_server(
     `source` is the config to read at call time — `load_cached` in production,
     nothing when a test hands a config in (`slife2.libs.host.config.for_the_call`).
     The readers' budget goes through `current()`, so an operator's edit to
-    `tool_schema.tool_result.bytes` reaches the next read rather than waiting for a restart.
+    `messages.tool_result.bytes` reaches the next read rather than waiting for a restart.
     """
     embedding = EmbedderConnection(config, embedder=embedder)
 
@@ -2172,7 +2172,7 @@ def _char_window(
     if count == 0:
         raise ToolError(
             f"a {budget}-byte window cannot hold a character of this text — "
-            f"raise `tool_schema.tool_result.bytes`; the file is at {_where(where)}."
+            f"raise `messages.tool_result.bytes`; the file is at {_where(where)}."
         )
     return page_of(count)
 
@@ -2313,7 +2313,7 @@ def _grep_finalize(
             continue
         raise ToolError(
             f"a {budget}-byte window cannot hold this answer — raise "
-            f"`tool_schema.tool_result.bytes`."
+            f"`messages.tool_result.bytes`."
         )
 
 
@@ -2681,7 +2681,7 @@ def _fit_match_text(
     if low == 0:
         raise ToolError(
             f"this match is longer than a {budget}-byte window even as an "
-            f"address; raise `tool_schema.tool_result.bytes`."
+            f"address; raise `messages.tool_result.bytes`."
         )
     return line[start : start + low], char - found + start
 
@@ -2700,7 +2700,7 @@ def _size(payload: dict[str, Any]) -> int:
 
     `as_tool_text` is the one renderer that builds a tool message — the hub and
     the loop both go through it — so this measures what the conversation
-    carries, not an approximation of it.  The budget is `tool_schema.tool_result.bytes`;
+    carries, not an approximation of it.  The budget is `messages.tool_result.bytes`;
     the addresses (`offset`, `limit`, `next`) stay characters.
     """
     return len(as_tool_text(payload).encode("utf-8", "backslashreplace"))
@@ -2787,7 +2787,7 @@ def main(argv: list[str] | None = None) -> int:
         server_name=SERVER_NAME,
         config_key=CONFIG_KEY,
         # `load_cached` rather than the boot config: a reader's budget follows
-        # an edit to `tool_schema.tool_result.bytes` on the next call, not on restart.
+        # an edit to `messages.tool_result.bytes` on the next call, not on restart.
         build=lambda config: build_server(config, source=load_cached),
         logger=logger,
     )

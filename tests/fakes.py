@@ -699,22 +699,23 @@ tool_schema:
     policies:
       default:
         kind: autoload_unload
+messages:
   tool_result:
     policy: keep_head_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
-messages:
-  policy: dual_granularity
-  policies:
-    dual_granularity:
-      kind: dual_granularity
-      ceiling: 0.8
-      recall_page_limit: 80
-      min_similarity: 0.52
-      keyword_weight: 1.0
-      rerank_min_score: 0.3
-      compact_at: 0.9
+  live_context:
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
+        ceiling: 0.8
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+        compact_at: 0.9
 trace:
   enabled: false
   path: runtime/context-trace
@@ -768,7 +769,7 @@ def with_tool_result(config: Config, *, bytes: int) -> Config:
     policy = config.tool_result_policy
     settings = replace(policy.settings, bytes=bytes)
     updated = KeepHeadDumpPolicy(name=policy.name, settings=settings)
-    return _select_surface(config, "tool_schema.tool_result", updated)
+    return _select_surface(config, "messages.tool_result", updated)
 
 
 def home_config(data_dir: Path) -> Path:

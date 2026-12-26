@@ -539,11 +539,11 @@ cannot be loaded stops it naming the file and the mistake.
 
 **`context.yaml` sits beside it** and holds the home's context engineering: a
 tree of surfaces, each surface defining its own named policies and selecting
-one. There is no overall context policy. Today `tool_schema` holds two
-sub-surfaces — `tool_load` (the autoload list and cap) and `tool_result` (how an
-oversized tool result keeps its head and is dumped to a file) — and `messages`
-is a leaf whose policy is the dual-granularity contract (a turn-granularity
-rebuild and a message-granularity compaction, used together). Each definition is
+one. There is no overall context policy. Today `tool_schema` holds `tool_load`
+(the autoload list and cap), and `messages` holds `tool_result` (how an
+oversized tool result keeps its head and is dumped to a file) and `live_context`
+(the dual-granularity contract: a turn-granularity rebuild and a
+message-granularity compaction, used together). Each definition is
 a `kind` (the implementation registered in `slife2.libs.turn.policy`) plus that
 surface's parameters; the same kind may be defined twice under different names
 to compare two settings. `context.yaml` is required, seeded by the installer,
@@ -665,23 +665,24 @@ tool_schema:
         kind: autoload_unload
         threshold: 100       # loaded-tool cap; past it the LRU are evicted
         autoload: [tool_search, tool_list, ...]  # start loaded, never evicted
+messages:
   tool_result:
     policy: keep_head_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
         bytes: 32768         # keep the head, truncate, dump the whole output
-messages:
-  policy: dual_granularity
-  policies:
-    dual_granularity:
-      kind: dual_granularity
-      ceiling: 0.8           # of the prompt budget (window - max_tokens)
-      recall_page_limit: 80
-      min_similarity: 0.52
-      keyword_weight: 1.0
-      rerank_min_score: 0.3
-      compact_at: 0.9        # of the prompt budget; 0 disables automatic compaction
+  live_context:
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
+        ceiling: 0.8           # of the prompt budget (window - max_tokens)
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+        compact_at: 0.9        # of the prompt budget; 0 disables automatic compaction
 trace:
   enabled: false             # true writes one JSONL event per rebuild
   path: runtime/context-trace
@@ -718,7 +719,7 @@ recall metrics, `--csv` and `--outcomes` export summary and per-event tables.
 
 `python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...]
 [--repeat N]` runs the eval lane: every case goes through the real turn
-pipeline under each named `messages` policy, with recorded model calls, rebuild
+pipeline under each named `messages.live_context` policy, with recorded model calls, rebuild
 traces and per-policy success, context recall and cost metrics. Each condition
 runs that definition's whole contract — the rebuild arithmetic and its
 `compact_at` compaction threshold — and the report's provenance records the
@@ -777,11 +778,11 @@ and which to recall from the log (`keep`/`recall`), then runs the turn on those
 selections plus the turn itself. The model can call `_context_rebuild` itself.
 The budget is the prompt budget (the window minus `max_tokens`); the kept turns
 are the conversation's in-hand context and run as chosen, and the recall may
-spend what they leave below the selected `messages` policy's `ceiling` (in
+spend what they leave below the selected `messages.live_context` policy's `ceiling` (in
 `context.yaml`) — when they already use it, no recall runs and the report says
 so.
 
-A turn over the selected `messages` policy's `compact_at` (default 0.9) of that budget
+A turn over the selected `messages.live_context` policy's `compact_at` (default 0.9) of that budget
 hides what it no longer needs from its own view with `_context_compact`; the
 answer reports the view's remaining size as `estimated message tokens ~N (P%)`,
 the log keeps everything, and the next turn starts from the full conversation.
@@ -984,7 +985,7 @@ A replacement is the whole document; an omitted tag or period is cleared.
 
 A dump is a tool output too large for the conversation. It is stored whole in its
 file, keyed by the tool call id; the conversation carries a marked head within
-the selected `tool_schema.tool_result` policy's `bytes`. `dump_read` reads any
+the selected `messages.tool_result` policy's `bytes`. `dump_read` reads any
 part by line or character, and
 `dump_grep` finds a literal within one line and answers both addresses.
 

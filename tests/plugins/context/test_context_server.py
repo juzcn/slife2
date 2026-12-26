@@ -132,14 +132,14 @@ def _policy_settings(config, **changes):
     """
     current = config.context_config.messages_named("dual_granularity")
     policy = replace(current, settings=replace(current.settings, **changes))
-    surface = config.context_config.surfaces["messages"]
+    surface = config.context_config.surfaces["messages.live_context"]
     return replace(
         config,
         context_config=replace(
             config.context_config,
             surfaces={
                 **config.context_config.surfaces,
-                "messages": replace(
+                "messages.live_context": replace(
                     surface, policies={**surface.policies, "dual_granularity": policy}
                 ),
             },

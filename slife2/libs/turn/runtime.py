@@ -636,7 +636,7 @@ class TurnRuntime:
         """How one conversation's tool results are fitted into it.
 
         **A fixed rule, not a model call** (SDD §5.2.4).  Under
-        the selected `tool_schema.tool_result` policy's `bytes` the result goes
+        the selected `messages.tool_result` policy's `bytes` the result goes
         in as it came.  Over it the whole
         output is saved as a dump — a file, keyed by the call — and the
         conversation carries the head of it and the address: the `[DUMP:…]`

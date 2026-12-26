@@ -1317,16 +1317,17 @@ tool_schema:
     policies:
       default:
         kind: autoload_unload
+messages:
   tool_result:
     policy: keep_head_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
-messages:
-  policy: dual_granularity
-  policies:
-    dual_granularity:
-      kind: dual_granularity
+  live_context:
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
 """
 
 

@@ -5,16 +5,15 @@ surfaces, and each surface independently owns its selectable policies.**
 `context.yaml` (a home file beside `slife2.yaml`,
 `slife2.libs.host.context_config`) is laid out as that tree.  Today:
 
-* `tool_schema` is a container with two sub-surfaces.  `tool_load` decides
-  which tool schemas the model holds and the cap (`tool_load_policy`); its
-  shipped kind is `autoload_unload` — the names that start loaded, and the
-  least-recently-used eviction and model unload past `threshold`.
-  `tool_result` decides how an oversized tool result enters the conversation;
-  its shipped kind is `keep_head_dump` — the head of the output and the file
-  the whole of it was dumped to.  A surface's policy is a kind plus that
-  surface's parameters.
-* `messages` decides what conversation the model is sent.  A messages policy
-  is a dual-granularity contract: a turn-granularity rebuild and a
+* `tool_schema` holds `tool_load`, which decides which tool schemas the model
+  holds and the cap (`tool_load_policy`); its shipped kind is
+  `autoload_unload` — the names that start loaded, and the least-recently-used
+  eviction and model unload past `threshold`.
+* `messages` holds two sub-surfaces.  `tool_result` decides how an oversized
+  tool result enters the conversation; its shipped kind is `keep_head_dump` —
+  the head of the output and the file the whole of it was dumped to.
+  `live_context` decides what conversation the model is sent.  A `live_context`
+  policy is a dual-granularity contract: a turn-granularity rebuild and a
   message-granularity compaction, used together.  The rebuild decides what the
   conversation brings from the log — a turn is the unit of cost, membership and
   rendering — and the compaction decides what the running turn's model is sent —
@@ -56,7 +55,7 @@ from slife2.libs.turn.tokens import estimate_turn_tokens
 
 @dataclass(frozen=True)
 class MessagesSettings:
-    """The parameters one `messages` policy definition carries.
+    """The parameters one `messages.live_context` policy definition carries.
 
     The six knobs a definition in `context.yaml` writes under its policy
     name — the rebuild's and the compaction's together.  They are the
@@ -118,7 +117,7 @@ class MessagesSettings:
 
 
 class MessagesPolicy(Protocol):
-    """What a `messages` policy decides: the turn-granularity rebuild and the message-granularity compaction.
+    """What a `messages.live_context` policy decides: the turn-granularity rebuild and the message-granularity compaction.
 
     The two halves are one contract because they govern the same context at two
     units: the rebuild chooses whole turns of the log, the compaction chooses
@@ -129,7 +128,7 @@ class MessagesPolicy(Protocol):
 
     @property
     def name(self) -> str:
-        """The definition's name, as `messages.policy` and a trace event spell it."""
+        """The definition's name, as `live_context.policy` and a trace event spell it."""
         ...
 
     @property
@@ -326,7 +325,7 @@ class DualGranularityPolicy:
         return compact.view_usage(messages, hidden, prompt_window)
 
 
-#: Production's shipped `messages` definition, for a config that names no file
+#: Production's shipped `messages.live_context` definition, for a config that names no file
 #: (the loader's test base) and for the built-in `dual_granularity` definition.
 DUAL_GRANULARITY = DualGranularityPolicy()
 
@@ -466,7 +465,7 @@ MIN_TOOL_RESULT_BYTES = 2_048
 
 @dataclass(frozen=True)
 class ToolResultSettings:
-    """The `tool_schema.tool_result` policy's parameters.
+    """The `messages.tool_result` policy's parameters.
 
     **This is a bound on what enters a context, and not a judgement about what a
     tool returned.**  Whether an output is the right length is the tool
@@ -485,11 +484,11 @@ class ToolResultSettings:
 
 
 class ToolResultPolicy(Protocol):
-    """What a `tool_schema.tool_result` policy carries: its name, kind and settings."""
+    """What a `messages.tool_result` policy carries: its name, kind and settings."""
 
     @property
     def name(self) -> str:
-        """The definition's name, as `tool_result.policy` spells it."""
+        """The definition's name, as `messages.tool_result`'s `policy` spells it."""
         ...
 
     @property
@@ -524,7 +523,7 @@ class KeepHeadDumpPolicy:
 #: Production's shipped `tool_result` definition.
 KEEP_HEAD_DUMP = KeepHeadDumpPolicy()
 
-#: Every policy kind a `messages` definition may name, by its `kind:`.
+#: Every policy kind a `messages.live_context` definition may name, by its `kind:`.
 MESSAGES_POLICY_KINDS: dict[str, Callable[[str, MessagesSettings], MessagesPolicy]] = {
     DUAL_GRANULARITY.kind: DualGranularityPolicy,
 }
@@ -577,8 +576,8 @@ def tool_result_policy_kinds() -> tuple[str, ...]:
 def build_messages_policy(
     name: str, kind: str, settings: MessagesSettings
 ) -> MessagesPolicy:
-    """One named `messages` policy definition."""
-    return _build("messages", MESSAGES_POLICY_KINDS, name, kind, settings)
+    """One named `messages.live_context` policy definition."""
+    return _build("messages.live_context", MESSAGES_POLICY_KINDS, name, kind, settings)
 
 
 def build_tool_load_policy(
@@ -593,5 +592,5 @@ def build_tool_result_policy(
 ) -> ToolResultPolicy:
     """One named `tool_result` policy definition."""
     return _build(
-        "tool_schema.tool_result", TOOL_RESULT_POLICY_KINDS, name, kind, settings
+        "messages.tool_result", TOOL_RESULT_POLICY_KINDS, name, kind, settings
     )

@@ -21,7 +21,7 @@
 
 The config itself is not here: `context.yaml` is a home file beside
 `slife2.yaml`, delivered with it and read by `slife2.libs.host.context_config`.
-Each context surface in it (`tool_schema.tool_load`, `tool_schema.tool_result`,
-`messages`) defines and selects its own policy; policies implement the surface
-protocols in `slife2.libs.turn.policy`.
+Each context surface in it (`tool_schema.tool_load`, `messages.tool_result`,
+`messages.live_context`) defines and selects its own policy; policies implement
+the surface protocols in `slife2.libs.turn.policy`.
 """

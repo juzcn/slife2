@@ -225,17 +225,18 @@ tool_schema:
           - wechat_send_message
           - peer_agent_task_response
           - subagent_send_message
+messages:
   tool_result:
     policy: keep_head_dump
     policies:
       keep_head_dump:
         kind: keep_head_dump
         bytes: {WINDOW}
-messages:
-  policy: dual_granularity
-  policies:
-    dual_granularity:
-      kind: dual_granularity
+  live_context:
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
 """
     return home, machine, context
 

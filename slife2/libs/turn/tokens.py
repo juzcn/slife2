@@ -12,7 +12,7 @@ recall budget.**  A candidate a recall is considering is a turn that has not bee
 sent, so nothing has measured it; the budget is a fraction of a model window, and
 the estimate is how the selection decides what fits.  Every other bound is a
 size: a tool result is cut by bytes, a page is fitted by bytes, and
-`tool_schema.tool_result.bytes` is the one number those answer to.  This module therefore
+`messages.tool_result.bytes` is the one number those answer to.  This module therefore
 serves the recall and nothing else, which is why it can afford a real tokenizer.
 
 **The base measure is OpenAI's own tokenizer**, `tiktoken`'s `o200k_base` — the

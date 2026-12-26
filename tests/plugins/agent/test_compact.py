@@ -173,7 +173,7 @@ async def test_a_result_past_the_window_becomes_a_head_and_a_file(
 ) -> None:
     """**The whole mechanism, in one turn.**
 
-    A tool answers with more than `tool_schema.tool_result.bytes`; the harness keeps the
+    A tool answers with more than `messages.tool_result.bytes`; the harness keeps the
     whole of it in the cabinet and the conversation carries a fixed head of it,
     the file's size, and the path the rest can be read from.  No model is asked
     what to keep: the turn's two calls are its own, and the head is the tool's

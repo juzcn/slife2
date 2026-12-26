@@ -3,12 +3,14 @@
 #
 # There is no overall context policy.  Context engineering is a tree of
 # surfaces: each surface (and a sub-surface, where one exists) defines its own
-# named policies and selects the one it runs.  Today `tool_schema` holds two
-# sub-surfaces, `tool_load` and `tool_result`, and `messages` is a leaf.  A
-# leaf surface node has `policy:` (the selected name) and `policies:` (named
-# definitions, each a `kind` plus that surface's parameters).  The installer
-# seeds this file, and on upgrade the shipped copy replaces a changed one (the
-# previous file is kept as context-deprecated.yaml).
+# named policies and selects the one it runs.  Today `tool_schema` holds
+# `tool_load` (which tool definitions the model holds), and `messages` holds
+# `tool_result` (how an oversized tool result enters the conversation) and
+# `live_context` (which conversation the model is sent).  A leaf surface node
+# has `policy:` (the selected name) and `policies:` (named definitions, each a
+# `kind` plus that surface's parameters).  The installer seeds this file, and
+# on upgrade the shipped copy replaces a changed one (the previous file is
+# kept as context-deprecated.yaml).
 version: 2
 
 tool_schema:
@@ -48,6 +50,7 @@ tool_schema:
           - serper__google_search
           - baidu-search__chatCompletions
 
+messages:
   # How an oversized tool result enters the conversation.  The shipped kind
   # keeps the head of the output within `bytes`, truncates the rest, and dumps
   # the whole output to a file the model reads with `dump_read` / `dump_grep`.
@@ -59,30 +62,31 @@ tool_schema:
         kind: keep_head_dump
         bytes: 32768
 
-# What conversation the model is sent: a turn-granularity rebuild and a
-# message-granularity compaction, used together.  Defining the same kind twice
-# under different names gives two selectable policies to compare.
-messages:
-  policy: dual_granularity
-  policies:
-    dual_granularity:
-      kind: dual_granularity
-      ceiling: 0.8
-      recall_page_limit: 80
-      min_similarity: 0.52
-      keyword_weight: 1.0
-      rerank_min_score: 0.3
-      compact_at: 0.9
-    # Same kind, different parameters: select it under `messages.policy`, or
-    # replay it beside dual_granularity to see what the tighter ceiling changes.
-    # dual_granularity_tight:
-    #   kind: dual_granularity
-    #   ceiling: 0.6
-    #   recall_page_limit: 80
-    #   min_similarity: 0.52
-    #   keyword_weight: 1.0
-    #   rerank_min_score: 0.3
-    #   compact_at: 0.9
+  # What conversation the model is sent: a turn-granularity rebuild and a
+  # message-granularity compaction, used together.  Defining the same kind
+  # twice under different names gives two selectable policies to compare.
+  live_context:
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
+        ceiling: 0.8
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+        compact_at: 0.9
+      # Same kind, different parameters: select it under `live_context.policy`,
+      # or replay it beside dual_granularity to see what the tighter ceiling
+      # changes.
+      # dual_granularity_tight:
+      #   kind: dual_granularity
+      #   ceiling: 0.6
+      #   recall_page_limit: 80
+      #   min_similarity: 0.52
+      #   keyword_weight: 1.0
+      #   rerank_min_score: 0.3
+      #   compact_at: 0.9
 
 # Research data: one JSONL event per rebuild under the path below.  Off in the
 # shipped file; turn it on in the home you are studying.
@@ -90,7 +94,7 @@ trace:
   enabled: false
   path: runtime/context-trace
 
-# Defaults for `python -m slife2.lab.replay` and the eval lane's messages
+# Defaults for `python -m slife2.lab.replay` and the eval lane's `live_context`
 # policy list.
 eval:
   policies: [dual_granularity]
