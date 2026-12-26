@@ -104,10 +104,7 @@ messages:
         keyword_weight: 1.0
         rerank_min_score: 0.3
         compact_at: 0.9
-        preview_chars: 600
-        header_chars: 800
         decision_output: 1024
-        min_preview_chars: 80
       # Same kind, different parameters: select it under `live_context.policy`,
       # or replay it beside dual_granularity to see what the tighter ceiling
       # changes.

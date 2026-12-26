@@ -1420,17 +1420,16 @@ recall → screen logic with the message as the selection unit. **State**: the
 ordered kept message addresses `{turn_id}.{index}` of saved turns; the system
 prompt and the running turn's tail are never in it, and on save the new turn's
 messages `T.0..T.k` join it. **Document**: in memory per decision call, never a
-file and never the agent's message array — a header (the system prompt preview,
+file and never the agent's message array — a header (the full system prompt,
 fixed; the budget/usage figure; the current work; a one-line index of the
-in-hand turns) and one JSON row per message (`id`, `role`, `kind`, `tokens`, a
-bounded `preview` head+tail with the omitted count), so its size grows with
-message count and not content size. **Paging** packs whole turns under the
-decision input budget (`prompt_window − instruction − decision_output −
-header`); each page is one one-shot forced call and the keeps are unioned; the
-header repeats on every page; only the page holding the running turn asks
-`recall`; a single turn over the page budget shrinks its previews down to
-`min_preview_chars`, then splits at message boundaries. **Both keeps page
-every row**: the in-hand messages of the first keep and the merged messages of
+in-hand turns) and one JSON row per message (`id`, `role`, `kind`, `tokens`, the
+full message `text`). **Paging** packs whole turns under the decision input
+budget (`prompt_window − instruction − decision_output − header`); each page is
+one one-shot forced call and the keeps are unioned; the header repeats on every
+page; only the page holding the running turn asks `recall`; a turn over the
+page budget splits at message boundaries, and a single message still over it
+splits into numbered `part` rows carrying the same id so every character reaches
+the decision model. **Both keeps page every row**: the in-hand messages of the first keep and the merged messages of
 the screen may exceed the decision model's context limit, so each is paged
 under that budget and every page is decided. **Legality closure**:
 a tool exchange (the assistant call and all its results) is kept whole when any
@@ -1482,7 +1481,7 @@ dotted path.
 |---|---|---|
 | `tool_schema.tool_load` | Shipped kind `autoload_unload`; no new kinds planned. | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `required_autoload(policy)` — the base `REQUIRED_AUTOLOAD` plus the selected `messages.live_context` policy's required tools — must be present). |
 | `messages.tool_result` | Shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — the UTF-8 byte window (default 32768, minimum 2048), shared by the harness's fitting and the cabinet readers' cap. |
-| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has the six shared keys, `message_granularity` adds `preview_chars`, `header_chars`, `decision_output` and `min_preview_chars`). |
+| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has the six shared keys, `message_granularity` adds `decision_output`). |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
@@ -1493,10 +1492,7 @@ dotted path.
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected `messages.live_context` policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
 | `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected `messages.live_context` policy when it starts. |
-| `preview_chars` | (`message_granularity`) The per-row preview cap: head and tail with the omitted count. |
-| `header_chars` | (`message_granularity`) The system-prompt preview cap in the repeated document header. |
 | `decision_output` | (`message_granularity`) Tokens reserved for the decision model's answer out of the page budget. |
-| `min_preview_chars` | (`message_granularity`) The smallest preview an oversized single turn shrinks to before it splits at message boundaries. |
 
 **Each surface owns the mechanical half of its policy.** The `messages` kind is
 the contract between a turn-granularity rebuild and a message-granularity

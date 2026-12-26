@@ -12,18 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The `message_granularity` `messages.live_context` kind: the same
   keep → recall → screen logic with the message as the selection unit. The
-  decision model reads an in-memory, paged message document (header: system
-  prompt preview, budget/usage, current work, in-hand turn index; one JSON row
-  per message: id, role, kind, tokens, bounded preview) and answers a keep-list;
+  decision model reads an in-memory, paged message document (header: full
+  system prompt, budget/usage, current work, in-hand turn index; one JSON row
+  per message: id, role, kind, tokens, full message text) and answers a
+  keep-list;
   the harness closes legality (a tool exchange whole, a kept message keeps its
   turn's opening, fixed rows always kept) and enforces the message budget
   (whole atoms trimmed earliest-first, never refused). Both keeps page every
   row under the decision model's context limit; recall has no budget control
   of its own, and the screen pages the merged rows in priority order — the
-  first keep's messages first, then the recalled turns by hit rank. The agent
-  never sees a message id: its tools are parameterless (`_context_select`, `_context_trim`,
-  `context_usage`). Settings add `preview_chars`, `header_chars`,
-  `decision_output` and `min_preview_chars` to the shared six. Both
+  first keep's messages first, then the recalled turns by hit rank; a message
+  larger than one page splits into numbered parts carrying the same id so the
+  decision model sees every character. The agent never sees a message id: its
+  tools are parameterless (`_context_select`, `_context_trim`, `context_usage`).
+  Settings add `decision_output` to the shared six. Both
   `dual_granularity` and `message_granularity` are defined in the shipped
   `context.yaml` and selected with `live_context.policy:`; `autoload` carries
   both kinds' harness tools so switching changes only that one line.

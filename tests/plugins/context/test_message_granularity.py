@@ -494,8 +494,6 @@ async def test_pages_union_their_keeps_across_the_in_hand_turns() -> None:
     config = _config(
         window=1200,
         decision_output=200,
-        preview_chars=400,
-        min_preview_chars=80,
     )
     async with Client(
         build_context(config, embedder=EMBEDDER, ask=ask, screen=Screen())
@@ -540,8 +538,6 @@ async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget(
         window=1200,
         ceiling=0.1,
         decision_output=200,
-        preview_chars=400,
-        min_preview_chars=80,
     )
     async with Client(
         build_context(config, embedder=EMBEDDER, ask=ask, screen=Screen())
@@ -592,8 +588,6 @@ async def test_the_screen_pages_keep_first_then_hit_rank_and_pages_all() -> None
         window=1200,
         ceiling=0.3,
         decision_output=200,
-        preview_chars=400,
-        min_preview_chars=80,
     )
     async with Client(
         build_context(
@@ -971,7 +965,7 @@ async def test_the_parameterless_trim_tool_triggers_the_decision_in_its_body(
         ]
         # Drop the earlier echo exchange (its call and result); the newer one
         # and the running frontier stay.
-        keep = [row["id"] for row in rows if "old" not in row["preview"]]
+        keep = [row["id"] for row in rows if "old" not in row["text"]]
         return json.dumps({"keep": keep})
 
     backend = FakeBackend(

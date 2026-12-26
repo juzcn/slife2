@@ -23,7 +23,6 @@ from slife2.libs.live_context.kinds.message_granularity.document import (
     Row,
     header_text,
     pack_pages,
-    preview,
     render_document,
     rows_for_turn,
     rows_from_wire,
@@ -149,8 +148,8 @@ def _with_cur() -> list[Row]:
 # ── the document ─────────────────────────────────────────────────────────────
 
 
-def test_a_row_is_bounded_and_carries_id_role_kind_tokens_preview() -> None:
-    """One JSON line per message; the preview is capped, so size is message count."""
+def test_a_row_carries_the_full_message_text_and_metadata() -> None:
+    """One JSON line per message; the row carries the whole message text."""
     messages = [
         Message(role="system", content="You are jack."),
         Message(role="user", content="old", mid="7.0"),
@@ -175,28 +174,27 @@ def test_a_row_is_bounded_and_carries_id_role_kind_tokens_preview() -> None:
         header_text(
             head={"role": "system", "content": "You are jack."},
             rows=rows,
-            header_chars=200,
             budget_line="budget line",
             usage="12,345 (1.2%)",
         ),
         rows,
-        preview_chars=100,
     )
     lines = doc.splitlines()
     marker = next(i for i, line in enumerate(lines) if line.startswith("MESSAGE ROWS"))
     parsed = [json.loads(line) for line in lines[marker + 1 :]]
     assert [row["id"] for row in parsed] == ["7.0", "7.1", "7.2", "7.3", "cur.0"]
-    assert set(parsed[0]) >= {"id", "role", "kind", "tokens", "preview"}
+    assert set(parsed[0]) >= {"id", "role", "kind", "tokens", "text"}
     assert parsed[0]["role"] == "user"
     assert parsed[1]["kind"] == "thinking"
-    assert "chars omitted" in parsed[1]["preview"]
-    assert "chars omitted" in parsed[2]["preview"]
+    assert parsed[1]["text"] == "a long thought " * 200
+    assert parsed[2]["text"] == "r" * 5000
+    assert "chars omitted" not in doc
+    assert "part" not in parsed[2]
     assert parsed[4].get("fixed") is True
-    assert len(parsed[2]["preview"]) < 200
 
 
-def test_the_document_grows_with_message_count_not_content_size() -> None:
-    """Two messages of 1k and 100k characters render at about the same size."""
+def test_the_document_carries_full_content_size() -> None:
+    """A large message's whole text is in the document, not a bounded preview."""
     small = rows_from_wire(
         [
             {"role": "user", "content": "x" * 1000},
@@ -210,17 +208,11 @@ def test_the_document_grows_with_message_count_not_content_size() -> None:
         ]
     )
     header = "HEADER\n"
-    a = estimate_text_tokens(render_document(header, small, preview_chars=200))
-    b = estimate_text_tokens(render_document(header, large, preview_chars=200))
-    assert abs(b - a) <= 10, "the preview cap keeps the row size fixed"
-
-
-def test_preview_is_head_and_tail_with_the_omitted_count() -> None:
-    text = "0123456789" * 10
-    shown = preview(text, 20)
-    assert "chars omitted" in shown
-    assert shown.startswith("012345") and shown.endswith("6789")
-    assert preview("short", 20) == "short"
+    small_doc = render_document(header, small)
+    large_doc = render_document(header, large)
+    assert "x" * 1000 in small_doc
+    assert "x" * 100_000 in large_doc and "y" * 100_000 in large_doc
+    assert estimate_text_tokens(large_doc) > estimate_text_tokens(small_doc) * 50
 
 
 def test_rows_from_wire_addresses_the_carried_tail_as_cur() -> None:
@@ -244,7 +236,6 @@ def test_pages_pack_whole_turns_and_only_the_running_page_asks_recall() -> None:
     header = header_text(
         head={"role": "system", "content": "You are jack."},
         rows=rows,
-        header_chars=200,
         budget_line="budget line",
         usage="",
     )
@@ -252,8 +243,6 @@ def test_pages_pack_whole_turns_and_only_the_running_page_asks_recall() -> None:
         rows,
         header=header,
         page_budget=60,
-        preview_chars=100,
-        min_preview_chars=40,
         ask_recall=True,
     )
     assert len(pages) >= 2, "a tight budget splits the turns"
@@ -261,43 +250,17 @@ def test_pages_pack_whole_turns_and_only_the_running_page_asks_recall() -> None:
     for page in pages:
         assert "IN-HAND TURNS:" in page.document
         assert "FIXED SYSTEM PROMPT" in page.document
-    # Union of page rows is exactly the input, once each.
-    seen = [row.id for page in pages for row in page.rows]
-    assert sorted(seen) == sorted(row.id for row in rows)
+    # Union of page rows covers every input row.
+    seen = {row.id for page in pages for row in page.rows}
+    assert seen == {row.id for row in rows}
     # Exactly one page asks the recall condition: the running turn's page.
     marked = [page for page in pages if page.recall]
     assert len(marked) == 1
     assert any(row.turn == "cur" for row in marked[0].rows)
 
 
-def test_a_single_turn_over_the_budget_shrinks_previews_first() -> None:
-    """One turn that fits after halving its previews is one page with a smaller cap."""
-    rows = rows_for_turn(
-        1,
-        [
-            {"role": "user", "content": "q " + "word " * 300},
-            {"role": "assistant", "content": "a " + "word " * 300},
-        ],
-    )
-    header = "HEADER\n"
-    full = estimate_text_tokens(render_document(header, rows, preview_chars=600))
-    shrunk = estimate_text_tokens(render_document(header, rows, preview_chars=150))
-    assert shrunk < full
-    pages = pack_pages(
-        rows,
-        header=header,
-        page_budget=shrunk + 20,
-        preview_chars=600,
-        min_preview_chars=50,
-        ask_recall=False,
-    )
-    assert len(pages) == 1
-    assert pages[0].preview_chars < 600
-    assert {row.id for row in pages[0].rows} == {"1.0", "1.1"}
-
-
-def test_a_single_turn_still_over_the_budget_splits_at_message_boundaries() -> None:
-    """Over the budget even at the smallest preview, the turn splits by message."""
+def test_a_turn_over_the_page_budget_splits_at_message_boundaries() -> None:
+    """A turn over one page splits by message, each page within the budget."""
     rows = rows_for_turn(
         1,
         [
@@ -308,21 +271,49 @@ def test_a_single_turn_still_over_the_budget_splits_at_message_boundaries() -> N
         ],
     )
     header = "HEADER\n"
-    one_row = estimate_text_tokens(render_document(header, rows[:1], preview_chars=50))
+    one_row = estimate_text_tokens(render_document(header, rows[:1]))
     pages = pack_pages(
         rows,
         header=header,
         page_budget=one_row + 30,
-        preview_chars=600,
-        min_preview_chars=50,
         ask_recall=False,
     )
     assert len(pages) >= 2, "the turn split at message boundaries"
-    assert all(page.preview_chars == 50 for page in pages)
     seen = [row.id for page in pages for row in page.rows]
     assert seen == ["1.0", "1.1", "1.2", "1.3"], "every message once, in order"
     assert all(
         estimate_text_tokens(page.document) <= one_row + 60 for page in pages
+    )
+
+
+def test_a_single_message_over_the_page_budget_splits_into_numbered_parts() -> None:
+    """One over-budget message is paged in full text parts sharing its id."""
+    content = "a" * 5000
+    rows = rows_for_turn(
+        1,
+        [
+            {"role": "user", "content": "short"},
+            {"role": "tool", "content": content, "tool_call_id": "c1"},
+        ],
+    )
+    header = "HEADER\n"
+    pages = pack_pages(rows, header=header, page_budget=120, ask_recall=False)
+    assert len(pages) >= 2, "the long message split into several pages"
+    parsed = [
+        json.loads(line)
+        for page in pages
+        for line in page.document.splitlines()
+        if line.startswith('{"id"')
+    ]
+    long_parts = [row for row in parsed if row["id"] == "1.1"]
+    assert len(long_parts) >= 2
+    assert all("part" in row for row in long_parts)
+    assert "".join(row["text"] for row in long_parts) == content
+    assert [row["part"] for row in long_parts] == [
+        f"{number}/{len(long_parts)}" for number in range(1, len(long_parts) + 1)
+    ]
+    assert all(
+        estimate_text_tokens(page.document) <= 120 + 20 for page in pages
     )
 
 
@@ -513,5 +504,5 @@ def test_the_policy_has_no_recall_budget_and_renders_with_the_shared_builder() -
     assert rendered[1]["content"].startswith("q ")
     assert "[TURN:" in rendered[1]["content"]
     settings = MessageGranularitySettings()
-    assert settings.preview_chars > 0 and settings.decision_output >= 0
+    assert settings.decision_output >= 0
     assert estimate_message_tokens({"role": "user", "content": "hi"}) > 0

@@ -135,10 +135,7 @@ def test_the_message_granularity_kind_owns_its_parameterless_tools_and_fields() 
         "keyword_weight",
         "rerank_min_score",
         "compact_at",
-        "preview_chars",
-        "header_chars",
         "decision_output",
-        "min_preview_chars",
     ]
     policy = build_messages_policy(
         "mg", "message_granularity", MessageGranularitySettings()

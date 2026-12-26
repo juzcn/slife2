@@ -1,25 +1,24 @@
 """The in-memory message document a decision call decides over.
 
-**Rows, previews and pages — never a file and never the agent's own message
-array.**  One row per message carries its address (`turn_id.index` for a saved
-turn, `cur.index` for the running turn), its role and kind, its estimated
-token count, and a bounded preview (head and tail with the omitted count), so
-a row's size is fixed and the document grows with message count, not content
-size.  The header repeats the agent's system prompt (preview-capped and fixed),
-the budget/usage figure, the current work and a one-line index of every in-hand
-turn.
+**Rows and pages — never a file and never the agent's own message array.**
+One row per message carries its address (`turn_id.index` for a saved turn,
+`cur.index` for the running turn), its role and kind, its estimated token
+count, and the **complete message text** the decision model decides over.  The
+header repeats the agent's full system prompt, the budget/usage figure, the
+current work and a one-line index of every in-hand turn.
 
 **Paging packs whole turns under the decision input budget**: the prompt window
-minus the instruction, the reserved output and the header.  A single turn over
-that budget first shrinks its previews down to `min_preview_chars`, then splits
-at message boundaries.  Every page repeats the header; only the page holding
-the running turn asks the recall condition.
+minus the instruction, the reserved output and the header.  A turn over that
+budget splits at message boundaries; a single message over the page budget is
+split into text parts carrying the same id (`part: "i/n"`), so the decision
+model reads every character within one call's input limit.  Every page repeats
+the header; only the page holding the running turn asks the recall condition.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from slife2.libs.turn.messages import Message
@@ -43,7 +42,7 @@ def current_address(index: int) -> str:
 
 
 def message_text(message: Mapping[str, Any]) -> str:
-    """The text a row's preview is drawn from.
+    """The text a row carries.
 
     A user's or tool result's content, an assistant message's prose, its tool
     calls, and — when it wrote no prose — its thinking.  A list content keeps
@@ -123,6 +122,8 @@ class Row:
     text: str
     message: Mapping[str, Any]
     fixed: bool = False
+    #: Set on a page-split fragment of one long message: `"i/n"`.
+    part: str = ""
 
 
 def row_of(
@@ -297,26 +298,8 @@ def exchange_members(rows: Sequence[Row]) -> list[list[str]]:
     return groups
 
 
-def preview(text: str, cap: int) -> str:
-    """A bounded head+tail preview with the omitted count.
-
-    Under the cap the whole text; over it the head and tail split evenly and a
-    bracketed sentence says how many characters were omitted between them.
-    """
-    if cap <= 0:
-        return ""
-    if len(text) <= cap:
-        return text
-    head = cap // 2
-    tail = cap - head
-    omitted = len(text) - head - tail
-    if tail <= 0:
-        return f"{text[:head]} …[{omitted} chars omitted]"
-    return f"{text[:head]} …[{omitted} chars omitted]… {text[-tail:]}"
-
-
-def render_row(row: Row, preview_chars: int) -> str:
-    """One row as a JSON line of the document."""
+def render_row(row: Row) -> str:
+    """One row as a JSON line of the document, with the message's full text."""
     import json
 
     payload: dict[str, Any] = {
@@ -324,17 +307,19 @@ def render_row(row: Row, preview_chars: int) -> str:
         "role": row.role,
         "kind": row.kind,
         "tokens": row.tokens,
-        "preview": preview(row.text, preview_chars),
+        "text": row.text,
     }
+    if row.part:
+        payload["part"] = row.part
     if row.fixed:
         payload["fixed"] = True
     return json.dumps(payload, ensure_ascii=False)
 
 
-def render_document(header: str, rows: Sequence[Row], preview_chars: int) -> str:
+def render_document(header: str, rows: Sequence[Row]) -> str:
     """The user message's text: the header, then one JSON line per row."""
     lines = [header.rstrip(), "", ROWS_MARKER]
-    lines.extend(render_row(row, preview_chars) for row in rows)
+    lines.extend(render_row(row) for row in rows)
     return "\n".join(lines)
 
 
@@ -342,21 +327,19 @@ def header_text(
     *,
     head: Mapping[str, Any] | None,
     rows: Sequence[Row],
-    header_chars: int,
     budget_line: str,
     usage: str,
 ) -> str:
     """The per-page header: system prompt, budget/usage, current work, in-hand index.
 
-    **Fixed and repeated on every page.**  The system prompt is preview-capped
-    by `header_chars`; the current-work line names the running turn's opening
-    and frontier so a later page still knows what the work is; the in-hand
-    index is one line per turn with its message count and estimated tokens.
+    **Fixed and repeated on every page.**  The full system prompt is followed
+    by the running turn's fixed row ids; the in-hand index is one line per turn
+    with its message count and estimated tokens.
     """
     lines: list[str] = []
-    lines.append("FIXED SYSTEM PROMPT (the conversation's own prompt, preview only):")
+    lines.append("FIXED SYSTEM PROMPT (the conversation's own prompt):")
     system_text = message_text(head) if head is not None else ""
-    lines.append(preview(system_text, header_chars) if system_text else "(none)")
+    lines.append(system_text if system_text else "(none)")
     lines.append("")
     lines.append(f"CONTEXT: last measured call {usage or 'not measured'}. {budget_line}")
     running = [row for row in rows if row.turn == CURRENT_PREFIX.rstrip(".")]
@@ -365,9 +348,7 @@ def header_text(
         frontier = running[-1]
         lines.append(
             "CURRENT WORK: the running turn is not saved yet (rows `cur.N`, "
-            f"fixed opening {opening.id} and fixed frontier {frontier.id}): "
-            f"opening: {preview(opening.text, 160)!r}; "
-            f"frontier: {preview(frontier.text, 160)!r}."
+            f"fixed opening {opening.id} and fixed frontier {frontier.id})."
         )
     else:
         lines.append("CURRENT WORK: no running turn is in this document.")
@@ -389,7 +370,6 @@ class Page:
 
     rows: list[Row]
     document: str
-    preview_chars: int
     #: Whether this page asks the recall condition (the page holding the
     #: running turn — or the last page when no running turn is in hand).
     recall: bool
@@ -400,19 +380,16 @@ def pack_pages(
     *,
     header: str,
     page_budget: int,
-    preview_chars: int,
-    min_preview_chars: int,
     ask_recall: bool = True,
 ) -> list[Page]:
-    """Pack whole turns into pages under *page_budget* tokens.
+    """Pack whole turns into pages under *page_budget* tokens, in full text.
 
     **Whole turns first.**  Rows are grouped by their turn (`cur` is one
     group); a group joins the current page when the rendered header and lines
-    fit.  **A group over the budget shrinks before it splits**: its previews
-    are reduced from `preview_chars` down to `min_preview_chars` (halving until
-    it fits), and only then is it split at message boundaries into pages that
-    each fit.  A single message that still does not fit at the smallest preview
-    is given a page of its own: a preview cap can only shrink so far.
+    fit.  A group over the budget splits at message boundaries into pages that
+    each fit; a single message still over the page budget splits its text into
+    numbered parts carrying the same id, so every character reaches the
+    decision model.
 
     The first page holding a running-turn row is marked `recall` (when
     *ask_recall*); with no running row, the last page asks.
@@ -426,22 +403,12 @@ def pack_pages(
 
     base = estimate_text_tokens(header) + estimate_text_tokens(ROWS_MARKER) + 4
     available = max(page_budget - base, 1)
-    cap = max(1, preview_chars)
-    floor = max(1, min(min_preview_chars, cap))
 
-    def line_cost(group: Sequence[Row], use_cap: int) -> int:
-        return sum(
-            estimate_text_tokens(render_row(row, use_cap)) + 1 for row in group
-        )
+    def line_cost(row: Row) -> int:
+        return estimate_text_tokens(render_row(row)) + 1
 
-    def emit(group: list[Row], use_cap: int) -> Page:
-        document = render_document(header, group, use_cap)
-        return Page(
-            rows=list(group),
-            document=document,
-            preview_chars=use_cap,
-            recall=False,
-        )
+    def emit(group: list[Row]) -> Page:
+        return Page(rows=list(group), document=render_document(header, group), recall=False)
 
     pages: list[Page] = []
     current: list[Row] = []
@@ -450,12 +417,12 @@ def pack_pages(
     def flush() -> None:
         nonlocal current, current_cost
         if current:
-            pages.append(emit(current, cap))
+            pages.append(emit(current))
             current = []
             current_cost = 0
 
     for group in groups:
-        cost = line_cost(group, cap)
+        cost = sum(line_cost(row) for row in group)
         if cost <= available:
             if current and current_cost + cost > available:
                 flush()
@@ -463,61 +430,72 @@ def pack_pages(
             current_cost += cost
             continue
         flush()
-        # The group alone is over budget: shrink its previews, then split.
-        shrunk = _shrunk_cap(group, available, cap, floor, line_cost)
-        if shrunk is not None:
-            pages.append(emit(group, shrunk))
-            continue
+        # The group alone is over budget: split at message boundaries, and a
+        # single message further into text parts that fit one page.
         chunk: list[Row] = []
         chunk_cost = 0
         for row in group:
-            row_cost = line_cost([row], floor)
-            if chunk and chunk_cost + row_cost > available:
-                pages.append(emit(chunk, floor))
+            row_cost = line_cost(row)
+            if row_cost <= available:
+                if chunk and chunk_cost + row_cost > available:
+                    pages.append(emit(chunk))
+                    chunk = []
+                    chunk_cost = 0
+                chunk.append(row)
+                chunk_cost += row_cost
+                continue
+            if chunk:
+                pages.append(emit(chunk))
                 chunk = []
                 chunk_cost = 0
-            chunk.append(row)
-            chunk_cost += row_cost
+            for piece in _split_row(row, available, line_cost):
+                pages.append(emit([piece]))
         if chunk:
-            pages.append(emit(chunk, floor))
+            pages.append(emit(chunk))
     flush()
 
     if not pages:
-        pages.append(emit([], cap))
+        pages.append(emit([]))
     if ask_recall:
         marked = False
         for index, page in enumerate(pages):
             if any(row.turn == "cur" for row in page.rows):
-                pages[index] = Page(
-                    rows=page.rows,
-                    document=page.document,
-                    preview_chars=page.preview_chars,
-                    recall=True,
-                )
+                pages[index] = Page(rows=page.rows, document=page.document, recall=True)
                 marked = True
                 break
         if not marked:
             last = pages[-1]
-            pages[-1] = Page(
-                rows=last.rows,
-                document=last.document,
-                preview_chars=last.preview_chars,
-                recall=True,
-            )
+            pages[-1] = Page(rows=last.rows, document=last.document, recall=True)
     return pages
 
 
-def _shrunk_cap(
-    group: Sequence[Row],
-    available: int,
-    cap: int,
-    floor: int,
-    line_cost: Any,
-) -> int | None:
-    """The largest halved preview cap at which *group* fits, or None."""
-    probe = cap
-    while probe > floor:
-        probe = max(floor, probe // 2)
-        if line_cost(group, probe) <= available:
-            return probe
-    return None
+def _split_row(row: Row, available: int, line_cost: Any) -> list[Row]:
+    """Split one over-budget message into text parts that each render within *available*."""
+    text = row.text
+    if not text:
+        return [row]
+    if line_cost(replace(row, text=text[:1], part="0000/0000")) > available:
+        return [row]
+    pieces: list[str] = []
+    start = 0
+    while start < len(text):
+        low, high, best = 1, len(text) - start, 0
+        while low <= high:
+            middle = (low + high) // 2
+            probe = replace(
+                row, text=text[start : start + middle], part="0000/0000"
+            )
+            if line_cost(probe) <= available:
+                best = middle
+                low = middle + 1
+            else:
+                high = middle - 1
+        if best <= 0:
+            best = 1
+        pieces.append(text[start : start + best])
+        start += best
+    total = len(pieces)
+    return [
+        replace(row, text=piece, part=f"{number}/{total}")
+        for number, piece in enumerate(pieces, start=1)
+    ]

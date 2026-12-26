@@ -421,14 +421,13 @@ messages:
       message_granularity:
         kind: message_granularity
         ceiling: 0.7
-        preview_chars: 400
+        decision_output: 512
 """
     loaded = load_context_config(_write(tmp_path, mg))
     policy = loaded.messages_policy()
     assert policy.kind == "message_granularity"
     assert policy.settings.ceiling == 0.7
-    assert policy.settings.preview_chars == 400
-    assert policy.settings.decision_output == 1024
+    assert policy.settings.decision_output == 512
     autoload = loaded.tool_load_policy().settings.autoload
     assert autoload == required_autoload(policy)
     assert "_context_select" in autoload and "_context_trim" in autoload

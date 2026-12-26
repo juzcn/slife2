@@ -1,9 +1,7 @@
 """The `message_granularity` kind's settings: what one of its definitions may write.
 
 The six knobs shared by every kind (`slife2.libs.live_context.contract.MessagesSettings`)
-plus the message-granularity ones: the preview caps that bound one row, the
-output reservation of a decision call, and the smallest preview an oversized
-turn's page may shrink to before it splits at message boundaries.
+plus the message-granularity one: the output reservation of a decision call.
 """
 
 from __future__ import annotations
@@ -29,15 +27,11 @@ class MessageGranularitySettings:
 
     This kind's own:
 
-    * `preview_chars` — how much of one message a document row shows (head and
-      tail with the omitted count), so a row's size is fixed and the document
-      grows with message count rather than content size.
-    * `header_chars` — how much of the agent's system prompt the document
-      header shows; the header is repeated on every page and is fixed.
     * `decision_output` — tokens reserved for the decision model's answer (the
       keep-list) out of the page budget.
-    * `min_preview_chars` — the smallest a preview is shrunk to before an
-      oversized single turn is split at message boundaries.
+
+    Document rows always carry the full message text; paging splits a long
+    message into numbered parts under the decision input budget.
     """
 
     ceiling: float = 0.8
@@ -46,10 +40,7 @@ class MessageGranularitySettings:
     keyword_weight: float = 1.0
     rerank_min_score: float = 0.3
     compact_at: float = 0.9
-    preview_chars: int = 600
-    header_chars: int = 800
     decision_output: int = 1024
-    min_preview_chars: int = 80
 
 
 #: The fields a `message_granularity` definition may write.
@@ -97,23 +88,8 @@ FIELDS: tuple[Field, ...] = (
         ),
     ),
     Field(
-        "preview_chars",
-        read_int,
-        check=bound(lambda chars: chars >= 1, "{value} shows no preview"),
-    ),
-    Field(
-        "header_chars",
-        read_int,
-        check=bound(lambda chars: chars >= 0, "{value} is negative"),
-    ),
-    Field(
         "decision_output",
         read_int,
         check=bound(lambda tokens: tokens >= 0, "{value} is negative"),
-    ),
-    Field(
-        "min_preview_chars",
-        read_int,
-        check=bound(lambda chars: chars >= 1, "{value} shows no preview"),
     ),
 )

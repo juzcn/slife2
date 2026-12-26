@@ -676,7 +676,6 @@ class MessageGranularityRuntime:
         header = header_text(
             head=head,
             rows=rows,
-            header_chars=settings.header_chars,
             budget_line=budget_line,
             usage=usage_text,
         )
@@ -684,8 +683,6 @@ class MessageGranularityRuntime:
             rows,
             header=header,
             page_budget=self._page_budget(services, "select", header),
-            preview_chars=settings.preview_chars,
-            min_preview_chars=settings.min_preview_chars,
             ask_recall=True,
         )
 
@@ -906,11 +903,9 @@ class MessageGranularityRuntime:
         every page is asked, so merged rows over one decision call's context
         limit still all reach the decision.
         """
-        settings = self.policy.settings
         header = header_text(
             head=head,
             rows=candidates,
-            header_chars=settings.header_chars,
             budget_line=budget_line,
             usage=usage_text,
         )
@@ -918,8 +913,6 @@ class MessageGranularityRuntime:
             candidates,
             header=header,
             page_budget=self._page_budget(services, "screen", header),
-            preview_chars=settings.preview_chars,
-            min_preview_chars=settings.min_preview_chars,
             ask_recall=False,
         )
         kept: set[str] = set()
@@ -1111,7 +1104,6 @@ class MessageGranularityRuntime:
         header = header_text(
             head=head,
             rows=rows,
-            header_chars=settings.header_chars,
             budget_line=budget_line,
             usage=usage_text,
         )
@@ -1119,8 +1111,6 @@ class MessageGranularityRuntime:
             rows,
             header=header,
             page_budget=self._page_budget(services, "trim", header),
-            preview_chars=settings.preview_chars,
-            min_preview_chars=settings.min_preview_chars,
             ask_recall=False,
         )
         keep_ids: set[str] = set()
