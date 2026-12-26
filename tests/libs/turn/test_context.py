@@ -728,9 +728,9 @@ def test_a_turn_interrupted_note_round_trips_and_refuses_another_marker() -> Non
     cancelled = turn_interrupted_note("cancelled")
     assert turn_interrupted_reason(cancelled) == "cancelled"
     assert turn_failed_error(cancelled) is None
-    capped = turn_interrupted_note("max_iterations", by="harness")
-    assert turn_interrupted_reason(capped) == "max_iterations"
-    assert '{"by": "harness", "reason": "max_iterations"}' in capped
+    stopped = turn_interrupted_note("broken", by="harness")
+    assert turn_interrupted_reason(stopped) == "broken"
+    assert '{"by": "harness", "reason": "broken"}' in stopped
     failed = turn_failed_note("RuntimeError: boom")
     assert turn_interrupted_reason(failed) is None
     assert turn_interrupted_reason("not a marker") is None

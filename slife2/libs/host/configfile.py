@@ -163,9 +163,9 @@ def _edit(
     refused document on disk for the window between the two swaps — and on
     Windows the rollback itself could be refused by a reader holding the file
     it was restoring.  Instead the rendered text is staged beside the file, the
-    staged copy is loaded — same directory, so `config_dir` and every relative
-    resolution are the ones the installed file would get — and only a candidate
-    the loader (and `check`) accept is renamed onto the path.  A refused edit
+    staged copy is loaded — same directory, so the home's `context.yaml` and
+    every relative resolution are the ones the installed file would get — and
+    only a candidate the loader (and `check`) accept is renamed onto the path.  A refused edit
     therefore never touches the file at all.
     """
     with exclusive(config_key(path), timeout=_T.timeouts.storage.filelock):

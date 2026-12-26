@@ -1190,7 +1190,7 @@ async def test_make_loop_opens_the_model_before_tools_and_refreshes_separately(
 
     The agent server's first build carries no observer, so the two factories
     are deliberately distinct; the loop asks the refresh one before every model
-    call.  `max_iterations` and the delivery policy travel to the loop.
+    call.
     """
     import slife2.libs.turn.runtime as runtime_module
 
@@ -1222,7 +1222,6 @@ async def test_make_loop_opens_the_model_before_tools_and_refreshes_separately(
         REF,
         factory("first"),
         refresh=factory("again"),
-        max_iterations=3,
     )
 
     assert asked == ["first"]

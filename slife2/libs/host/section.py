@@ -83,9 +83,9 @@ def refuse_unknown(raw: Mapping[Any, Any], where: str, allowed: Iterable[str]) -
     """Refuse a key *raw* writes that *allowed* does not name.
 
     **A key nobody reads is a switch nobody throws.**  The sections were read
-    key by key, so a misspelt `max_iteration` loaded cleanly and meant "no
-    cap" — the most expensive reading of a value the operator wrote to be
-    safe.  It is refused rather than ignored, naming the keys that do exist.
+    key by key, so a misspelt `displa` loaded cleanly and fell back to the
+    classic window — silently ignoring the mode the operator chose.  It is
+    refused rather than ignored, naming the keys that do exist.
     """
     allowed = set(allowed)
     unknown = sorted(str(key) for key in set(raw) - allowed)
@@ -218,8 +218,7 @@ def read_int(value: Any, where: str) -> int | None:
     `int(True)` is 1 and `int(2.9)` is 2, so a bare `int()` turned
     `port: true` into port 1 and a fractional count into a different number
     nobody wrote.  `inf` is the third: `int(inf)` raises `OverflowError`, which
-    is past every `except ConfigError` and reaches the user as a traceback
-    (`.inf` is just how some people write "no cap").
+    is past every `except ConfigError` and reaches the user as a traceback.
 
     A written `0` is a written zero and reaches the section's bound; only an
     absent key is the default, because `value or default` read `port: 0` and

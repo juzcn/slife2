@@ -1,28 +1,25 @@
 """Rendering the text this system puts in front of a model.
 
-Four templates, and two entry points: the **system prompt**, which the config
-names and which is rendered when a conversation starts; the **recall
-instruction**, which `slife2.libs.turn.context` renders per turn; the
-**agent-task opening** (`slife2.plugins.agent_task.server`); and the
-**subagent's prompt** (`subagent.j2`), which is shipped rather than configured
-because what a subagent has to be told — what it is, whose it is, and where its
-work comes from — is not something an operator's prompt for their own agent
-says.  All four ship in `slife2/libs/turn/templates/`.  They are all prompts
-with holes in them, so they are all templates here rather than one template and
-one f-string.
+Four templates, and two entry points: the **system prompt** (`system.j2`),
+rendered when a conversation starts; the **recall instruction**, which
+`slife2.libs.turn.context` renders per turn; the **agent-task opening**
+(`slife2.plugins.agent_task.server`); and the **subagent's prompt**
+(`subagent.j2`), which says what a subagent is, whose it is, and where its
+work comes from.  All four ship in `slife2/libs/turn/templates/`.  They are
+all prompts with holes in them, so they are all templates here rather than one
+template and one f-string.
 
 **The two entry points are the difference between the prompt and an
 instruction.**  `render_system_prompt` puts the home's **`AGENTS.md`** — the
 system-delivered guide to the model's tools, beside the config — into the
-context as `agents_md`, so the shipped `system.j2` opens with it and a prompt of
-one's own can put it where it likes.  `render_instruction` is for
-the instruction templates, which are one turn's text and the same in every
-home; it reads nothing from the home, and a template it renders may not ask
-for the guide.
+context as `agents_md`, so `system.j2` opens with it.  `render_instruction`
+is for the instruction templates, which are one turn's text and the same in
+every home; it reads nothing from the home, and a template it renders may not
+ask for the guide.
 
-The prompt is a Jinja2 template rather than a config string, so the parts of it
-that depend on *who is asking* can be written as such: a prompt is text with
-holes in it, and a template is the thing that says where the holes are.
+The prompt is a Jinja2 template so the parts of it that depend on *who is
+asking* can be written as such: a prompt is text with holes in it, and a
+template is the thing that says where the holes are.
 
 **It is rendered when a conversation starts, not once at startup.**  The agent
 name is a property of the conversation — `send_message(agent, ...)` names it —
@@ -57,15 +54,15 @@ logger = logging.getLogger(__name__)
 #: Where the templates this distribution ships live.
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 
-#: The template used when the config names none.
+#: The shipped template for an agent's own system prompt.
 DEFAULT_TEMPLATE = "system.j2"
 
 #: The system prompt a subagent's conversation opens with.  **Not the template
-#: an agent's own conversation uses** (`agent.system_prompt`): the two have
+#: an agent's own conversation uses** (`DEFAULT_TEMPLATE`): the two have
 #: different things to say — this one says what a subagent is, whose it is, and
-#: where its work comes from — and an operator's prompt for their own agent
-#: cannot say any of that.  A bare name, so it is looked up among the templates
-#: shipped beside `system.j2`.
+#: where its work comes from — and the agent's own prompt cannot say any of
+#: that.  A bare name, so it is looked up among the templates shipped beside
+#: `system.j2`.
 #:
 #: **One template for every role, for now.**  `role` reaches it as a word ("You
 #: are scout, one of jill's subagents — your role is code reviewer") and not yet
@@ -146,18 +143,15 @@ def render_instruction(template: str | Path, **context: object) -> str:
 def render_system_prompt(template: str | Path | None, **context: object) -> str:
     """Render the system prompt for one conversation.
 
-    `template` is what the config said: a path, or empty for the shipped
-    default.  A relative path is resolved against the config file's own
-    directory by :func:`slife2.libs.host.config.load`, so by the time it arrives
-    here it is either absolute or a bare name for the packaged templates.
+    `template` is empty for the shipped default, a bare name for one of the
+    packaged templates, or a path to a template of its own.
 
     **The home's `AGENTS.md` is in the context as `agents_md`**, and it is
     required: a home has one beside `slife2.yaml`, exactly as it has the config,
     and a missing one is a `ConfigError` naming the file rather than a prompt
     that silently opens without the guide.  It is read here rather than once at
     startup because it is the installer's to replace — a reinstalled guide
-    reaches the next conversation, as an edit to the config reaches the next
-    turn.
+    reaches the next conversation.
 
     Raises:
         ConfigError: If the template or `AGENTS.md` is missing, unreadable, or
@@ -296,7 +290,7 @@ def opening_messages(
 
     **And it is told what it is, from its own file** (`subagent_spec`): the
     `role` the agent named it with is the one thing from that file the prompt
-    uses.  Its prompt is `subagent.j2` and not the config's
+    uses.  Its prompt is `subagent.j2`, not the agent's `system.j2`
     (`SUBAGENT_PROMPT`), because the two say different things.
 
     **And an agent's own prompt is rendered with whether anybody is
@@ -326,7 +320,7 @@ def opening_messages(
         claim = read_claim(agent)
         staffing, waiting = staffing_snapshot(live, agent)
         system = render_system_prompt(
-            live.agent.system_prompt,
+            None,
             agent_name=agent,
             headless=claim is None or claim.headless,
             # **A subagent never reads this.**  The branch above is a

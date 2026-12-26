@@ -105,7 +105,6 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
             name=name,
             arguments=arguments,
             iteration=iteration,
-            max_iterations=max_iterations,
             mid=mid,
         ):
             chat.add_tool_start(
@@ -113,7 +112,6 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
                 name,
                 arguments,
                 iteration=iteration,
-                max_iterations=max_iterations,
                 mids=(mid,),
             )
         case ToolCallFinished(

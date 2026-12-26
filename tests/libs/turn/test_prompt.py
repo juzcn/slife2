@@ -2,10 +2,9 @@
 
 `AGENTS.md` — the model's guide to its own tools — is a system-delivered file
 installed beside the configuration, not a template shipped inside the package.
-These tests hold that boundary: the system prompt carries the home's text, a
-prompt of one's own can place it, an instruction template reads nothing from the
-home, and a home without the guide is refused by name rather than rendered with
-a blank section.
+These tests hold that boundary: the system prompt carries the home's text, an
+instruction template reads nothing from the home, and a home without the guide
+is refused by name rather than rendered with a blank section.
 """
 
 from __future__ import annotations
@@ -45,17 +44,6 @@ def test_the_system_prompt_carries_the_homes_agents_md(isolated_runtime: Path) -
 
     assert "THE HOME'S GUIDE" in prompt
     assert prompt.count("THE HOME'S GUIDE") == 1
-
-
-def test_a_prompt_of_ones_own_can_place_the_guide(
-    tmp_path: Path, isolated_runtime: Path
-) -> None:
-    """`agents_md` is in the context, so a config-named prompt decides where."""
-    (isolated_runtime / "AGENTS.md").write_text("GUIDE\n", encoding="utf-8")
-    template = tmp_path / "mine.j2"
-    template.write_text("before\n{{ agents_md }}after", encoding="utf-8")
-
-    assert render_system_prompt(template) == "before\nGUIDE\nafter"
 
 
 def test_a_home_without_its_guide_is_refused_by_name(

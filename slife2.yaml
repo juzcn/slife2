@@ -332,12 +332,6 @@ skills:
     env:
       BAIDU_API_KEY: ${BAIDU_API_KEY}
 
-# How a turn runs; 0 iterations means no cap.
-agent:
-  max_iterations: 0
-  # A Jinja2 template beside this file; omit for the shipped one.
-  # system_prompt: prompts/jack.j2
-
 # How the terminal window displays the conversation: `classic` draws events as
 # they arrive and leaves rebuilds and compactions to the model's view; `live`
 # redraws the history after a rebuild and hides what a compaction hides.
@@ -376,14 +370,10 @@ a2ui:
   catalog: terminal
   max_bytes: 32768
 
-# Background tasks running at once per agent.
-agent-task:
-  max_running: 4
-
 # Subagents' local network.  Its broker and provider are the machine's
 # (`broker:` in machine.yaml); one local broker serves every home here.
-subagent:
-  max_running: 32
+# The section's presence enables the network; `org:` groups its meshes.
+subagent: {}
 
 # The peer-agent network; its broker is its own and may be global.  Left out,
 # it defaults to the machine's local broker.

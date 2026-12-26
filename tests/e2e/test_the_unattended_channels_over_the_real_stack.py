@@ -147,7 +147,7 @@ async def test_a_wechat_message_becomes_a_turn_and_the_reply_goes_back(stack) ->
     # And the turn is the conversation's, recorded with the channel it came in
     # on — written by the agent server process, read back through a new
     # connection.
-    client = MCPAgentClient(config.agent.server.url, agent=agent)
+    client = MCPAgentClient(config.server("agent").url, agent=agent)
     await client.connect()
     try:
         conversation = await client.transcript()
@@ -261,7 +261,7 @@ async def test_a_peer_task_runs_a_turn_and_the_answer_returns_over_the_mesh(
     assert provider.chats == 3, [len(call) for call in provider.calls]
     assert "peer_agent_task_response" in provider.tool_names[1], provider.tool_names[1]
 
-    client = MCPAgentClient(config.agent.server.url, agent=agent)
+    client = MCPAgentClient(config.server("agent").url, agent=agent)
     await client.connect()
     try:
         conversation = await client.transcript()
@@ -391,14 +391,16 @@ async def test_a_watched_subagent_runs_unattended_and_the_watch_sees_it(
     window = Window(config, MAKER, run=False)
     await window.start()
     try:
-        async with Client(config.agent.server.url) as server:
+        async with Client(config.server("agent").url) as server:
             await server.call_tool(
                 "subagent_create",
                 {"name": SCOUT, "role": "researcher"},
                 meta=conversation_meta(MAKER),
             )
 
-        watcher = MCPAgentClient(config.agent.server.url, agent=MAKER, subagent=SCOUT)
+        watcher = MCPAgentClient(
+            config.server("agent").url, agent=MAKER, subagent=SCOUT
+        )
         await watcher.connect()
         items: list[object] = []
         watching = asyncio.create_task(watcher.watch(items.append))

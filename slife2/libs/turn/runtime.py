@@ -1425,7 +1425,6 @@ class TurnRuntime:
         tools: Callable[[], Awaitable[ToolRegistry]],
         *,
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
-        max_iterations: int,
         approve: Callable[[ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]]
         | None = None,
         surface: Callable[[ToolCall, dict[str, Any]], Awaitable[tuple[str, bool]]]
@@ -1459,7 +1458,6 @@ class TurnRuntime:
         return AgentLoop(
             backend,
             await tools(),
-            max_iterations=max_iterations,
             refresh=refresh,
             approve=approve,
             surface=surface,

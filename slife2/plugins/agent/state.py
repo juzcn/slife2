@@ -219,17 +219,11 @@ class Loop:
     #: (see `accepts_images`): a model switch moves it, and a conversation whose
     #: model left the config keeps the budget it started on.
     prompt_window: int
-    #: **The iteration cap this conversation started on**, read where the model is
-    #: read — at the start, from the config as it was then — and not per turn.
-    #: `AgentCore.loop_for` runs on every turn, so taking it from the live config
-    #: would let an operator's edit change the terms of a turn already in flight.
-    max_iterations: int
     #: The context policy this conversation started on.  Its compaction half
     #: renders the live view, decides whether the pass is due (its
     #: `settings.compact_at`), applies the selection and prices the view left.
-    #: Read when the conversation starts — the same moment and the same reason
-    #: as `max_iterations`: an edit must not change the terms of a conversation
-    #: already running.
+    #: Read when the conversation starts — the same moment as the model: an edit
+    #: must not change the terms of a conversation already running.
     policy: MessagesPolicy
     messages: list[Message]
     lock: asyncio.Lock
@@ -267,9 +261,9 @@ class Loop:
     #: the next crossing of `compact_at` asks again.
     compact_hold: bool = False
     #: **Whether this conversation is an organization run**, from the post its
-    #: claim holds.  A term of the conversation like `max_iterations`, but one
-    #: that can move while it runs: `peer_agent_take_post` changes the claim and
-    #: the next turn's `_approve` schema follows (`AgentCore.run_turn_into`).
+    #: claim holds.  A term of the conversation, but one that can move while it
+    #: runs: `peer_agent_take_post` changes the claim and the next turn's
+    #: `_approve` schema follows (`AgentCore.run_turn_into`).
     org_mode: str = "classic"
     #: The post and profile this conversation's **current system prompt** was
     #: rendered with.  The claim is the binding; this pair is how the next turn

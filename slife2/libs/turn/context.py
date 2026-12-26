@@ -343,8 +343,8 @@ TURN_PROMPT_PREFIX = "[TURN-PROMPT:"
 #: not a column — so it follows the turn as an assistant message the harness
 #: wrote, which is stored, rebuilt, and still there after a restart.
 TURN_FAILED_PREFIX = "[TURN-FAILED:"
-#: The harness's record of a turn that was cut short — cancelled by its caller,
-#: or stopped at the iteration cap.  The same shape and the same reason as
+#: The harness's record of a turn that was cut short — cancelled by its caller
+#: or stopped by the harness.  The same shape and the same reason as
 #: `TURN_FAILED_PREFIX`: a message, not a footnote, so the turn still ends with
 #: an assistant line and a model reading its history knows why it stopped.
 TURN_INTERRUPTED_PREFIX = "[TURN-INTERRUPTED:"
@@ -1175,13 +1175,13 @@ def turn_interrupted_note(reason: str, *, by: str = "caller") -> str:
     """The message a turn ends with when it was cut short before its answer.
 
     **Every turn ends with an assistant message.**  A model's answer is its own
-    ending; a failure is `turn_failed_note`; a cancellation or the iteration
-    cap is this one, so the record never ends on `user` or `tool` and the model
-    reads why the turn stopped rather than an unanswered question.  The
-    capitals keep it in the harness's voice (`turn_failed_note`'s rule), and
-    `by` names who stopped it: `caller` for a cancellation, `harness` for the
-    cap or another interruption of the turn itself.  `reason` is the stable
-    word the `turn_done` log line uses (`cancelled`, `max_iterations`).
+    ending; a failure is `turn_failed_note`; a cancellation or another
+    interruption is this one, so the record never ends on `user` or `tool` and
+    the model reads why the turn stopped rather than an unanswered question.
+    The capitals keep it in the harness's voice (`turn_failed_note`'s rule), and
+    `by` names who stopped it: `caller` for a cancellation, `harness` for
+    another interruption of the turn itself.  `reason` is the stable word the
+    `turn_done` log line uses (`cancelled`).
     """
     return wrap(TURN_INTERRUPTED_PREFIX, {"by": by, "reason": reason})
 

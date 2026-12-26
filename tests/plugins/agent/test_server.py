@@ -122,11 +122,6 @@ from slife2.plugins.agent.server import (
 pytestmark = pytest.mark.unit
 
 
-def config(**agent_overrides):
-    base = default_config()
-    return replace(base, agent=replace(base.agent, **agent_overrides))
-
-
 def tool_then_answer() -> FakeBackend:
     """One scripted turn that calls a tool, then one that answers."""
     return FakeBackend(
@@ -449,7 +444,10 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     """
     async with Client(
         build_server(
-            config(), context_client=context, hub_client=hub, backend=FakeBackend()
+            default_config(),
+            context_client=context,
+            hub_client=hub,
+            backend=FakeBackend(),
         )
     ) as client:
         tools = await client.list_tools()
@@ -498,7 +496,10 @@ async def test_the_background_tools_are_ordinary_model_tools(context, hub) -> No
     """
     async with Client(
         build_server(
-            config(), context_client=context, hub_client=hub, backend=FakeBackend()
+            default_config(),
+            context_client=context,
+            hub_client=hub,
+            backend=FakeBackend(),
         )
     ) as client:
         result = await client.call_tool(
@@ -520,7 +521,7 @@ async def test_a_new_conversation_is_built_from_the_config_as_it_is_now(
     keeps the model it started on.  The source is a seam here, so the test needs
     no file on disk: it answers one config and then another.
     """
-    base = config()
+    base = default_config()
     provider = base.providers["deepseek"]
     other = replace(
         base,
@@ -850,7 +851,10 @@ async def test_a_window_can_read_the_conversation_it_left(context, hub) -> None:
     answer moved.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=answering("42")
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=answering("42"),
     )
     await send(server, "what is 6*7?")
 
@@ -872,7 +876,7 @@ async def test_a_window_can_read_the_conversation_it_left(context, hub) -> None:
 async def test_a_window_that_has_never_run_reads_nothing(context, hub) -> None:
     """Not an error, and not a heading: a new name has no past."""
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": "nobody"})
@@ -911,7 +915,7 @@ async def test_a_store_answer_without_turn_ids_is_refused_rather_than_adopted(
     """
     store = UnreadableStore(restore={"messages": [], "turns": []})
     server = build_server(
-        config(), context_client=store, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=store, hub_client=hub, backend=FakeBackend()
     )
 
     with pytest.raises(ToolError, match="turn-id list"):
@@ -931,7 +935,7 @@ async def test_a_transcript_read_of_an_unreadable_turn_list_is_refused(hub) -> N
         restore={"messages": [], "turn_ids": [], "turns": "not a list"}
     )
     server = build_server(
-        config(), context_client=store, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=store, hub_client=hub, backend=FakeBackend()
     )
 
     async with Client(server) as client:
@@ -954,7 +958,10 @@ async def test_a_turn_returns_the_final_text(context, hub) -> None:
     and reads the events out.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=tool_then_answer()
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=tool_then_answer(),
     )
     result = await send(server, "what is 6*7?")
     assert result.data["text"] == "It is 42."
@@ -972,7 +979,10 @@ async def test_a_turn_leaves_one_line_saying_what_it_cost(
     with the facts a reader needs to find the transcript row and the calls.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=tool_then_answer()
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=tool_then_answer(),
     )
     with caplog.at_level("INFO", logger="slife2.plugins.agent.core"):
         await send(server, "what is 6*7?")
@@ -1004,7 +1014,7 @@ async def test_every_turn_has_its_own_token(
     therefore must not share a token.
     """
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         backend=FakeBackend(text_turn("one"), text_turn("two")),
@@ -1034,7 +1044,10 @@ async def test_a_tool_call_is_logged_when_it_succeeds(
     the tool and its duration; the arguments stay out of it.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=tool_then_answer()
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=tool_then_answer(),
     )
     with caplog.at_level("INFO", logger="slife2.libs.turn.loop"):
         await send(server, "what is 6*7?")
@@ -1053,7 +1066,10 @@ async def test_a_turn_reports_its_shape(context, hub) -> None:
     the conversation, and the loop owns it now.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=tool_then_answer()
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=tool_then_answer(),
     )
     result = await send(server, "what is 6*7?")
 
@@ -1067,7 +1083,10 @@ async def test_a_turn_reports_its_shape(context, hub) -> None:
 async def test_a_turn_says_what_answered(context, hub) -> None:
     """A bare provider or an empty reference does not reveal the model."""
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=answering("ok")
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=answering("ok"),
     )
     result = await send(server, "hi", agent="jack")
     assert result.data["model"] == default_config().default
@@ -1089,7 +1108,7 @@ async def test_a_loop_remembers_what_was_said_to_it(context, hub) -> None:
         ScriptedTurn(result=StreamChatResult(text="second")),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     await send(server, "one")
@@ -1134,7 +1153,7 @@ async def test_one_server_serves_two_loops_without_mixing_them(context, hub) -> 
             return Stream(chunks=chunks(), result=result())
 
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=EchoBackend()
+        default_config(), context_client=context, hub_client=hub, backend=EchoBackend()
     )
     async with Client(server) as first, Client(server) as second:
         one, two = await asyncio.gather(
@@ -1163,7 +1182,7 @@ async def test_a_subagent_is_a_conversation_of_its_own(context, hub) -> None:
         ScriptedTurn(result=StreamChatResult(text="main again")),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     await send(server, "one", agent="jack")
@@ -1204,7 +1223,7 @@ async def test_an_idle_conversation_simply_starts_again(
         ScriptedTurn(result=StreamChatResult(text="second")),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     await send(server, "one")
@@ -1252,7 +1271,7 @@ async def test_a_message_sent_to_a_busy_loop_waits_and_then_runs(context, hub) -
         text_turn("second answer"),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     first = asyncio.create_task(send(server, "one"))
@@ -1796,7 +1815,7 @@ async def test_a_cancelled_message_leaves_the_lock_free(context, hub) -> None:
         ),  # timeouts: the value this test is built around, not a budget
     )  # timeouts: the value this test is built around, not a budget
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     first = asyncio.create_task(send(server, "one"))
@@ -1846,7 +1865,7 @@ async def test_an_interrupted_stream_ends_the_turn_with_the_harness_marker(
         ),  # timeouts: the value this test is built around, not a budget
     )  # timeouts: the value this test is built around, not a budget
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     interrupted = asyncio.create_task(send(server, "one"))
@@ -1887,7 +1906,7 @@ async def test_an_interrupted_turn_keeps_the_tool_batch_it_finished(
         text_turn("continued"),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     interrupted = asyncio.create_task(send(server, "one"))
@@ -1953,10 +1972,13 @@ async def test_an_interrupted_turn_is_still_recorded(
         )  # timeouts: the value this test is built around, not a budget
     )  # timeouts: the value this test is built around, not a budget
     async with Client(
-        build_context(config(), embedder=StubEmbedder(), ask=keep_the_context)
+        build_context(default_config(), embedder=StubEmbedder(), ask=keep_the_context)
     ) as context_client:
         server = build_server(
-            config(), backend=backend, context_client=context_client, hub_client=hub
+            default_config(),
+            backend=backend,
+            context_client=context_client,
+            hub_client=hub,
         )
         interrupted = asyncio.create_task(send(server, "one"))
         await wait_for_streams(backend)
@@ -2004,7 +2026,7 @@ async def test_a_cancelled_turn_records_the_calls_that_completed(
         ),  # timeouts: the value this test is built around, not a budget
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     with caplog.at_level("INFO", logger="slife2.plugins.agent.core"):
@@ -2067,10 +2089,13 @@ async def test_a_turn_whose_model_call_failed_is_still_recorded(
             raise RuntimeError("the provider answered 500")
 
     async with Client(
-        build_context(config(), embedder=StubEmbedder(), ask=keep_the_context)
+        build_context(default_config(), embedder=StubEmbedder(), ask=keep_the_context)
     ) as context_client:
         server = build_server(
-            config(), backend=Refusing(), context_client=context_client, hub_client=hub
+            default_config(),
+            backend=Refusing(),
+            context_client=context_client,
+            hub_client=hub,
         )
         with pytest.raises(Exception, match="500"):
             await send(server, "one")
@@ -2116,10 +2141,13 @@ async def test_a_turn_whose_model_answered_nothing_is_a_failed_turn(
         ScriptedTurn(result=StreamChatResult(text="", stop_reason="stop"))
     )
     async with Client(
-        build_context(config(), embedder=StubEmbedder(), ask=keep_the_context)
+        build_context(default_config(), embedder=StubEmbedder(), ask=keep_the_context)
     ) as context_client:
         server = build_server(
-            config(), backend=backend, context_client=context_client, hub_client=hub
+            default_config(),
+            backend=backend,
+            context_client=context_client,
+            hub_client=hub,
         )
         with pytest.raises(Exception, match="no text and no tool call"):
             await send(server, "one")
@@ -2159,10 +2187,10 @@ async def test_a_turn_that_died_before_the_loop_names_the_picture_it_never_attac
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
 
     async with Client(
-        build_context(config(), embedder=StubEmbedder(), ask=keep_the_context)
+        build_context(default_config(), embedder=StubEmbedder(), ask=keep_the_context)
     ) as context_client:
         server = build_server(
-            config(),
+            default_config(),
             context_client=context_client,
             hub_client=FlakyHub(hub, DEAD_PLUGIN),
             backend=FakeBackend(),
@@ -2228,10 +2256,10 @@ async def test_a_turn_the_hub_could_not_open_is_still_recorded(
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
 
     async with Client(
-        build_context(config(), embedder=StubEmbedder(), ask=keep_the_context)
+        build_context(default_config(), embedder=StubEmbedder(), ask=keep_the_context)
     ) as context_client:
         server = build_server(
-            config(),
+            default_config(),
             context_client=context_client,
             hub_client=FlakyHub(hub, DEAD_PLUGIN),
             backend=FakeBackend(),
@@ -2270,10 +2298,10 @@ async def test_a_turn_that_could_not_go_on_ends_with_the_harness_saying_so(
     backend = answering("second answer")
 
     async with Client(
-        build_context(config(), embedder=StubEmbedder(), ask=keep_the_context)
+        build_context(default_config(), embedder=StubEmbedder(), ask=keep_the_context)
     ) as context_client:
         server = build_server(
-            config(),
+            default_config(),
             context_client=context_client,
             hub_client=FlakyHub(hub, DEAD_PLUGIN, times=1),
             backend=backend,
@@ -2316,10 +2344,10 @@ async def test_a_subagents_failed_turn_is_recorded_in_its_own_store(
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
 
     async with Client(
-        build_context(config(), embedder=StubEmbedder(), ask=keep_the_context)
+        build_context(default_config(), embedder=StubEmbedder(), ask=keep_the_context)
     ) as context_client:
         server = build_server(
-            config(),
+            default_config(),
             context_client=context_client,
             hub_client=FlakyHub(hub, DEAD_PLUGIN),
             backend=FakeBackend(),
@@ -2388,10 +2416,13 @@ async def test_a_turn_that_follows_an_unrecorded_one_keeps_it_in_the_context(
         return next(answers)
 
     async with Client(
-        build_context(config(), embedder=StubEmbedder(), ask=ask)
+        build_context(default_config(), embedder=StubEmbedder(), ask=ask)
     ) as context_client:
         server = build_server(
-            config(), context_client=context_client, hub_client=hub, backend=backend
+            default_config(),
+            context_client=context_client,
+            hub_client=hub,
+            backend=backend,
         )
         with pytest.raises(Exception, match="500"):
             await send(server, "one")
@@ -2452,7 +2483,7 @@ async def test_a_failed_turn_is_annotated_when_the_next_turn_settles_its_id(
 
     backend.stream = stream  # type: ignore[method-assign]
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     with pytest.raises(Exception, match="500"):
@@ -2577,7 +2608,8 @@ async def test_a_second_session_opens_clients_that_work(tmp_path, monkeypatch) -
 
     monkeypatch.setattr(runtime_module, "open_server", open_ours)
     server = build_server(
-        config(), backend=FakeBackend(text_turn("the answer"), text_turn("the answer"))
+        default_config(),
+        backend=FakeBackend(text_turn("the answer"), text_turn("the answer")),
     )
 
     assert (await send(server, "one")).data["text"] == "the answer"
@@ -2606,7 +2638,7 @@ async def test_a_turn_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
     from slife2.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
-    cfg = config()
+    cfg = default_config()
 
     # Two model calls, of different sizes, so the two token columns can be told
     # apart: one is the turn's total, the other is only the last call's.
@@ -2710,7 +2742,7 @@ async def test_a_turn_summarize_call_annotates_the_turn_being_saved(
     from slife2.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
-    cfg = config()
+    cfg = default_config()
 
     backend = FakeBackend(
         ScriptedTurn(
@@ -3019,7 +3051,7 @@ async def test_the_attachment_report_names_what_went_in_and_what_did_not(
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"pretend png bytes")
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         backend=FakeBackend(text_turn("ok")),
@@ -3062,7 +3094,7 @@ async def test_a_kept_image_is_a_cabinet_reference_in_the_row(
     """
     backend = FakeBackend(text_turn("I see it"), text_turn("and again"))
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         cabinet_client=cabinet,
@@ -3100,7 +3132,7 @@ async def test_a_marker_key_attaches_the_image_again(context, hub, cabinet) -> N
     """
     backend = FakeBackend(text_turn("I see it"), text_turn("again"))
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         cabinet_client=cabinet,
@@ -3144,7 +3176,7 @@ async def test_an_interrupted_image_turn_claims_its_id(context, hub, cabinet) ->
         text_turn("continued"),
     )
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         cabinet_client=cabinet,
@@ -3187,7 +3219,7 @@ async def test_an_interrupted_subagent_image_turn_claims_its_id(
         text_turn("continued"),
     )
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         cabinet_client=cabinet,
@@ -3312,7 +3344,7 @@ async def test_a_refused_record_fails_the_turn_and_rolls_it_back(context, hub) -
             state["refuse_next"] = True
             backend = FakeBackend(text_turn("first"), text_turn("second"))
             server = build_server(
-                config(), context_client=store, hub_client=hub, backend=backend
+                default_config(), context_client=store, hub_client=hub, backend=backend
             )
             if subagent:
                 await create_subagent(server, subagent)
@@ -3338,7 +3370,7 @@ async def test_a_refused_record_logs_the_turn_as_failed(
 
     async with Client(stub) as store:
         server = build_server(
-            config(),
+            default_config(),
             context_client=store,
             hub_client=hub,
             backend=FakeBackend(text_turn("first")),
@@ -3377,7 +3409,7 @@ async def test_a_refused_record_of_an_interrupted_turn_rolls_it_back(
     )
     async with Client(stub) as store:
         server = build_server(
-            config(), context_client=store, hub_client=hub, backend=backend
+            default_config(), context_client=store, hub_client=hub, backend=backend
         )
         interrupted = asyncio.create_task(send(server, "one"))
         await wait_for_streams(backend)
@@ -3403,7 +3435,7 @@ async def test_a_refused_image_keep_fails_the_turn(context, hub) -> None:
     backend = FakeBackend(text_turn("I see it"), text_turn("continued"))
     async with Client(stub) as keeper:
         server = build_server(
-            config(),
+            default_config(),
             context_client=context,
             hub_client=hub,
             cabinet_client=keeper,
@@ -3524,34 +3556,11 @@ async def test_a_failure_with_no_image_anywhere_is_raised_as_it_was(
 # --- the system prompt -------------------------------------------------------
 
 
-def template(tmp_path, body: str):
-    """A system prompt template on disk, as the config expects."""
-    path = tmp_path / "system.j2"
-    path.write_text(body, encoding="utf-8")
-    return str(path)
-
-
 @pytest.mark.asyncio
-async def test_the_system_prompt_is_a_template(tmp_path, context, hub) -> None:
-    backend = answering("ok")
-    server = build_server(
-        config(system_prompt=template(tmp_path, "be terse")),
-        context_client=context,
-        hub_client=hub,
-        backend=backend,
-    )
-    await send(server, "hi")
-
-    seen = backend.calls[0][0]
-    assert seen[0].role == "system"
-    assert seen[0].content == "be terse"
-
-
-@pytest.mark.asyncio
-async def test_the_template_is_rendered_with_the_loops_own_agent_name(
-    tmp_path, context, hub
+async def test_the_system_prompt_is_rendered_with_the_loops_own_agent_name(
+    context, hub
 ) -> None:
-    """One template, personalised by whoever the loop belongs to.
+    """The shipped prompt, personalised by whoever the loop belongs to.
 
     Rendered when the loop is opened rather than once at startup, because the
     agent name is a property of the *loop* — the server is shared, so two
@@ -3564,7 +3573,7 @@ async def test_the_template_is_rendered_with_the_loops_own_agent_name(
         ScriptedTurn(result=StreamChatResult(text="ok")),
     )
     server = build_server(
-        config(system_prompt=template(tmp_path, "You are {{ agent_name }}.")),
+        default_config(),
         context_client=context,
         hub_client=hub,
         backend=backend,
@@ -3573,14 +3582,12 @@ async def test_the_template_is_rendered_with_the_loops_own_agent_name(
     await send(server, "hello", agent="jack")
     await send(server, "hello", agent="jill")
 
-    assert backend.calls[0][0][0].content == "You are jack."
-    assert backend.calls[1][0][0].content == "You are jill."
+    assert backend.calls[0][0][0].content.startswith("You are jack,")
+    assert backend.calls[1][0][0].content.startswith("You are jill,")
 
 
 @pytest.mark.asyncio
-async def test_the_prompt_knows_whether_anybody_is_watching(
-    tmp_path, context, hub
-) -> None:
+async def test_the_prompt_knows_whether_anybody_is_watching(context, hub) -> None:
     """Three states of one question, and the third is the interesting one.
 
     `_approve` is a courtesy extended to somebody who is there, and the model is
@@ -3598,15 +3605,13 @@ async def test_the_prompt_knows_whether_anybody_is_watching(
     """
     from slife2.libs.host.runtime import AgentClaim, clear_claim, write_claim
 
-    body = "you are {{ agent_name }}; {{ 'nobody' if headless else 'somebody' }}"
-
     async def prompt_with(claim: AgentClaim | None) -> str:
         clear_claim(DEFAULT_AGENT)
         if claim is not None:
             write_claim(claim)
         backend = answering("ok")
         server = build_server(
-            config(system_prompt=template(tmp_path, body)),
+            default_config(),
             context_client=context,
             hub_client=hub,
             backend=backend,
@@ -3618,9 +3623,9 @@ async def test_the_prompt_knows_whether_anybody_is_watching(
     attended = await prompt_with(AgentClaim.now(DEFAULT_AGENT))
     nobody = await prompt_with(None)
 
-    assert unattended == f"you are {DEFAULT_AGENT}; nobody"
-    assert attended == f"you are {DEFAULT_AGENT}; somebody"
-    assert nobody == f"you are {DEFAULT_AGENT}; nobody"
+    assert "Nobody is watching this conversation" in unattended
+    assert "Nobody is watching this conversation" not in attended
+    assert "Nobody is watching this conversation" in nobody
 
 
 @pytest.mark.asyncio
@@ -3643,7 +3648,7 @@ async def test_a_headless_prompt_names_its_reply_tools_not_their_schema(
     try:
         backend = answering("ok")
         server = build_server(
-            config(), context_client=context, hub_client=hub, backend=backend
+            default_config(), context_client=context, hub_client=hub, backend=backend
         )
         await send(server, "hi")
         prompt = backend.calls[0][0][0].content
@@ -3657,77 +3662,6 @@ async def test_a_headless_prompt_names_its_reply_tools_not_their_schema(
     assert "peer_agent_group_send_message" in prompt
     assert "channel's own send tool" in prompt
     assert "message_type" not in prompt
-
-
-@pytest.mark.asyncio
-async def test_a_missing_template_is_refused_at_load(tmp_path) -> None:
-    """A prompt that will not render is a config mistake worth naming once."""
-    from slife2.libs.host.config import ConfigError, load
-
-    path = tmp_path / "slife2.yaml"
-    # A provider, because a file without one is refused before its own
-    # mistakes are named (SDD §4.1).
-    path.write_text(
-        "providers:\n"
-        "  local:\n"
-        "    api: openai-completions\n"
-        "    base_url: https://example.test/v1\n"
-        "    models: [{model: big, context_window: 1000}]\n"
-        "embeddings:\n"
-        "  providers:\n"
-        "    local:\n"
-        "      base_url: http://127.0.0.1:17347/v1\n"
-        "      model: big-emb\n"
-        "agent:\n  system_prompt: not-here.j2\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ConfigError, match="not-here.j2"):
-        load(path)
-
-
-# --- limits ------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_max_iterations_comes_from_the_config(context, hub) -> None:
-    backend = FakeBackend(
-        *[
-            ScriptedTurn(
-                result=StreamChatResult(
-                    tool_calls=(ToolCall(id=f"c{i}", name="skill_list", arguments={}),),
-                    stop_reason="tool_calls",
-                )
-            )
-            for i in range(2)
-        ]
-    )
-    server = build_server(
-        config(max_iterations=2),
-        context_client=context,
-        hub_client=hub,
-        backend=backend,
-    )
-    result = await send(server, "loop forever")
-
-    assert len(backend.calls) == 2
-    assert result.data["stop_reason"] == "max_iterations"
-    # The cap cuts the turn off after the last tool batch; the harness closes
-    # it with `[TURN-INTERRUPTED:…]` so the record still ends on an assistant
-    # message and the model reads why it stopped.
-    async with Client(server) as client:
-        answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
-    messages = answer.data["turns"][0]["messages"]
-    assert [m["role"] for m in messages] == [
-        "user",
-        "assistant",
-        "tool",
-        "assistant",
-        "tool",
-        "assistant",
-    ]
-    assert messages[-1]["content"] == turn_interrupted_note(
-        "max_iterations", by="harness"
-    )
 
 
 # --- the streaming contract --------------------------------------------------
@@ -3771,7 +3705,7 @@ async def test_events_arrive_as_progress_notifications(context, hub) -> None:
         ),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
     seen: list[TurnEvent] = []
 
@@ -3868,7 +3802,10 @@ async def test_a_rebuild_hop_that_fails_is_not_asked_again(context) -> None:
     )
     async with Client(hub_server) as hub_client:
         server = build_server(
-            config(), context_client=context, hub_client=hub_client, backend=backend
+            default_config(),
+            context_client=context,
+            hub_client=hub_client,
+            backend=backend,
         )
         result = await send(server, "one")
 
@@ -3901,7 +3838,7 @@ async def test_a_catalogued_tool_is_loaded_and_run_without_a_load_turn(
         ),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
     seen: list[TurnEvent] = []
 
@@ -3950,7 +3887,7 @@ async def test_a_catalogued_tool_runs_even_when_its_arguments_do_not_fit(
         ),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
     seen: list[TurnEvent] = []
 
@@ -3971,7 +3908,10 @@ async def test_a_catalogued_tool_runs_even_when_its_arguments_do_not_fit(
 @pytest.mark.asyncio
 async def test_progress_values_are_a_monotonic_counter(context, hub) -> None:
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=tool_then_answer()
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=tool_then_answer(),
     )
     values: list[float] = []
 
@@ -4014,7 +3954,7 @@ async def test_a_broken_observer_does_not_lose_the_message(
 
     backend = FakeBackend(text_turn("the answer"))
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     result = await send(server, "one")
@@ -4063,7 +4003,7 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
         text_turn("done"),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     # **Bounded, because the way this fails is a turn that never ends.**  The
@@ -4116,7 +4056,7 @@ async def test_an_approval_answer_names_the_request_not_the_reused_call_id(
         text_turn("done"),
     )
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
     asked = asyncio.Event()
     request_id = ""
@@ -4174,7 +4114,7 @@ def _org_config():
 
     write_claim(AgentClaim.now(DEFAULT_AGENT, post="approver", post_profile="acme"))
     return replace(
-        config(),
+        default_config(),
         organization=OrganizationSettings(
             profiles={
                 "acme": ProfileSettings(
@@ -4208,7 +4148,7 @@ async def test_a_classic_post_target_is_refused_not_asked_locally(context, hub) 
     """
     backend = _one_tool_call({"_approve": "ceo"})
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     turn = await send(server, "one", watched=True)
@@ -4264,7 +4204,7 @@ async def test_a_classic_unwatched_approval_runs_without_asking(context, hub) ->
     """
     backend = _one_tool_call({"_approve": True})
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     turn = await asyncio.wait_for(send(server, "one"), timeout=5)
@@ -4621,7 +4561,10 @@ async def test_progress_streams_over_real_http(context, hub) -> None:
     with more than one of them, not as a single buffered dump at the end.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=tool_then_answer()
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=tool_then_answer(),
     )
     arrivals: list[tuple[float, str]] = []
 
@@ -4672,7 +4615,7 @@ async def test_a_cancelled_turn_is_repaired_over_real_http(context, hub) -> None
         ),  # timeouts: the value this test is built around, not a budget
     )  # timeouts: the value this test is built around, not a budget
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     async with over_http(server) as url:
@@ -4751,7 +4694,7 @@ async def test_a_name_that_cannot_be_a_directory_is_refused(context, hub) -> Non
     with the constraint; remove answers the missing name as it does any other.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
 
     with pytest.raises(ToolError, match="ASCII letter or digit"):
@@ -4774,7 +4717,7 @@ async def test_a_subagent_is_a_directory_inside_its_makers(context, hub) -> None
     directory, and there is nothing else holding them.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
 
     made = await create_subagent(
@@ -4813,7 +4756,7 @@ async def test_naming_a_subagent_twice_is_the_same_subagent(context, hub) -> Non
     different one.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
 
     first = await create_subagent(server, "researcher", model="one/one")
@@ -4845,7 +4788,7 @@ async def test_a_subagent_cannot_make_a_subagent(context, hub) -> None:
     than a subagent that exists and can never answer (SDD §4.5.3).
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
 
     async with Client(server) as client:
@@ -4861,22 +4804,16 @@ async def test_a_subagent_cannot_make_a_subagent(context, hub) -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_cap_refuses_a_subagent_past_it(context, hub) -> None:
-    """`subagent: max_running` is the bound, and it counts the maker's own."""
-    base = config()
+async def test_naming_the_existing_subagent_is_not_a_second_one(context, hub) -> None:
     server = build_server(
-        replace(base, subagent=replace(base.subagent, max_running=1)),
+        default_config(),
         context_client=context,
         hub_client=hub,
         backend=FakeBackend(),
     )
 
     await create_subagent(server, "one")
-    with pytest.raises(ToolError) as refused:
-        await create_subagent(server, "two")
-
-    assert "max_running" in str(refused.value)
-    # And naming the one that is already there is not a second subagent.
+    # Naming the one that is already there is not a second subagent.
     assert (await create_subagent(server, "one")).data["created"] is False
 
 
@@ -4889,7 +4826,7 @@ async def test_a_name_the_agent_already_uses_is_refused(context, hub) -> None:
     cannot turn the cabinet into a subagent by naming it.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
     cabinet = subagent_of(DEFAULT_AGENT, "cabinet")
     cabinet.mkdir(parents=True)
@@ -4942,7 +4879,7 @@ async def test_removing_a_subagent_takes_its_directory_with_it(context, hub) -> 
     state it asked for.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
     await create_subagent(server, "researcher")
     (subagent_of(DEFAULT_AGENT, "researcher") / "work.txt").write_text(
@@ -4966,7 +4903,7 @@ async def test_removing_something_that_is_not_a_subagent_is_refused(
     does cannot be pointed at an agent's own cabinet by naming it.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
     cabinet = subagent_of(DEFAULT_AGENT, "cabinet")
     cabinet.mkdir(parents=True)
@@ -5053,7 +4990,7 @@ async def test_a_subagents_turns_are_recorded_in_its_own_store(context, hub) -> 
     inside the subagent's own directory, which is what `subagent_remove` deletes.
     """
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         backend=FakeBackend(text_turn("hello from the subagent")),
@@ -5085,7 +5022,7 @@ async def test_a_message_to_a_removed_subagent_is_refused_and_recreates_nothing(
     refuses to create the directory (`read_store_for`); this is the write half.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
     await create_subagent(server, "researcher")
     await remove_subagent(server, "researcher")
@@ -5111,7 +5048,7 @@ async def test_a_subagent_is_told_its_own_name_whose_it_is_and_where_work_comes_
     """
     backend = FakeBackend(text_turn("hello"), text_turn("hello"))
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     await create_subagent(server, "researcher")
@@ -5150,7 +5087,7 @@ async def test_a_subagents_prompt_names_its_reply_tools_not_their_schema(
     """
     backend = FakeBackend(text_turn("hello"))
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
     await create_subagent(server, "researcher")
@@ -5217,20 +5154,17 @@ async def test_a_subagent_runs_on_the_model_its_own_file_names(context, hub) -> 
 
 
 @pytest.mark.asyncio
-async def test_a_subagents_prompt_is_its_own_and_says_what_it_is(
-    tmp_path, context, hub
-) -> None:
-    """`role` reaches the prompt, and the prompt is not the operator's.
+async def test_a_subagents_prompt_is_its_own_and_says_what_it_is(context, hub) -> None:
+    """`role` reaches the prompt, and the prompt is not the maker's.
 
-    `agent.system_prompt` is what an agent's *own* conversation opens with — a
-    person's prompt for the agent they are running, naming them and saying
-    whether anybody is watching — and a subagent is told what it is instead
-    (`subagent.j2`).  Which is why `role` is a word and not a template: it is the
-    one part of what a subagent is that its maker decides.
+    An agent's own conversation opens with the shipped `system.j2`; a subagent
+    is told what it is instead (`subagent.j2`).  Which is why `role` is a word
+    and not a template: it is the one part of what a subagent is that its maker
+    decides.
     """
     backend = FakeBackend(text_turn("ok"), text_turn("ok"))
     server = build_server(
-        config(system_prompt=template(tmp_path, "be terse")),
+        default_config(),
         context_client=context,
         hub_client=hub,
         backend=backend,
@@ -5246,7 +5180,7 @@ async def test_a_subagents_prompt_is_its_own_and_says_what_it_is(
         f"You are researcher, one of {DEFAULT_AGENT}'s subagents — your role is code reviewer."
     )
     assert f"from {DEFAULT_AGENT} or another subagent" in named
-    assert backend.calls[1][0][0].content == "be terse", "the operator's, for its maker"
+    assert backend.calls[1][0][0].content.startswith(f"You are {DEFAULT_AGENT},")
     record = YAML(typ="safe").load(
         subagent_file(DEFAULT_AGENT, "helper").read_text(encoding="utf-8")
     )
@@ -5437,7 +5371,7 @@ async def test_a_machine_with_no_subagent_network_removes_without_telling_anyone
     and the `no_live_stack` guard would refuse the dial if one were made.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
     await create_subagent(server, "researcher")
 
@@ -5517,7 +5451,7 @@ async def test_the_subagent_list_is_the_makers_directories(context, hub) -> None
     and wakes members to answer, and a picker must not do either.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
     await create_subagent(server, "researcher", role="code reviewer")
     await create_subagent(server, "scout", model="deepseek/deepseek-flash")
@@ -5555,7 +5489,7 @@ async def test_a_watch_opens_with_the_history_and_not_a_replayed_turn(
     draw the same turn twice.
     """
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         backend=answering("hello back"),
@@ -5610,7 +5544,10 @@ async def test_a_watch_does_not_replay_a_turn_whose_record_is_still_in_flight(
 
     gated = Gated(context)
     server = build_server(
-        config(), context_client=gated, hub_client=hub, backend=answering("hello back")
+        default_config(),
+        context_client=gated,
+        hub_client=hub,
+        backend=answering("hello back"),
     )
     await create_subagent(server, "scout")
     turn = asyncio.create_task(send(server, "hello", subagent="scout"))
@@ -5670,7 +5607,7 @@ async def test_a_watch_snapshot_carries_the_conversations_plan(context, hub) -> 
     the same conversation without the strip.
     """
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         backend=answering("hello"),
@@ -5691,7 +5628,7 @@ async def test_a_watched_conversation_streams_its_next_turn(context, hub) -> Non
     message.  A watcher did not, so it is what says what is being answered.
     """
     server = build_server(
-        config(),
+        default_config(),
         context_client=context,
         hub_client=hub,
         backend=FakeBackend(text_turn("hi")),
@@ -5724,7 +5661,7 @@ async def test_a_watch_that_joins_mid_turn_is_handed_the_turn_from_its_start(
     """
     backend = FakeBackend(text_turn("abcdef", delay=0.15))
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=backend
+        default_config(), context_client=context, hub_client=hub, backend=backend
     )
     await create_subagent(server, "scout")
     running = asyncio.create_task(send(server, "slow one", subagent="scout"))
@@ -5755,7 +5692,7 @@ async def test_removing_a_subagent_ends_its_watch(context, hub) -> None:
     handler's own return is what makes the far end's call come back.
     """
     server = build_server(
-        config(), context_client=context, hub_client=hub, backend=FakeBackend()
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
     )
     await create_subagent(server, "scout")
 

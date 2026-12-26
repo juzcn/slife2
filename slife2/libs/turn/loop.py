@@ -18,7 +18,6 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import count
 from typing import Any
 
 from slife2.libs.harness.async_tasks import Deliver, schedule, started
@@ -26,7 +25,6 @@ from slife2.libs.harness.dumps import Compress
 from slife2.libs.model.base import Chunk, LLMBackend
 from slife2.libs.plugin.audience import ConversationKey
 from slife2.libs.turn import compact
-from slife2.libs.turn.context import turn_interrupted_note
 from slife2.libs.turn.events import (
     NULL_OBSERVER,
     MessageCutIn,
@@ -205,10 +203,6 @@ class TurnResult:
     #: `usage`, which is a sum over calls and so cannot say how big any one of
     #: them was.  Last, and with no default, so a four-argument construction
     #: fails loudly rather than binding something else.
-    #:
-    #: A turn cut off at the iteration limit is the one place this is not quite
-    #: the next request's size: the final batch of tool results was appended
-    #: after that call, so those tokens are not in it.
     last_usage: Usage
 
 
@@ -231,7 +225,6 @@ class AgentLoop:
         backend: LLMBackend,
         tools: ToolRegistry,
         *,
-        max_iterations: int = 0,
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
         approve: Callable[[ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]]
         | None = None,
@@ -322,12 +315,6 @@ class AgentLoop:
         #: later calls is the server's state (`slife2.libs.turn.compact`).  None
         #: means nothing was hidden, which is the ordinary turn.
         self._present = present
-        #: Model calls allowed in one turn before it is cut off, or **0 for no
-        #: cap at all**.  A cap is something somebody asks for: an absent key is
-        #: the same 0 (`config.AgentSettings.max_iterations`), and a turn runs
-        #: until the model stops asking for tools.  Where a cap exists it
-        #: produces an ordinary result, not an exception.
-        self._max_iterations = max_iterations
         #: The bill for the turn in flight, and the last completed call's own.
         #: Kept on the loop because **a cancellation has no return value to
         #: carry them**: `run_turn` updates these after each model call and
@@ -503,16 +490,13 @@ class AgentLoop:
         messages.append(Message(role="user", content=user))
 
         total_usage = Usage()
-        last_text = ""
         last_usage = Usage()
 
-        # The iterator is the whole of what "no cap" changes here: a positive
-        # number bounds the iterations, and zero counts forever — the turn still
-        # ends the way it always did, when the model stops asking for tools.
-        iterations = (
-            range(1, self._max_iterations + 1) if self._max_iterations > 0 else count(1)
-        )
-        for iteration in iterations:
+        # The turn ends when the model stops asking for tools; the counter only
+        # numbers the calls for the events and the result.
+        iteration = 0
+        while True:
+            iteration += 1
             # **The call is made before either half is written**, because the
             # pair's text *is* the tool's answer — there is nothing to write
             # until it has answered.  Putting the one `await` in front of both
@@ -658,7 +642,6 @@ class AgentLoop:
             # cancellation after this call still reports what the call cost.
             self.usage = total_usage
             self.last_usage = result.usage
-            last_text = result.text
             last_usage = result.usage
             answer = Message(
                 role="assistant",
@@ -882,39 +865,6 @@ class AgentLoop:
                     ),
                 )
 
-        # Only a capped turn ever gets here: with no cap the iterator does not
-        # end, so the only way out of the loop is the return above.
-        logger.warning("turn hit the %d-iteration limit", self._max_iterations)
-        # **The turn still ends with an assistant message.**  The last batch's
-        # results are what the limit cut the turn off after, so the harness
-        # says why the turn stops there; the record never ends on `tool`.
-        messages.append(
-            Message(
-                role="assistant",
-                content=turn_interrupted_note("max_iterations", by="harness"),
-            )
-        )
-        final = TurnResult(
-            text=last_text,
-            usage=total_usage,
-            last_usage=last_usage,
-            iterations=self._max_iterations,
-            stop_reason="max_iterations",
-        )
-        # Held before the report, for the reason the ordinary ending gives.
-        self.result = final
-        await emit(
-            observer,
-            TurnFinished(
-                text=last_text,
-                usage=total_usage,
-                last_usage=last_usage,
-                iterations=self._max_iterations,
-                stop_reason="max_iterations",
-            ),
-        )
-        return final
-
     async def _one(
         self,
         call: ToolCall,
@@ -934,8 +884,8 @@ class AgentLoop:
 
         `iteration` is the loop's own counter, and it is here for the same
         reason: the event that opens the call carries it so the panel can say
-        which iteration of the turn this is (shown as `(3/30)` in the panel),
-        and this is the only place that knows both the call and the iteration it
+        which iteration of the turn this is (shown as `(3)` in the panel), and
+        this is the only place that knows both the call and the iteration it
         was made in.
 
         * **Nothing is announced before the gate answers.**  A call the operator
@@ -1030,10 +980,6 @@ class AgentLoop:
                 call.name,
                 call.arguments,
                 iteration=iteration,
-                # A whole number for a turn that has a cap, and 0 for one that
-                # does not — the panel's two spellings of the counter come from
-                # this, so it is sent rather than left for the reader to guess.
-                max_iterations=self._max_iterations,
                 mid=mid,
             ),
         )

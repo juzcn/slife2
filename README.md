@@ -549,8 +549,8 @@ a `kind` (the implementation registered in `slife2.libs.turn.policy`) plus that
 surface's parameters; the same kind may be defined twice under different names
 to compare two settings. `context.yaml` is required, seeded by the installer,
 and loaded with `slife2.yaml`; a surface, a selection or a parameter it cannot
-read is refused at load. A leftover `agent.compact_at`, `context:`, `tool_load:`
-or `tool_result:` in `slife2.yaml` is refused as an unknown key. Its optional
+read is refused at load. A leftover `agent:`, `agent-task:`, `context:`,
+`tool_load:` or `tool_result:` in `slife2.yaml` is refused as an unknown key. Its optional
 `trace:` (off by default) and `eval:` sections configure the context lab
 described below.
 
@@ -571,8 +571,7 @@ the live one, which is kept as `machine-deprecated.yaml`.
 `AGENTS.md` sits beside the configuration and is required as well. It is the
 model's guide to its tools, included in the system prompt every conversation
 opens with. It is the system's deliverable, not a file to edit: a reinstall
-replaces it, and there is no `AGENTS-default.md`. A prompt addition of your own
-belongs in a template named by `agent.system_prompt`.
+replaces it, and there is no `AGENTS-default.md`.
 
 `slife2.yaml` and `context.yaml` are safe to check in. They should contain no
 secrets; every credential is a `${VAR}` reference resolved at runtime.
@@ -588,10 +587,8 @@ secrets; every credential is a `${VAR}` reference resolved at runtime.
 | `rest-api:` | OpenAPI documents exposed as tools. |
 | `cli:` | Commands already installed on the machine. |
 | `skills:` | Environment for playbooks under `skills/`. |
-| `agent:` | The iteration cap and the system-prompt template. |
 | `tui:` | The window's display mode (`display: classic` or `live`). |
-| `agent-task:` | `max_running`, the number of background tasks per agent. |
-| `subagent:` | `max_running` and the `org` for the local subagent network; its broker and provider are the machine config's. |
+| `subagent:` | The `org` for the local subagent network; its broker and provider are the machine config's. |
 | `peer_agent:` | The remote peer-agent network; its broker is its own and may be global (absent, it defaults to the machine's local broker). |
 | `organization:` | Organizations, one per profile: its optional mesh namespace and its posts with their description, principal and approval rules. Where the profiles come from (`file` or the domain's retained document) and whether this home publishes them. |
 
@@ -626,9 +623,6 @@ policy decides: some servers run keyless, others refuse in their own words.
 ### Example
 
 ```yaml
-agent:
-  max_iterations: 0          # 0 or absent means no cap
-
 tui:
   display: classic           # classic | live (Ctrl+L toggles and saves)
 
@@ -1081,13 +1075,6 @@ becomes a turn of the subagent's own conversation. If no window is showing the
 agent when its task stops, the task ends `failed` — the answer is the product
 and is not kept — and the log says why.
 
-```yaml
-agent-task:
-  max_running: 4
-```
-
-`max_running` bounds concurrency, not total work over time.
-
 ### Scheduled tasks
 
 A scheduled task is a name, a description, and a cron expression written by the
@@ -1281,7 +1268,6 @@ agent's name, and writing one is refused. `org` may be set to group meshes.
 
 ```yaml
 subagent:
-  max_running: 32
   provider: mosquitto
   broker: {host: localhost, port: 1883}
   # org: subagent
@@ -1389,7 +1375,6 @@ The test lanes, CI matrix, project structure, and the plugin registry are in
   not sandboxed. The top-level tool call is the approval point.
 - There is no approval gate before a configuration edit, including `mcp_set`
   with a `command:` that records a program slife2 will start.
-- `agent-task.max_running` bounds concurrent tasks, not total work over time.
 
 ## License
 

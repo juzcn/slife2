@@ -48,15 +48,14 @@ EVENTS = [
     UsageReported(last_usage=Usage(7, 3, cache_read=2, cache_creation=1)),
     TextDelta(text="hello"),
     TextDelta(text="你好 — éè"),
-    # The iteration counter, and the two keys that are omitted at zero: the first
-    # entry round trips a capped iteration, the second one that arrived without
-    # an iteration at all — a call drawn into a rebuilt transcript.
+    # The iteration counter, and the key omitted at zero: the first entry round
+    # trips an iteration, the second one that arrived without an iteration at
+    # all — a call drawn into a rebuilt transcript.
     ToolCallStarted(
         call_id="c1",
         name="calc",
         arguments={"e": "6*7"},
         iteration=2,
-        max_iterations=30,
     ),
     ToolCallStarted(call_id="c2", name="now"),
     # A message that arrived mid-turn, with the receipt the window matches back

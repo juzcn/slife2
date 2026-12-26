@@ -590,7 +590,7 @@ def tui_url(config: Config, override: str | None = None) -> str:
     """Where the TUI connects: the agent server.
 
     **Not a model server.**  There are two kinds of endpoint in this system and
-    they are one word apart in the config — `agent.server` and a provider's
+    they are one word apart in the config — `servers.agent` and a provider's
     `server` — which is exactly how they get swapped.  Connecting to a model
     server fails with "not a slife2 agent server", because that server answers
     `stream_chat` and has never heard of `send_message`.
@@ -598,7 +598,7 @@ def tui_url(config: Config, override: str | None = None) -> str:
     Named and separate so the choice can be asserted on rather than read out of
     a long `main`.
     """
-    return override or config.agent.server.url
+    return override or config.server("agent").url
 
 
 def control_url(config: Config) -> str:

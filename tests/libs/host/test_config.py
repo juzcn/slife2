@@ -647,17 +647,8 @@ def test_a_required_entry_key_written_empty_is_a_refusal_not_a_traceback(
         load(path)
 
 
-def test_an_explicit_zero_is_not_read_as_absent(tmp_path) -> None:
-    """`int(x or default)` reads a written `0` as "not given".
-
-    `port: 0` is a server bound somewhere the launcher will never look for it.
-    `max_iterations: 0` used to fail too — it was read as sixteen — and is the
-    one that changed sides: a written zero is now the config's "no cap", so
-    this reader keeping it is what makes the setting mean what it says.
-    """
-    path = write(tmp_path, "agent:\n  max_iterations: 0\n")
-    assert load(path).agent.max_iterations == 0, "a written zero is a written zero"
-
+def test_a_written_zero_port_is_refused(tmp_path) -> None:
+    """`port: 0` is a server bound somewhere the launcher will never look for it."""
     path = write(tmp_path, "servers:\n  context:\n    port: 0\n")
     with pytest.raises(ConfigError, match="is not a port"):
         load(path)
@@ -669,25 +660,6 @@ def test_the_tui_display_mode_defaults_to_classic_and_reads_live(tmp_path) -> No
     assert load(write(tmp_path, "tui:\n  display: live\n")).tui.display == "live"
     with pytest.raises(ConfigError, match="not a display mode"):
         load(write(tmp_path, "tui:\n  display: fancy\n"))
-
-
-def test_no_cap_is_spelt_zero_or_not_at_all(tmp_path) -> None:
-    """**A cap is something asked for**, so a config that does not ask for one
-    does not have one: an absent key and a written `0` are one statement, and
-    the loop is handed the same 0 either way.
-
-    A negative is the other side of that.  It is not a number of iterations, and the
-    one direction it could be read in — "no cap" — is the setting that never
-    stops, so a config that missed a keystroke would get the most expensive of
-    the three meanings rather than the one line every other bad value produces.
-    """
-    assert load(write(tmp_path, "agent: {}\n")).agent.max_iterations == 0
-    assert (
-        load(write(tmp_path, "agent:\n  max_iterations: 0\n")).agent.max_iterations == 0
-    )
-
-    with pytest.raises(ConfigError, match="is not an iteration count"):
-        load(write(tmp_path, "agent:\n  max_iterations: -1\n"))
 
 
 def test_a_server_path_that_is_not_a_path_is_refused(tmp_path) -> None:
@@ -778,20 +750,20 @@ def test_a_server_host_beyond_loopback_is_refused(tmp_path) -> None:
 def test_a_value_that_is_not_a_number_is_a_config_error(tmp_path) -> None:
     """**A typo has to read like every other typo.**
 
-    The numeric readers were a bare `int()`/`float()`, so `max_iterations: many`
+    The numeric readers were a bare `int()`/`float()`, so `max_bytes: many`
     raised `ValueError` — which nothing above catches, since the whole load path
     reports `ConfigError` and the CLI's one handler is for that.  The user got a
     traceback out of the `slife2` console script instead of the one line naming
     the field.
     """
     for text, expected in [
-        ("agent:\n  max_iterations: many\n", "agent.max_iterations"),
+        ("a2ui:\n  max_bytes: many\n", "a2ui.max_bytes"),
         ("servers:\n  context:\n    port: eight\n", "servers.context.port"),
         # **A value that is a number and not the setting's number is a typo
         # too.**  `int(inf)` raised `OverflowError` past every handler, and
         # `int(2.9)` truncated a count nobody wrote.
-        ("agent:\n  max_iterations: .inf\n", "agent.max_iterations"),
-        ("agent:\n  max_iterations: 2.9\n", "agent.max_iterations"),
+        ("a2ui:\n  max_bytes: .inf\n", "a2ui.max_bytes"),
+        ("a2ui:\n  max_bytes: 2.9\n", "a2ui.max_bytes"),
         ("servers:\n  context:\n    port: true\n", "servers.context.port"),
     ]:
         with pytest.raises(ConfigError, match=expected):
@@ -836,8 +808,8 @@ providers:
 def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
     """`slife2.yaml` carries no context engineering: every surface is in context.yaml.
 
-    A leftover `context:`, `tool_load:` or `tool_result:` is refused as an
-    unknown key; a leftover `agent.compact_at` is refused the same way.
+    A leftover `agent:`, `context:`, `tool_load:` or `tool_result:` is refused
+    as an unknown key.
     """
     config = load(write(tmp_path, ""))
     assert config.messages_policy.name == "dual_granularity"
@@ -850,11 +822,10 @@ def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
         ("context", "context:\n  policy: dual_granularity\n"),
         ("tool_load", "tool_load:\n  threshold: 100\n"),
         ("tool_result", "tool_result:\n  bytes: 32768\n"),
+        ("agent", "agent:\n  system_prompt: x.j2\n"),
     ]:
         with pytest.raises(ConfigError, match=f"unknown key.*{key}"):
             load(write(tmp_path, text))
-    with pytest.raises(ConfigError, match="unknown key.*compact_at"):
-        load(write(tmp_path, "agent:\n  compact_at: 0.9\n"))
 
 
 def test_an_embedding_provider_may_name_a_rerank_model(tmp_path) -> None:
@@ -1196,10 +1167,10 @@ def test_an_empty_document_is_a_file_with_no_sections(tmp_path) -> None:
 
 def test_partial_file_keeps_the_other_defaults(tmp_path) -> None:
     """A file that sets one thing must not blank everything else."""
-    config = load(write(tmp_path, "agent:\n  max_iterations: 5\n"))
-    assert config.agent.max_iterations == 5
+    config = load(write(tmp_path, "tui:\n  display: live\n"))
+    assert config.tui.display == "live"
     assert config.providers  # the provider table survived
-    assert config.agent.server.port == default_config().agent.server.port
+    assert config.server("agent").port == default_config().server("agent").port
 
 
 # --- secrets -----------------------------------------------------------------
@@ -1431,7 +1402,7 @@ def test_wsl_mirrored_networking_moves_every_server_port(
 
     assert config.port_offset == 100
     assert config.server("agent").port == 24100
-    assert config.agent.server.url == "http://127.0.0.1:24100/mcp", (
+    assert config.server("agent").url == "http://127.0.0.1:24100/mcp", (
         "the window connects to the same shifted agent the launcher starts"
     )
     assert config.server("toolhub").port == 24120
@@ -2214,7 +2185,7 @@ def test_load_cached_rebuilds_when_the_machine_file_changes(tmp_path) -> None:
     reach the next call — otherwise a shared plugin keeps serving the old
     address until restart.
     """
-    path = write(tmp_path, "agent:\n  max_iterations: 3\n")
+    path = write(tmp_path, "tui:\n  display: live\n")
     first = load_cached(str(path))
     assert first.subagent.network.broker_port == 1883
 
@@ -2696,9 +2667,8 @@ def test_a_hand_written_section_refuses_a_key_it_does_not_read(tmp_path) -> None
         "      model: big-emb\n"
     )
     cases = {
-        "agent:\n  max_iteration: 5\n": "max_iterations",
-        "agent-task:\n  max_runnin: 5\n": "max_running",
-        "subagent:\n  max_runnin: 5\n": "max_running",
+        "tui:\n  displa: live\n": "display",
+        "subagent:\n  max_runnin: 5\n": "org",
         "peer_agent:\n  brker: {}\n": "broker",
         "media:\n  provider: {}\n": "providers",
         "file-tunnel:\n  actve: ngrok\n": "default",

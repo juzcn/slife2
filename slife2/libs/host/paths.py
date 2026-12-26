@@ -956,8 +956,7 @@ def subagent_dirs(agent: str) -> list[Path]:
     A walk of `<agent>/subagents/*/` for the file `subagent_file` writes, which
     is `schedule_dbs`' shape and its reason: what belongs to an agent is found by
     looking, because nothing keeps a list of it.  Sorted, so a caller that
-    answers a model with this — the count against `subagent.max_running`, a
-    roster — says the same thing twice running.
+    answers a model with this — a roster — says the same thing twice running.
 
     **One agent's, not every home's**, because the only readers are that agent's
     own tools: a maker counting its subagents and a removal proving its target.
@@ -987,10 +986,9 @@ def agents_doc() -> Path:
     system prompt every conversation opens with carries it, so a person can read
     what the model is told about its tools — but editing it is not supported:
     the installer ships the file with the project and a reinstall replaces it,
-    as it replaces `skills/` and `jobs/`.  A prompt of one's own is a template
-    named by `agent.system_prompt`, never an edit here.  It sits beside
-    `slife2.yaml` rather than inside the package so it is visible in the home
-    and the installer can replace it without a build.
+    as it replaces `skills/` and `jobs/`.  It sits beside `slife2.yaml` rather
+    than inside the package so it is visible in the home and the installer can
+    replace it without a build.
 
     The home's, not the process's, for the config's reason
     (`slife2.libs.host.config.find_config_path`): a shared agent server renders a

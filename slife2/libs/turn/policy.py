@@ -113,10 +113,9 @@ class MessagesSettings:
     #: the completion request) at which a turn compacts its own live view, or
     #: **0 for a manual-only `_context_compact`**.  The compaction half's
     #: threshold, so it belongs with the rest of the policy: the conversation
-    #: snapshots it when it starts, the same moment and the same reason as
-    #: `AgentSettings.max_iterations`, and hands that figure to the policy on
-    #: every due check (the policy definition's value is where the snapshot
-    #: comes from).
+    #: snapshots it when it starts and hands that figure to the policy on every
+    #: due check (the policy definition's value is where the snapshot comes
+    #: from).
     compact_at: float = 0.9
 
 

@@ -297,14 +297,14 @@ async def test_a_turn_with_nothing_to_say_leaves_nothing_behind() -> None:
                 )
             )
             return "hello"
-        # A turn that hit the iteration cap having said nothing: no deltas, no text.
+        # A turn that ended having said nothing: no deltas, no text.
         on_event(
             TurnFinished(
                 text="",
                 usage=Usage(completion_tokens=99),
                 last_usage=Usage(completion_tokens=99),
                 iterations=8,
-                stop_reason="max_iterations",
+                stop_reason="stop",
             )
         )
         return ""
@@ -874,18 +874,14 @@ async def test_a_tool_call_is_a_panel_showing_what_it_ran() -> None:
 async def test_a_tool_panel_says_which_step_of_the_turn_it_is() -> None:
     """**The turn's counter**, on the row a reader already has in front of them.
 
-    Three spellings, and each is a different answer to "how far into this turn
-    are we": `(2/30)` while the turn is capped — the iteration over the cap —
-    a bare `(3)` when it is not (`max_iterations` of 0 means no cap, so there is no
-    denominator to write), and nothing at all for a call that arrived without a
-    iteration: a rebuilt transcript keeps no such column, and `(0)` would be an iteration
-    the turn never had.
+    Two spellings, and each is a different answer to "how far into this turn
+    are we": a bare `(2)` for an iteration, and nothing at all for a call that
+    arrived without one: a rebuilt transcript keeps no such column, and `(0)`
+    would be an iteration the turn never had.
     """
 
     def respond(prompt: str, on_event):
-        on_event(
-            ToolCallStarted("c1", "calc", {"e": "1"}, iteration=2, max_iterations=30)
-        )
+        on_event(ToolCallStarted("c1", "calc", {"e": "1"}, iteration=2))
         on_event(ToolCallStarted("c2", "calc", {"e": "1"}, iteration=3))
         on_event(ToolCallStarted("c3", "calc", {"e": "1"}))
         return ""
@@ -895,7 +891,7 @@ async def test_a_tool_panel_says_which_step_of_the_turn_it_is() -> None:
         await submit(pilot, "go")
         rows = [panel.plain_text() for panel in app.query(ToolCallWidget)]
 
-    assert "(2/30)" in rows[0]
+    assert "(2)" in rows[0]
     assert "(3)" in rows[1]
     assert "(" not in rows[2], "nobody said is not `(0)`"
 

@@ -128,7 +128,6 @@ from slife2.libs.host.model_config import (
 )
 from slife2.libs.host.paths import home, machine_config_path
 from slife2.libs.host.section import (
-    Check,
     Field,
     SectionError,
     bound,
@@ -820,11 +819,9 @@ PLUGINS: tuple[Plugin, ...] = (
     # it holds is loops — the same reason the agent server is one — and it
     # reaches three peers rather than being reached by them: the hub for a tool
     # list, a model server for the loop, and either the terminal or the agent
-    # server to hand the answer over.  It reads one section of its own,
-    # `agent-task:`, and only for its cap; a task's prompt and iteration count
-    # are the agent's.  It identifies itself by `agent_task_list`, the one tool
-    # it serves that takes no argument and needs nothing running, which is the
-    # state it starts in.
+    # server to hand the answer over.  A task's prompt is its maker's.  It
+    # identifies itself by `agent_task_list`, the one tool it serves that takes
+    # no argument and needs nothing running, which is the state it starts in.
     Plugin(
         key="agent-task",
         module="slife2.plugins.agent_task.server",
@@ -1419,81 +1416,26 @@ class EmbeddingsSettings:
 
 
 @dataclass(frozen=True)
-class AgentSettings:
-    """How the agent loop behaves, and where it listens.  Not an identity."""
-
-    server: ServerSettings = field(default_factory=ServerSettings)
-    #: Model calls allowed in one turn, or **0 for no cap** — which is also what
-    #: an absent key reads as.  "Nobody wrote a number" and "somebody wrote
-    #: zero" are one statement here on purpose rather than by accident: a cap is
-    #: something asked for, so a config that does not ask for one does not have
-    #: one, and inventing a number for it is how a turn comes to be cut off at a
-    #: bound nobody chose.  `AgentLoop` reads the same rule off the number it is
-    #: handed, so "is there a cap" is decided in exactly one place.
-    max_iterations: int = 0
-    #: A Jinja2 template for the system prompt — an absolute path by the time
-    #: this is built, or "" for the one the distribution ships.  A template
-    #: rather than a string because the prompt has a hole in it where the agent
-    #: name goes, and the hole has to be *somewhere* the caller can see.
-    system_prompt: str = ""
-
-
-@dataclass(frozen=True)
-class AgentTaskSettings:
-    """The `agent-task:` section, and the one number an agent task costs.
-
-    **`agent:`, read by two plugins.**  Everything else a task's turn is made of
-    — the system prompt and `max_iterations` — is the conversation's own: the
-    agent's, or the subagent's when a subagent started the task.  A prompt or an
-    iteration count that meant something different for a task would be two
-    agents wearing one name.  So the rule that the section a key lives in is the
-    plugin that reads it has exactly one exception, and this is where it is
-    stated.
-
-    What is left is the number only this plugin has an opinion about.
-    """
-
-    #: How many tasks one agent may have running at once.
-    #:
-    #: A cap rather than a preference, and the only bound this feature has: a
-    #: model can start tasks without limit, and each runs as the conversation
-    #: that started it — its own or one of its subagents'.  A
-    #: task's prompt tells it not to start another — it is one turn — but
-    #: nothing in the harness stops one that does, so the cap is about the
-    #: concurrent work a conversation asks for.  What it does not bound is how
-    #: much work happens over *time*; SDD §14.2 holds that one open, and
-    #: `agent_task_list` with `agent_task_cancel` is what makes it visible and
-    #: stoppable in the meantime.
-    #:
-    #: **The number lives here and nowhere else**, and `slife2-agent-task` reads
-    #: it off the config at the call that enforces it rather than keeping a
-    #: constant of its own — there *was* one, nothing read it, and it was free
-    #: to disagree with the file an operator edits.
-    max_running: int = 4
-
-
-@dataclass(frozen=True)
 class SubagentSettings:
-    """The `subagent:` section, and the one number a maker may have.
+    """The `subagent:` section, and the local network's mesh namespace.
 
     Read by `slife2-agent`, which is where the two tools that make and unmake a
     subagent live (`slife2.libs.host.launcher` starts no plugin for this: a
     subagent is not a process, so it has no server and no address — SDD §3.5).
 
-    Everything else about a subagent is an agent's and comes out of `agent:`, for
-    `AgentTaskSettings`' reason one class up: a subagent is an agent that belongs
-    to another one, so an iteration count that meant something different for it
-    would be two agents wearing one name.
+    Everything else about a subagent is an agent's — a subagent is an agent
+    that belongs to another one, so a prompt that meant something different for
+    it would be two agents wearing one name.
 
     **What is not here, and not in any config, is anything about *one*
     subagent.**  The model it runs on and the role it was made for are in the
     subagent's own file, inside its own directory, and they are deleted with it
     (`slife2.libs.host.subagents.subagent_spec`): a subagent is made today and
     removed tomorrow, so its settings go where its directory goes rather than
-    into a file an operator has to keep in step with it.  Its *prompt* is not
-    `agent.system_prompt` either — it is the shipped `subagent.j2`, because what a
-    subagent has to be told is what it is, whose it is, and where its work comes
-    from, and a prompt written for the agent somebody is running cannot say that.
+    into a file an operator has to keep in step with it.  Its *prompt* is the
+    shipped `subagent.j2`, not the agent's `system.j2`, because what a subagent
+    has to be told is what it is, whose it is, and where its work comes from,
+    and the agent's prompt cannot say that.
 
     What is left is what the *machine* has an opinion about.
     """
@@ -1514,17 +1456,6 @@ class SubagentSettings:
     #: operator may write an `org:` to group meshes; there is nothing a `unit:`
     #: could be right about.
     network: A2ASettings = field(default_factory=lambda: A2ASettings(org=SUBAGENT_ORG))
-
-    #: How many subagents one agent may have — a cap, not a target.
-    #:
-    #: **A cap because nothing else bounds it.**  The tool set is the one
-    #: catalogue and nothing filters it, so a subagent may make a subagent, and
-    #: without this a model can grow a tree without limit.  The cost per member is
-    #: small — a conversation in the shared agent server, ~1.5 MB against a
-    #: headless instance's ~100 MB (SDD §4.5) — so the number is about a runaway,
-    #: not the machine.  It is larger than an agent task's four because a
-    #: subagent is a thing an agent *has* rather than a run it started.
-    max_running: int = 32
 
 
 @dataclass(frozen=True)
@@ -2299,15 +2230,9 @@ class Config:
     #: from `skills:`.  Keyed by the skill's name; an absent entry means the
     #: ambient environment is the whole of what that skill is given.
     skills: dict[str, SkillSettings] = field(default_factory=dict)
-    agent: AgentSettings = field(default_factory=AgentSettings)
-    #: How many background tasks one agent may run at once, from `agent-task:`.
-    #: Read by `slife2-agent-task`, which owns that section — and the *only*
-    #: thing it owns, since a task's prompt and iteration count are the agent's
-    #: and come out of `agent:` above (see `AgentTaskSettings`).
-    agent_task: AgentTaskSettings = field(default_factory=AgentTaskSettings)
-    #: How many subagents one agent may have, from `subagent:`.  Read by
-    #: `slife2-agent`, which owns the two tools that make and unmake one — there
-    #: is no plugin for this, because a subagent is not a process (SDD §3.5).
+    #: The local subagent network, from `subagent:`.  Read by `slife2-agent`,
+    #: which owns the two tools that make and unmake a subagent — there is no
+    #: plugin for this, because a subagent is not a process (SDD §3.5).
     subagent: SubagentSettings = field(default_factory=SubagentSettings)
     #: The home's parsed `context.yaml`: the surfaces' policies, trace and
     #: replay defaults (`slife2.libs.host.context_config`).  `load` requires
@@ -2487,7 +2412,6 @@ def default_config() -> Config:
         servers={one.key: ServerSettings(port=one.port) for one in PLUGINS},
         providers={"deepseek": deepseek},
         mcp={},
-        agent=AgentSettings(),
         embeddings=EmbeddingsSettings(
             providers={
                 # The default points at a *local* embedder, which is the one
@@ -2776,11 +2700,6 @@ def _with_port_offset(config: Config, offset: int) -> Config:
     return replace(
         config,
         servers=servers,
-        # `AgentSettings.server` is the same object `servers["agent"]` was at
-        # build time; replacing the mapping alone would leave the window
-        # connecting to the unshifted address while the launcher started the
-        # shifted one.
-        agent=replace(config.agent, server=servers["agent"]),
         port_offset=offset,
     )
 
@@ -2887,7 +2806,6 @@ def load(explicit: str | Path | None = None, *, fetch_shared: bool = False) -> C
     machine_raw = _read_mapping_file(machine_path, missing_ok=True)
     config = _build(
         raw,
-        config_dir=path.parent,
         source=path,
         machine_raw=machine_raw,
         machine_source=machine_path,
@@ -3066,8 +2984,6 @@ def for_the_call(source: Callable[[], Config] | None, injected: Config) -> Confi
 #: load rather than a section that is silently absent.
 _TOP_LEVEL_KEYS = (
     "providers",
-    "agent",
-    "agent-task",
     "subagent",
     "embeddings",
     "tui",
@@ -3090,7 +3006,6 @@ _MACHINE_KEYS = ("servers", "file-tunnel", "wsl_port_offset", "broker")
 
 def _build(
     raw: dict[str, Any],
-    config_dir: Path | None = None,
     source: Path | None = None,
     *,
     machine_raw: dict[str, Any] | None = None,
@@ -3099,12 +3014,11 @@ def _build(
 ) -> Config:
     """Assemble a Config from the home mapping and the machine mapping.
 
-    `config_dir` is where a relative `system_prompt` is looked for, so a
-    template can sit next to the config that names it.  `source` is the file
-    the home mapping was read from, so a refusal names **which** config it is —
-    a machine serves several homes, and `slife2.yaml` alone does not say whose.
-    `machine_raw` is the machine config's mapping (`servers:`, `file-tunnel:`,
-    `wsl_port_offset`), and `machine_source` is the file it came from.
+    `source` is the file the home mapping was read from, so a refusal names
+    **which** config it is — a machine serves several homes, and `slife2.yaml`
+    alone does not say whose.  `machine_raw` is the machine config's mapping
+    (`servers:`, `file-tunnel:`, `wsl_port_offset`), and `machine_source` is
+    the file it came from.
 
     **A section's refusal is a `ConfigError`.**  The section readers raise
     `SectionError` (``slife2.libs.host.section``), and this is the one boundary
@@ -3113,10 +3027,9 @@ def _build(
     try:
         return _assemble(
             raw,
-            config_dir,
-            source,
-            machine_raw or {},
-            machine_source,
+            source=source,
+            machine_raw=machine_raw or {},
+            machine_source=machine_source,
             fetch_shared=fetch_shared,
         )
     except SectionError as exc:
@@ -3452,7 +3365,6 @@ def _mesh_namespace(raw: Any, where: str) -> MeshNamespace:
 
 def _assemble(
     raw: dict[str, Any],
-    config_dir: Path | None = None,
     source: Path | None = None,
     machine_raw: dict[str, Any] | None = None,
     machine_source: Path | None = None,
@@ -3507,16 +3419,6 @@ def _assemble(
     providers = {
         str(name): _provider(spec, str(name)) for name, spec in providers_raw.items()
     }
-
-    # **`server` is not a key of `agent:`** — it comes from `servers:`, where
-    # every process's address lives — so the base carries the one this config
-    # just read and `_agent_fields` declares the section's own two keys.
-    agent = parse_section(
-        raw.get("agent"),
-        "agent",
-        replace(base.agent, server=servers["agent"]),
-        _agent_fields(config_dir),
-    )
 
     # **A name in both sections is refused rather than resolved**, and this is
     # the only place both are known: each is read by the plugin that owns it, so
@@ -3606,8 +3508,6 @@ def _assemble(
         rest_apis=rest_apis,
         cli=_cli_tools(raw),
         skills=_skills(raw),
-        agent=agent,
-        agent_task=_agent_task(raw.get("agent-task"), base.agent_task),
         subagent=subagent,
         tui=_tui(raw.get("tui"), base.tui),
         a2ui=_a2ui(raw.get("a2ui"), base.a2ui),
@@ -3619,65 +3519,6 @@ def _assemble(
         default=str(nested_default or first_reference(providers_raw)),
     )
     return _with_port_offset(config, port_offset(machine.get("wsl_port_offset")))
-
-
-def _agent_fields(config_dir: Path | None) -> tuple[Field, ...]:
-    """The `agent:` section's two keys.
-
-    A function rather than a tuple because `system_prompt` is a path resolved
-    against the file that named it.  `server` is not a key here: it comes from
-    `servers:`, where every process's address lives.  The context compaction
-    threshold is not here either: it is `compact_at` in the selected policy's
-    definition in `context.yaml`, beside the rest of the policy.
-    """
-    return (
-        Field(
-            "max_iterations",
-            read_int,
-            check=bound(
-                lambda count: count >= 0,
-                "{value} is not an iteration count — leave the key out or "
-                "write 0 for no cap",
-            ),
-        ),
-        Field(
-            "system_prompt",
-            lambda value, where: _template(value, where, config_dir),
-        ),
-    )
-
-
-def _template(value: Any, where: str, config_dir: Path | None) -> Any:
-    """`agent.system_prompt` as a template file, refused if it is not there.
-
-    A relative path is looked for beside the config that named it — the useful
-    place for a prompt somebody is editing — and a path that is not there is a
-    config mistake refused once at load rather than on every turn.
-    """
-    raw = read_text(value, where)
-    if raw is None:
-        return None
-    path = Path(raw)
-    if not path.is_absolute():
-        path = (config_dir / path) if config_dir else path
-    if not path.is_file():
-        raise SectionError(f"{where}: no such template: {path}")
-    return str(path)
-
-
-def _cap(what: str) -> Check:
-    """A cap of at least one — the bound both `max_running:` keys share.
-
-    Zero is refused rather than accepted as "none": a cap of zero is a tool the
-    model can see, can call, and can never be answered by, which is a
-    configuration nobody wants and a failure that would arrive as a refusal
-    rather than as the config mistake it is.
-    """
-    return bound(
-        lambda count: count >= 1,
-        f"{{value}} would refuse every {what} — set at least 1, or leave the "
-        f"section out",
-    )
 
 
 def _read_broker_host(value: Any, where: str) -> Any:
@@ -3766,8 +3607,8 @@ def _read_local_broker(value: Any, where: str) -> tuple[Any, Any]:
 
 #: The keys either mesh section reads.  `peer_agent:` and `subagent:` are two
 #: namespaces on one broker (`Net`), so a `provider:`/`broker:`/`org:` means the
-#: same thing in both; `unit:` is the remote one's alone and `max_running:` the
-#: local one's, so each section adds those from its own tuple.
+#: same thing in both; `unit:` is the remote one's alone, so each section adds
+#: it from its own tuple.
 def _refuse_machine_broker(value: Any, where: str) -> None:
     """`subagent.broker:` — the local broker moved to the machine config.
 
@@ -3820,12 +3661,11 @@ def _refuse_unit(value: Any, where: str) -> Any:
     )
 
 
-#: The local network's section: a cap, the mesh namespace it groups its members
-#: by, and the one key it takes only to say there is nothing it could mean.  Its
+#: The local network's section: the mesh namespace it groups its members by,
+#: and the one key it takes only to say there is nothing it could mean.  Its
 #: `broker:` is the machine's (`_refuse_machine_broker`): one local broker serves
 #: every home.
 _SUBAGENT_FIELDS: tuple[Field, ...] = (
-    Field("max_running", read_int, check=_cap("subagent the model names")),
     Field("provider", _refuse_machine_provider),
     Field("broker", _refuse_machine_broker),
     _ORG_FIELD,
@@ -3909,28 +3749,16 @@ def _a2a(
     return settings
 
 
-def _agent_task(raw: Any, base: AgentTaskSettings) -> AgentTaskSettings:
-    """The `agent-task:` section, defaulted — one number, and it has to be real."""
-    return parse_section(raw, "agent-task", base, _AGENT_TASK_FIELDS)
-
-
-_AGENT_TASK_FIELDS: tuple[Field, ...] = (
-    Field("max_running", read_int, check=_cap("task the model starts")),
-)
-
-
 def _subagent(
     raw: Any,
     base: SubagentSettings,
     *,
     broker: tuple[str, int] | None = None,
 ) -> SubagentSettings:
-    """The `subagent:` section, defaulted — a cap and a network.
+    """The `subagent:` section, defaulted — the local network.
 
     **The broker is the machine's**, so the section's `org` is the only mesh
     key it carries; a written `broker:` is refused by `_refuse_machine_broker`.
-    The cap is this section's own key and lands on the section, and the rest
-    lands on the network.
 
     **A `unit:` is refused rather than ignored** — `_refuse_unit` says why there
     is nothing it could mean — which is the one key the two sections take
@@ -3945,7 +3773,6 @@ def _subagent(
         return base
     found = read_section(raw, "subagent", _SUBAGENT_FIELDS)
     return SubagentSettings(
-        max_running=found.pop("max_running", base.max_running),
         network=replace(base.network, configured=True, **found),
     )
 
@@ -4789,8 +4616,6 @@ __all__ = [
     "SKILLS_SERVER_NAME",
     "TOOLHUB_SERVER_NAME",
     "WECHAT_SERVER_NAME",
-    "AgentSettings",
-    "AgentTaskSettings",
     "A2uiSettings",
     "CliToolSettings",
     "Config",

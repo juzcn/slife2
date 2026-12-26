@@ -105,7 +105,7 @@ async def test_a_turn_runs_across_the_whole_stack_and_is_remembered(stack) -> No
     # repair itself — a second call this test is not about.
     provider.script = [decision(), ChatAnswer(text=ANSWER)]
     events: list[str] = []
-    client = MCPAgentClient(config.agent.server.url, agent="e2e")
+    client = MCPAgentClient(config.server("agent").url, agent="e2e")
     await client.connect()
     try:
         answer = await client.run_turn(
@@ -140,7 +140,7 @@ async def test_a_turn_runs_across_the_whole_stack_and_is_remembered(stack) -> No
 
     # The conversation outlives the client that ran it: the transcript is the
     # server's, and a *second* connection reads the turn back.
-    again = MCPAgentClient(config.agent.server.url, agent="e2e")
+    again = MCPAgentClient(config.server("agent").url, agent="e2e")
     await again.connect()
     try:
         conversation = await again.transcript()
@@ -172,7 +172,7 @@ async def test_a_second_turn_runs_on_the_first(stack) -> None:
     context process decided to rebuild from.
     """
     config = stack["config"]
-    client = MCPAgentClient(config.agent.server.url, agent="e2e-history")
+    client = MCPAgentClient(config.server("agent").url, agent="e2e-history")
     await client.connect()
     try:
         await client.run_turn("remember the number 41", lambda _event: None)
@@ -238,7 +238,7 @@ async def test_a_turn_calls_a_tool_in_another_process_and_reads_its_answer(
         ChatAnswer(text="Noted."),
     ]
     config = stack["config"]
-    client = MCPAgentClient(config.agent.server.url, agent="e2e-tool")
+    client = MCPAgentClient(config.server("agent").url, agent="e2e-tool")
     await client.connect()
     try:
         answer = await client.run_turn("make a note of that", lambda _event: None)

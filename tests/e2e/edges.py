@@ -939,7 +939,7 @@ class Window:
         self.replies: list[tuple[Handover, TurnReply]] = []
         self.failures: list[BaseException] = []
         self._window = MCPWindowClient(config.server("tui").url, agent=agent)
-        self._agent = MCPAgentClient(config.agent.server.url, agent=agent)
+        self._agent = MCPAgentClient(config.server("agent").url, agent=agent)
         self._attach: asyncio.Task[None] | None = None
         self._turns: set[asyncio.Task[None]] = set()
         self._changed = asyncio.Event()

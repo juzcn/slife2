@@ -73,8 +73,9 @@ than because it was left out:
   result that arrives later — from a background tool call or from another task —
   has nowhere to land.  The opening template tells the model not to use
   `_async` or start another task; the hub's catalogue is unchanged.  The
-  registry is **flat** — no parents, no depth — and `agent-task: max_running`
-  bounds concurrency; SDD §14.2 holds the one it does not bound.
+  registry is **flat** — no parents, no depth — and there is no cap on tasks
+  started; `agent_task_list` and `agent_task_cancel` make them visible and
+  stoppable.
 
 The answer goes back to the conversation that asked for it.  The agent's own
 task hands it to the agent's window through `slife2-tui`'s `submit` (SDD §5.4);
@@ -897,7 +898,7 @@ def build_server(
 
         **The head and the model are the maker's, not the agent's.**  A task
         stands in for the conversation that asked for it, so an agent's task
-        runs on the operator's `agent.system_prompt` and the default model, and
+        runs on the agent's shipped system prompt and the default model, and
         a subagent's task runs on `subagent.j2` and the model its own record
         names.  The two are the same choice the agent server makes when it opens
         that conversation, and they are read from `subagent_spec` — the library
@@ -1041,7 +1042,6 @@ def build_server(
             # a tool loaded mid-task is in the next call's list rather than
             # nowhere.
             refresh=partial(registry, task, turn, org=org),
-            max_iterations=current.agent.max_iterations,
             # A task's `_approve` is the task's own: a local request is granted
             # (there is no window), and a post target is the peer path.
             approve=approve,
@@ -1377,29 +1377,6 @@ def build_server(
         "conversation whose task it could be", "a task"
     )
 
-    def running(agent: str) -> int:
-        """How many of **this home's** tasks for `agent` are still going.
-
-        **Home-scoped as well as agent-scoped, because the registry is.**  A task
-        is keyed by `(home, agent, subagent, name)` and `find` looks it up by
-        that whole key — so a count that matched on the agent name alone would
-        cap a start in one home on tasks running in another, which is a refusal
-        neither the caller nor the operator could explain.  The home is read
-        here, inside the call, which is the one place it is the caller's
-        (`AgentTask.home` says why the objects keep their own).
-
-        **The cap is the agent's, counting its own and its subagents' tasks**:
-        `agent-task.max_running` bounds how many background turns one agent
-        runs at once (§9.3), and a subagent is part of that agent.
-        """
-        return sum(
-            1
-            for task in tasks.values()
-            if task.agent == agent
-            and task.home == home_key()
-            and task.status == RUNNING
-        )
-
     def find(agent: str, subagent: str, name: str) -> AgentTask | None:
         """The task under this home's `(agent, subagent, name)` handle, or None.
 
@@ -1485,24 +1462,6 @@ def build_server(
             raise ToolError(
                 f"an agent task named {name!r} is already running; stop it with "
                 f"{AGENT_TASK_CANCEL} or wait for its answer."
-            )
-
-        # **The live config, and the two halves of this have to be read the same
-        # way.**  The count below is *this home's* — `running` matches on the
-        # `(home, agent, name)` key — so the number it is compared against has to
-        # be this home's too, or a second home is bounded by a limit an operator
-        # wrote in somebody else's file.  `current()` is the same read the model
-        # is taken with and the iteration cap with (`run_loop`), and
-        # `AgentTaskSettings.max_running` is written for it: the section this key
-        # lives in is read by the plugin that enforces it, because the value is a
-        # property of the home the caller is in and of the file as it is now —
-        # the boot config is a snapshot of the daemon's own directory.
-        limit = current().agent_task.max_running
-        if running(agent) >= limit:
-            raise ToolError(
-                f"{limit} agent tasks are already running for this agent "
-                f"(the `agent-task: max_running` cap); wait for one to finish, "
-                f"or stop one with {AGENT_TASK_CANCEL}."
             )
 
         task = AgentTask(

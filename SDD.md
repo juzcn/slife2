@@ -532,10 +532,10 @@ included in the system prompt and read from the home at that moment, so a
 replacement reaches the next conversation. **It is the system's deliverable, not
 the operator's document**: a person may read it, an edit is not supported, and a
 reinstall replaces it, with no `AGENTS-default.md` beside it. A home without one
-is refused where the prompt is rendered. A person's addition goes in a template
-named by `agent.system_prompt`. The installer takes its requirements from the
-shipped `slife2.yaml`, never the live one, which may lag a release until the
-install replaces it; an upgrade must not depend on the home's file.
+is refused where the prompt is rendered. The system prompt is the shipped
+`system.j2` and is not configurable. The installer takes its requirements from
+the shipped `slife2.yaml`, never the live one, which may lag a release until
+the install replaces it; an upgrade must not depend on the home's file.
 
 `libs/host/configfile.py` is the single writer for edits made by plugins: a
 document edit under a cross-process lock, comments preserved, result handed to
@@ -671,9 +671,8 @@ second half. A subagent:
 - owns the agent tasks it starts and the results of its background calls:
   **whoever calls gets the result back** — a task's answer becomes a turn of the
   subagent's own conversation (not its maker's window), and
-  `agent_task_list`/`status`/`cancel` address the subagent's own tasks; only
-  `agent-task.max_running` is the agent's cap, counting the maker's and its
-  subagents' tasks together.  A background-call result returns to the
+  `agent_task_list`/`status`/`cancel` address the subagent's own tasks.  A
+  background-call result returns to the
   subagent's own conversation the same way, or stays for `check_async` there
   when the turn cannot be run;
 - runs when something sends it a message;
@@ -718,10 +717,10 @@ network meets.
 #### 4.5.2 Role
 
 - **`role`** is a word included in the subagent's prompt — the shipped
-  `subagent.j2`, not the operator's `agent.system_prompt`, because a subagent
-  must be told what it is, whose it is, and where its work comes from. The
-  template states the unattended fact too — nobody is watching and there is no
-  one to ask — as a headless agent's prompt does (§10.5).
+  `subagent.j2`, not the agent's `system.j2`, because a subagent must be told
+  what it is, whose it is, and where its work comes from. The template states
+  the unattended fact too — nobody is watching and there is no one to ask — as
+  a headless agent's prompt does (§10.5).
 
 #### 4.5.3 One level only
 
@@ -770,8 +769,6 @@ The local network is configured under `subagent:`.
   code sets it; a file that writes `unit:` is refused, because a unit that was
   not the agent's name would merge two agents' subagents into one MQTT identity.
 - `org` defaults to `subagent` and MAY be overridden to group meshes.
-- The number of subagents a maker may have is `subagent.max_running` (default
-  32), a bound on runaway growth.
 
 A subagent's place on the network is held by the local network's process. A
 message to a subagent becomes a turn in the subagent's own conversation, wearing
@@ -848,17 +845,14 @@ coalesce display events without affecting the conversation, and optionally the
 harness's `auto` callback, which names a tool the harness wants called mid-turn.
 
 The loop is a pure function over a message list. It owns no conversation,
-socket, or clock. The iteration cap is `agent.max_iterations` and the compaction
-threshold is the selected `messages` surface policy's `compact_at`; both are
-read when the conversation starts — the same moment its model and system prompt
-are read — so an edit reaches the next conversation, not the one already capped
-by the old value. The `messages.live_context` policy owns both granularities of its contract:
-a turn-granularity rebuild and a message-granularity compaction, used together
-(§5.5). `max_iterations: 0`
-or an absent key means no cap: a number nobody wrote is a bound nobody chose. A
-turn that reaches a stated cap ends normally with
-`stop_reason: "max_iterations"`, not with an exception, and its record ends with
-the harness's `[TURN-INTERRUPTED:…]` note (§5.6).
+socket, or clock. The compaction threshold is the selected `messages` surface
+policy's `compact_at`; it is read when the conversation starts — the same
+moment its model and system prompt are read — so an edit reaches the next
+conversation, not one already running under the old value. The
+`messages.live_context` policy owns both granularities of its contract: a
+turn-granularity rebuild and a message-granularity compaction, used together
+(§5.5). There is no iteration cap: a turn ends when the model stops requesting
+tools.
 
 A tool that fails is a result, not an exception. `ToolRegistry.execute` answers
 `(text, ok)` and never raises: a peer's refusal, a dead transport and a tool that
@@ -1196,8 +1190,8 @@ the same way.
 ### 5.5 Context decision and memory selection
 
 The agent server owns one loop per conversation key, created on first use. The
-model, system prompt and iteration cap are **properties of that loop**, read when
-it is created; a turn snapshots them when it starts, so `model_switch` moves the
+model and system prompt are **properties of that loop**, read when it is
+created; a turn snapshots them when it starts, so `model_switch` moves the
 conversation for its next turn, never the one in flight. **The model facts are
 one snapshot** — the reference, the three facts that reach the provider, the
 prompt window and the image capability — and the turn's backend, record,
@@ -1402,7 +1396,7 @@ dotted path.
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected `messages.live_context` policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
-| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected `messages.live_context` policy when it starts, like `agent.max_iterations`. |
+| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected `messages.live_context` policy when it starts. |
 
 **Each surface owns the mechanical half of its policy.** The `messages` kind is
 the contract between a turn-granularity rebuild and a message-granularity
@@ -1499,11 +1493,12 @@ arrives on fails too.
 **Every turn ends with an assistant message.** A turn that completes ends with
 the model's answer. A tool's failure is text in the result the model reads and
 the turn carries on; an exception is the turn itself stopping, so it ends with
-`[TURN-FAILED:{"by": "harness", "error": …}]`. A cancellation or the iteration
-cap ends with `[TURN-INTERRUPTED:{"by": "caller", "reason": "cancelled"}]` — or
-`by: "harness"`, `reason: "max_iterations"` at the cap. Both are messages rather
-than footnotes, because a footnote is derived from the row and neither ending is
-a column; they are stored, rebuilt, and still there after a restart. They are
+`[TURN-FAILED:{"by": "harness", "error": …}]`. A cancellation ends with
+`[TURN-INTERRUPTED:{"by": "caller", "reason": "cancelled"}]` — or
+`by: "harness"` with the reason when the harness cut the turn short. Both are
+messages rather than footnotes, because a footnote is derived from the row and
+neither ending is a column; they are stored, rebuilt, and still there after a
+restart. They are
 capitalised because the harness wrote them, and a model reading its own history
 must not take the words for its own. The record therefore never ends on `user`
 or `tool`; a cancellation after the answer was appended adds nothing, because
@@ -2540,13 +2535,11 @@ records nothing, and accepts no second message.
 
 Properties:
 
-1. **A cap and a name.** `agent_task_start` refuses a duplicate name in the
-   calling conversation and refuses past `agent-task.max_running`. The name is
-   the calling conversation's handle: the conversation that started a task is
-   the one whose `agent_task_list`/`status`/`cancel` and answer see it — the
-   agent's own conversation for the agent's task, the subagent's for a
-   subagent's. The cap counts the agent's tasks together, its own and its
-   subagents'.
+1. **A name.** `agent_task_start` refuses a duplicate name in the calling
+   conversation. The name is the calling conversation's handle: the
+   conversation that started a task is the one whose
+   `agent_task_list`/`status`/`cancel` and answer see it — the agent's own
+   conversation for the agent's task, the subagent's for a subagent's.
 2. **A task's turn is not written to the agent's database.** The task reads a
    clone of the maker's context and adds nothing to it. What the conversation
    gains is the answer, which the agent server records as a message.
@@ -2992,8 +2985,6 @@ each defining and selecting its own policy (§5.5):
 | Section | Reader |
 |---|---|
 | `providers:` | The agent server, model backends, and the terminal's status bar; `providers.default:` names the starting model |
-| `agent:` | The agent server and agent-task server |
-| `agent-task:` | The agent-task server |
 | `subagent:` | The agent server and the local network plugin |
 | `embeddings:` | The context store, the cabinet, and the tool hub; `embeddings.default:` selects the provider |
 | `a2ui:` | `slife2-a2ui`, and the terminal renderer |
@@ -3029,9 +3020,8 @@ the machine file's `broker:` section.
 section has one owner, and that owner reads the section in full. A value another
 process also reads is a shared fact, stated rather than accidental: the plugin
 reads its own address from the machine file's `servers:`; the agent server resolves
-`provider/model` from `providers:`; the agent-task server reads `agent:` because
-a task is the agent working; the agent server, the agent-task server and the
-context plugin all read the selected `messages.live_context` policy in `context.yaml` — its
+`provider/model` from `providers:`; the agent server, the agent-task server and
+the context plugin all read the selected `messages.live_context` policy in `context.yaml` — its
 two halves are the rebuild and the compaction of the same conversation; the
 tool hub reads the selected `tool_schema.tool_load` policy, and the harness and
 the cabinet read `messages.tool_result`; the terminal holds its own
@@ -3098,8 +3088,8 @@ A present but invalid section is refused by name at load: an unknown provider, a
 unknown `api`, a port that is not a port, a machine `servers:` host that is not
 a host or not loopback, or a switch written as anything other than `true` or `false`
 (YAML 1.2 made `no` and `off` plain strings). **A key no reader takes is refused
-too**: a misspelt `max_iterations` loaded as "no cap" is the silent ignore the
-loader forbids. An `mcp:` entry may name only the fields of its own transport
+too**: a misspelt `displa` fell back to `classic`, the silent ignore the loader
+forbids. An `mcp:` entry may name only the fields of its own transport
 (`command`/`args`/`env`/`cwd` for stdio; `url`/`headers` for http), and an
 `mcp:` or `rest-api:` name may not be `skills`, `cli` or `job`: those are the
 document sources' names, and an entry under one would shadow the source in the
@@ -3632,7 +3622,7 @@ The following are not implemented in this version:
 | Durable interrupted tasks | The ordinary continuation state is process-local, like the bridge and reply topic; the profile does not require persistence. An approval's is the inbox's (§9.2, rule 21). | A restart loses a paused ordinary task; the peer can cancel or re-send. A paused approval is re-offered. |
 | Markdown rendering | A taste decision about the transcript, not a system gap. | Model output is plain text. |
 | Delta coalescing | One progress notification per token is acceptable on loopback. | One progress notification per token is sent. |
-| A cap on total agent-task work | `max_running` bounds concurrency; a rate is the missing number. | Total work over time is unbounded. |
+| A cap on agent-task work | No concurrency or rate limit is enforced on the tasks a conversation starts; `agent_task_list` and `agent_task_cancel` make them visible and stoppable. | An agent may start any number of tasks; total work over time is unbounded. |
 | A cap on the number of conversations | The inbox is capped; the number of loops is not. | A client can create conversations without a machine-wide limit. |
 | A cap on scheduled tasks | A cron is bounded by time; a runaway is many rarely firing tasks. | `schedule_list`/`schedule_remove` make it visible and stoppable. |
 | A conversation id on the turn record | Adding a column means deleting every existing `turns.db`. | No per-turn conversation id is stored; the file name is the id. |

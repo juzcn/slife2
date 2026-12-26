@@ -359,13 +359,13 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 `slife2.yaml` 是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录或文件；文件无法加载时，启动会停止，并指出文件与错误。
 
-**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略）。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。`slife2.yaml` 中残留的 `agent.compact_at`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
+**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略）。每个定义由一个 `kind`（注册在 `slife2.libs.turn.policy` 中的实现）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife2.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。`slife2.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
 
 **一台机器还有一个配置文件**：`~/.slife2/machine.yaml`（或 `SLIFE2_MACHINE_CONFIG` 点名的文件）。它持有 `servers:`、`file-tunnel:`、`wsl_port_offset:` 和本地 `broker:`——一台机器一套插件 endpoint、一条隧道、一个 broker，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife2.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
 升级带来变化的 `slife2.yaml` 时，安装器会把旧的更名为 `slife2-deprecated.yaml`，并装入随附的版本；`context.yaml` 遵循同一规则，被替换的文件保留为 `context-deprecated.yaml`。`machine.yaml` 与 `slife2.yaml` 一样随版本更新：旧文件更名为 `machine-deprecated.yaml`，随附版本就位。
 
-`AGENTS.md` 与配置并列，同样必需。它是模型对其工具的指南，包含在每个对话开头的 system prompt 中。它是系统的交付物，不是供人编辑的文件：重装会替换它，也不存在 `AGENTS-default.md`。你自己要追加的 prompt 内容，应放在 `agent.system_prompt` 点名的模板中。
+`AGENTS.md` 与配置并列，同样必需。它是模型对其工具的指南，包含在每个对话开头的 system prompt 中。它是系统的交付物，不是供人编辑的文件：重装会替换它，也不存在 `AGENTS-default.md`。
 
 `slife2.yaml` 与 `context.yaml` 可以安全地提交到版本库。它们不应包含秘密；每个凭据都是运行时解析的 `${VAR}` 引用。
 
@@ -380,10 +380,8 @@ What is wrong with this layout? D:\shots\screenshot.png
 | `rest-api:` | 暴露为工具的 OpenAPI 文档。 |
 | `cli:` | 机器上已经安装的命令。 |
 | `skills:` | `skills/` 下 playbook 的环境。 |
-| `agent:` | 迭代上限和 system-prompt 模板。 |
 | `tui:` | 窗口的显示模式（`display: classic` 或 `live`）。 |
-| `agent-task:` | `max_running`，每个 agent 的后台任务数。 |
-| `subagent:` | `max_running` 和本地 subagent 网络的 `org`；broker 和 provider 属于机器配置。 |
+| `subagent:` | 本地 subagent 网络的 `org`；broker 和 provider 属于机器配置。 |
 | `peer_agent:` | 远端 peer-agent 网络；它的 broker 是自己的，可以是全域的（缺省时使用机器的本地 broker）。 |
 | `organization:` | 组织：每个 profile 是一个组织，带可选的 mesh 命名空间和岗位（description、principal、审批规则）；以及这些 profile 的来源（`file` 或全域文档）和本 home 是否发布它们。 |
 
@@ -402,9 +400,6 @@ What is wrong with this layout? D:\shots\screenshot.png
 ### 示例
 
 ```yaml
-agent:
-  max_iterations: 0          # 0 or absent means no cap
-
 tui:
   display: classic           # classic | live（Ctrl+L 切换并保存）
 
@@ -682,13 +677,6 @@ agent task 是发起对话——agent 自己的，或某个 subagent 的——�
 
 任务以发起它的对话身份运行：agent 的任务使用 agent 的 system prompt、模型、工具，以及自己的上下文决策；subagent 的任务使用 subagent 的 prompt、角色和模型。**上下文是克隆**：任务读取对话的上下文，并选择它这一轮运行在什么之上；任务结束时，对话存储的上下文保持不变。它没有启动它的那一轮，因此描述必须复述相关上下文。它的回答带着 `[AgentTaskResult:{…}]` marker 从 `agent-task:<name>` channel 到达，显示为 `AsyncTask(<name>)>`。谁调用，结果就回到谁那儿：任务的句柄（`agent_task_list`、`status`、`cancel`）和回答都属于发起该任务的对话。agent 自己的任务回答投递给它的窗口；subagent 没有窗口，因此 subagent 的任务回答成为 subagent 自己对话里的一轮。任务停止时如果没有窗口正在显示该 agent，任务以 `failed` 结束——回答就是产物，不会被保留——日志会说明原因。
 
-```yaml
-agent-task:
-  max_running: 4
-```
-
-`max_running` 限制的是并发，不是一段时间内的总工作量。
-
 ### 定时任务
 
 定时任务是模型写下的名字、描述和 cron 表达式。`slife2-schedule` 在 slife2 运行期间触发它。任务到期时，调度器会询问是否有窗口正在显示该 agent：没有窗口时，这次运行以 `missed` 结束——回答将无处送达——有窗口时，则直接以 agent task 启动工作。每次运行的工作都是一个名为 `<task>@<due time>` 的 agent task，因此同一任务两次重叠的运行是两个任务，而不是一个名字同时为两者作答。不会打开轮次，也不消耗模型调用。终端无法询问，或派发失败时，这次运行以 `failed` 结束，并记录原因。
@@ -781,7 +769,6 @@ subagent 位于 `agents/<maker>/subagents/<name>/`，拥有自己的 `turns.db`�
 
 ```yaml
 subagent:
-  max_running: 32
   provider: mosquitto
   broker: {host: localhost, port: 1883}
   # org: subagent
@@ -865,7 +852,6 @@ Windows 上，`uv run pytest` 不能在活栈旁运行：`uv` 每次运行都会
 - skill 是指令，`cli:` 条目是命令：slife2 不为两者提供运行器。模型读取 playbook，并通过其工具集提供的 shell 运行命令。
 - job 是代码：它们在 `slife2-jobs` 中以调用方的身份运行，且不在沙箱中。顶层工具调用是审批点。
 - 配置编辑之前没有审批关卡，包括带 `command:` 的 `mcp_set`——它记录的是 slife2 将要启动的程序。
-- `agent-task.max_running` 限制并发任务数，而不是一段时间内的总工作量。
 
 ## 许可证
 

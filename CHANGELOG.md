@@ -56,6 +56,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   eval report now name the policy `dual_granularity` and record `compact_at` in
   their settings.
 
+### Removed
+
+- `agent.max_iterations` and the turn iteration cap are gone: a turn runs
+  until the model answers without requesting a tool. `AgentLoop`,
+  `TurnRuntime.make_loop`, `Loop` and `ToolCallStarted` no longer carry the
+  cap; the tool panel's counter is the bare iteration (`(3)`); and a leftover
+  `agent.max_iterations` in `slife2.yaml` is refused as an unknown key. The
+  `[TURN-INTERRUPTED:…]` note remains for cancellations and other harness
+  interruptions.
+- The `agent:` section and `agent.system_prompt` are removed with it: the
+  system prompt is always the shipped `system.j2` and is not configurable per
+  home. `AgentSettings` and `Config.agent` are gone (`config.server("agent")`
+  replaces `config.agent.server`), and a leftover `agent:` in `slife2.yaml` is
+  refused as an unknown key.
+- `agent-task.max_running` and `subagent.max_running` are removed, along with
+  the `agent-task:` section (its only key) and both enforcement caps:
+  `agent_task_start` no longer refuses past a concurrency limit and
+  `subagent_create` no longer refuses past a subagent count. `AgentTaskSettings`,
+  `Config.agent_task` and `SubagentSettings.max_running` are gone; a leftover
+  `agent-task:` or `subagent.max_running` is refused as an unknown key.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added

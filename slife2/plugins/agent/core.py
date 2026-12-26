@@ -762,11 +762,6 @@ class AgentCore:
             ),
             partial(self.registry, conversation_id),
             refresh=partial(self.registry, conversation_id, observer),
-            # The conversation's own, taken from the config it started on
-            # (`Loop.max_iterations`): an iteration cap somebody raises
-            # *because* a turn ran into it reaches the next conversation, which
-            # is the rule the model follows too.
-            max_iterations=loop.max_iterations,
             approve=approve,
             surface=surface,
             deliver=deliver,
@@ -908,7 +903,6 @@ class AgentCore:
                 accepts_documents=settings.accepts_documents,
                 accepts_audio=settings.accepts_audio,
             ),
-            max_iterations=live.agent.max_iterations,
             # The compaction threshold is a term of the conversation in the same
             # sense: the policy snapshot carries it (`settings.compact_at`), and
             # an edit reaches the next conversation, not a turn already running

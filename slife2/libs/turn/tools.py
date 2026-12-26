@@ -459,10 +459,9 @@ META_PARAMS = (TIMEOUT_PARAM, BACKGROUND_PARAM, APPROVE_PARAM)
 #: repeated text a request carries; the prompt's tool guide carries the
 #: cross-tool semantics, and each schema keeps only what a reader of that tool's
 #: arguments needs.  They still state what a call can trip on — a positive,
-#: finite number of seconds, the task id a background call answers with —
-#: because an operator's own `system_prompt` may not include the guide.  The
-#: three are optional everywhere, so nothing a tool declares has to change, and
-#: the loop strips all three before dispatch (`split_meta`).
+#: finite number of seconds, the task id a background call answers with.
+#: The three are optional everywhere, so nothing a tool declares has to change,
+#: and the loop strips all three before dispatch (`split_meta`).
 META_PROPERTIES: dict[str, Any] = {
     TIMEOUT_PARAM: {
         "type": "number",

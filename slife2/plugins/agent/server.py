@@ -121,12 +121,10 @@ __all__ = [
 SERVER_NAME = AGENT_SERVER_NAME
 
 #: This server's key in the config's `servers:` table, and so the name the
-#: launcher starts it under.  **The same word as the `agent:` section and not a
-#: coincidence**: that section is this plugin's settings (`AgentSettings`) and
-#: the endpoint in `servers:` is where they are served from, so `PLUGINS` files
-#: one row under the one key both halves are named by.  Declared here like every
-#: other plugin's, because `serve_plugin` takes it and a literal at the call site
-#: is the only other way to say it.
+#: launcher starts it under.  `PLUGINS` files its row under the same key, and
+#: `serve_plugin` takes it.  Declared here like every other plugin's, because
+#: `serve_plugin` takes it and a literal at the call site is the only other way
+#: to say it.
 CONFIG_KEY = "agent"
 
 INSTRUCTIONS = (
@@ -218,10 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     other line carries, and it is the thing a person checking "did my `--model`
     take" is looking for.
 
-    The address comes from `config.server("agent")`, which is `config.agent.server`
-    (`AgentSettings.server`): the agent's settings are the `agent:` section and
-    its endpoint is the `servers:` entry of the same name, and `PLUGINS` files
-    both under the second.
+    The address comes from `config.server("agent")`, the `servers:` entry this
+    plugin is named by; `PLUGINS` files it under the same key.
     """
     return serve_plugin(
         argv,

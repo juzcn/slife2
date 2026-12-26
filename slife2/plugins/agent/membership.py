@@ -290,13 +290,6 @@ def register_tools(
                 f"made by hand. Pick a name that is free, or remove that "
                 f"directory yourself."
             )
-        limit = core.current().subagent.max_running
-        if created and len(held) >= limit:
-            raise ToolError(
-                f"{maker} already has {len(held)} subagents (the `subagent: "
-                f"max_running` cap); remove one with {SUBAGENT_REMOVE}, or raise "
-                f"it in the config."
-            )
         made_at = now()
         if created:
             agent_dir(maker, directory.name)

@@ -48,7 +48,7 @@ agent task 是发起它的对话（Agent 自己的，或某个 Subagent 的）�
 - **上下文是克隆。** 任务读取发起对话的上下文，并自行决定这一轮跑在什么之上；它不写回对话存储的上下文，任务结束后对话仍按原来的样子继续。
 - **描述必须自足。** 任务拿不到"启动它的那一轮"——轮次在结束时才写入——因此它看不到刚刚发生的那次交流，描述必须自己复述相关背景。
 - **身份随发起方。** 任务以 `(agent, subagent)` 的身份运行：Agent 的任务使用 Agent 的 system prompt、模型和工具；Subagent 的任务使用 Subagent 的 prompt、角色和模型。Subagent 没有窗口，它的任务答案投递到其 Agent 的对话。
-- **名字是句柄，并发有上限。** `agent_task_start` 立即返回；同一个名字同时只能有一个运行中的任务，超过 `agent-task.max_running`（默认 4）的启动被拒绝。名字是它的句柄：`agent_task_status` 和 `agent_task_cancel` 按名字找到它，`agent_task_list` 列出这个 Agent 的任务。
+- **名字是句柄。** `agent_task_start` 立即返回；同一个名字同时只能有一个运行中的任务。名字是它的句柄：`agent_task_status` 和 `agent_task_cancel` 按名字找到它，`agent_task_list` 列出这个 Agent 的任务。
 - **完成意味着送达。** 任务的答案就是产物，不保留副本；答案没有窗口接收时，任务以 `failed` 结束。`agent_task_status` 只报告状态，从不返回结果。
 - **只做一轮。** 任务没有第二轮接收 `_async` 的结果，循环对后台调用直接给出纠正；prompt 声明不要再启动一个任务，而 `agent_task_start` 仍留在工具列表里——嵌套由 prompt 阻止，不是靠从目录里拿走工具。
 

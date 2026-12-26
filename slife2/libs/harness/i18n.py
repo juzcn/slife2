@@ -188,8 +188,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "turn failed: {error}",
         "zh": "轮次失败：{error}",
     },
-    # A turn that was cut short before its answer — cancelled, or stopped at
-    # the iteration cap — with the reason quoted for the same reason.
+    # A turn that was cut short before its answer — cancelled by its caller or
+    # stopped by the harness — with the reason quoted for the same reason.
     "turn_interrupted": {
         "en": "turn interrupted: {reason}",
         "zh": "轮次中断：{reason}",

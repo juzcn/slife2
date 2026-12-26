@@ -147,18 +147,15 @@ class ToolCallStarted:
     #: read or computed rather than only which tool ran — "calc(e=6*7)" is a
     #: sentence; "calc" is a word.
     arguments: dict[str, Any] = field(default_factory=dict)
-    #: Which model call of this turn asked for it (1-based), and the cap that
-    #: turn is running under — `0` for no cap, the same spelling
-    #: `max_iterations` uses everywhere else.  They are carried on the call
-    #: rather than on an event of their own because a tool call is the only
+    #: Which model call of this turn asked for it (1-based).  Carried on the
+    #: call rather than on an event of its own because a tool call is the only
     #: thing that marks an iteration, so this is where somebody watching a long
     #: turn sees it advancing.
     #:
-    #: `iteration` of 0 is **"nobody said" rather than an iteration**: a rebuilt
-    #: transcript has no iteration numbers to draw, so the counter is left off
-    #: rather than drawn as `(0)`.
+    #: 0 is **"nobody said" rather than an iteration**: a rebuilt transcript has
+    #: no iteration numbers to draw, so the counter is left off rather than
+    #: drawn as `(0)`.
     iteration: int = 0
-    max_iterations: int = 0
     #: The live id of the assistant message carrying this call (`cur.N` for
     #: the running turn), so a display can tie the call's panel to the message
     #: a compaction hides.  Empty for a message nobody can address.
@@ -415,18 +412,10 @@ def encode(event: TurnEvent) -> str:
                 # display sense, and a notification is not the place for an
                 # empty object on every single tool.
                 **({"args": arguments} if arguments else {}),
-                # The iteration and the turn's cap, omitted at zero for the
-                # reason above: "nobody said" is not a number, and a written `0`
-                # would have to be read back as one.  `max_iterations: 0` is no
-                # cap, so a turn that has one shows `(3/30)` and a turn that does
-                # not shows a bare `(3)` — both keys absent hides the counter
-                # entirely.
+                # The iteration, omitted at zero for the reason above: "nobody
+                # said" is not a number, and a written `0` would have to be read
+                # back as one.  Absent hides the counter entirely.
                 **({"iteration": event.iteration} if event.iteration else {}),
-                **(
-                    {"max_iterations": event.max_iterations}
-                    if event.max_iterations
-                    else {}
-                ),
                 **({"mid": event.mid} if event.mid else {}),
             }
         case ToolApprovalRequested(
@@ -577,7 +566,7 @@ def decode(message: str) -> TurnEvent | None:
 
     # Every key `encode` always writes is required here: a hole is a line this
     # build did not write, not a value it may invent.  The keys `encode` omits
-    # when they are empty (`args`, the iteration pair, a cut-in's receipt) are
+    # when they are empty (`args`, the iteration, a cut-in's receipt) are
     # the only ones absent may stand for.
     match payload.get("t"):
         case "tools" if _counts_ok(payload, "n", "l"):
@@ -593,7 +582,7 @@ def decode(message: str) -> TurnEvent | None:
         case "thinking" if isinstance(payload.get("d"), str):
             return ThinkingDelta(text=payload["d"])
         case "tool_start" if _strings_ok(payload, "id", "name") and _optional_counts_ok(
-            payload, "iteration", "max_iterations"
+            payload, "iteration"
         ):
             arguments = payload.get("args", {})
             if not isinstance(arguments, dict):
@@ -608,7 +597,6 @@ def decode(message: str) -> TurnEvent | None:
                 name=payload["name"],
                 arguments=arguments,
                 iteration=int(payload.get("iteration") or 0),
-                max_iterations=int(payload.get("max_iterations") or 0),
                 mid=mid,
             )
         case "tool_approval" if _strings_ok(payload, "id", "r", "name"):
