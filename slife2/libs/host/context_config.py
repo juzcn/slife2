@@ -54,18 +54,17 @@ from slife2.libs.host.section import (
     read_int,
     read_list,
     read_mapping,
-    read_number,
     read_switch,
     read_text,
     refuse_unknown,
 )
 from slife2.libs.live_context import (
     MessagesPolicy,
-    MessagesSettings,
     build_messages_policy,
     messages_policy_kinds,
     shipped_messages_policy,
 )
+from slife2.libs.live_context.registry import kind_spec
 from slife2.libs.turn.policy import (
     AUTOLOAD_UNLOAD,
     DEFAULT_TOOL_RESULT_BYTES,
@@ -230,56 +229,6 @@ class ContextConfig:
         return path if path.is_absolute() else self._home(home) / path
 
 
-#: The parameters a `messages.live_context` policy definition may write.
-_MESSAGES_FIELDS: tuple[Field, ...] = (
-    Field(
-        "ceiling",
-        read_number,
-        check=bound(
-            lambda fraction: 0 < fraction <= 1,
-            "{value} is not a window fraction (0 < ceiling <= 1)",
-        ),
-    ),
-    Field(
-        "recall_page_limit",
-        read_int,
-        check=bound(lambda page: page >= 1, "{value} recalls nothing"),
-    ),
-    # **A cosine is a similarity in [0, 1]**, so `min_similarity: 2` is a gate
-    # nothing can pass — and it would recall nothing from the meaning leg
-    # *silently*, since a keyword hit is exempt and the turn would simply run
-    # on less context than the operator asked for.
-    Field(
-        "min_similarity",
-        read_number,
-        check=bound(
-            lambda score: 0 <= score <= 1,
-            "{value} is not a similarity (0-1)",
-        ),
-    ),
-    Field(
-        "keyword_weight",
-        read_number,
-        check=bound(lambda weight: weight >= 0, "{value} is negative"),
-    ),
-    Field(
-        "rerank_min_score",
-        read_number,
-        check=bound(
-            lambda score: 0 <= score <= 1,
-            "{value} is not a score (0-1)",
-        ),
-    ),
-    Field(
-        "compact_at",
-        read_number,
-        check=bound(
-            lambda fraction: 0 <= fraction <= 1,
-            "{value} is not a window fraction (0 <= compact_at <= 1)",
-        ),
-    ),
-)
-
 _TRACE_FIELDS: tuple[Field, ...] = (
     Field("enabled", read_switch),
     Field("path", read_text),
@@ -415,9 +364,11 @@ _LEAF_SURFACES: dict[
         tool_result_policy_kinds,
         build_tool_result_policy,
     ),
+    # The settings class and fields are the kind's (`kind_spec`); the entry
+    # keeps the kinds list and the builder for `_one_policy`'s common shape.
     "messages.live_context": (
-        MessagesSettings(),
-        _MESSAGES_FIELDS,
+        None,
+        (),
         messages_policy_kinds,
         build_messages_policy,
     ),
@@ -447,9 +398,15 @@ def _one_policy(
         raise SectionError(
             f"{where}.kind: unknown kind {kind!r} — known kinds: {known}"
         )
+    kind_base: Any = base
+    kind_fields: tuple[Field, ...] = fields
+    if path == "messages.live_context":
+        # The kind owns its settings class and fields.
+        live_kind = kind_spec(kind)
+        kind_base, kind_fields = live_kind.settings(), live_kind.fields
     if path == "tool_schema.tool_load" and required:
-        base = replace(base, autoload=required)
-    settings = parse_section(spec, where, base, fields)
+        kind_base = replace(kind_base, autoload=required)
+    settings = parse_section(spec, where, kind_base, kind_fields)
     if path == "tool_schema.tool_load" and required:
         _autoload_keeps_the_required_set(settings.autoload, where, required)
     return build(name, kind, settings)

@@ -13,9 +13,12 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from slife2.libs.live_context.contract import HarnessTool, MessagesSettings
+from slife2.libs.live_context.contract import HarnessTool
 from slife2.libs.live_context.kinds.dual_granularity import compact, decisions
 from slife2.libs.live_context.kinds.dual_granularity import tools as dual_tools
+from slife2.libs.live_context.kinds.dual_granularity.settings import (
+    DualGranularitySettings,
+)
 from slife2.libs.turn.context import messages_from_turns
 from slife2.libs.turn.messages import Message
 from slife2.libs.turn.tokens import estimate_turn_tokens
@@ -43,7 +46,7 @@ class DualGranularityPolicy:
     """
 
     name: str = "dual_granularity"
-    settings: MessagesSettings = field(default_factory=MessagesSettings)
+    settings: DualGranularitySettings = field(default_factory=DualGranularitySettings)
 
     @property
     def kind(self) -> str:

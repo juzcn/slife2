@@ -16,10 +16,10 @@ from fastmcp.exceptions import ToolError
 from slife2.lab.trace import read_events, trace_file
 from slife2.libs.host.config import default_config
 from slife2.libs.host.context_config import TraceSettings
-from slife2.libs.live_context import MessagesSettings
 from slife2.libs.live_context.kinds.dual_granularity import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
+    DualGranularitySettings,
 )
 from slife2.libs.turn.messages import Message
 from slife2.libs.turn.tokens import estimate_turn_tokens
@@ -99,7 +99,7 @@ class NoRecallPolicy:
     """A plain policy object: renders whole turns but never buys a recall."""
 
     name: str = "no_recall"
-    settings: MessagesSettings = field(default_factory=MessagesSettings)
+    settings: DualGranularitySettings = field(default_factory=DualGranularitySettings)
 
     @property
     def kind(self) -> str:
@@ -377,7 +377,7 @@ async def test_a_policy_definition_carries_its_own_parameters(
     isolated_runtime: Path,
 ) -> None:
     """A named definition with the whole-turn kind and a tight ceiling."""
-    tight = DualGranularityPolicy(name="tight", settings=MessagesSettings(ceiling=0.01))
+    tight = DualGranularityPolicy(name="tight", settings=DualGranularitySettings(ceiling=0.01))
     server = build_server(
         _config(policies={"tight": tight}, selected="tight", trace=TRACE),
         embedder=EMBEDDER,

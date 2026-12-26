@@ -58,7 +58,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from slife2 import __version__
 from slife2.helpers.clock import now
@@ -118,7 +118,7 @@ def stats(values: Sequence[int | float]) -> dict[str, Any]:
 
 
 def _settings_dict(policy: MessagesPolicy) -> dict[str, Any]:
-    return asdict(policy.settings)
+    return asdict(cast(Any, policy.settings))
 
 
 @dataclass(frozen=True)
@@ -1056,7 +1056,7 @@ def run(
                 path: {
                     "policy": policy.name,
                     "kind": policy.kind,
-                    "settings": asdict(policy.settings),
+                    "settings": asdict(cast(Any, policy.settings)),
                 }
                 for path, policy in loaded.selected_policies().items()
             },

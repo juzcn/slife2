@@ -6,5 +6,8 @@ from slife2.libs.live_context.kinds.dual_granularity.policy import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
 )
+from slife2.libs.live_context.kinds.dual_granularity.settings import (
+    DualGranularitySettings,
+)
 
-__all__ = ["DUAL_GRANULARITY", "DualGranularityPolicy"]
+__all__ = ["DUAL_GRANULARITY", "DualGranularityPolicy", "DualGranularitySettings"]

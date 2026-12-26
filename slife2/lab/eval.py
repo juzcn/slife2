@@ -54,7 +54,7 @@ import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastmcp import Client
 
@@ -841,7 +841,7 @@ async def run(
         name: {
             "name": name,
             "kind": policy.kind,
-            "settings": asdict(policy.settings),
+            "settings": asdict(cast(Any, policy.settings)),
         }
         for name, policy in resolved.items()
     }
@@ -868,7 +868,7 @@ async def run(
             "policies": {
                 name: {
                     "kind": policy.kind,
-                    "settings": asdict(policy.settings),
+                    "settings": asdict(cast(Any, policy.settings)),
                 }
                 for name, policy in resolved.items()
             },
@@ -876,7 +876,7 @@ async def run(
                 path: {
                     "policy": policy.name,
                     "kind": policy.kind,
-                    "settings": asdict(policy.settings),
+                    "settings": asdict(cast(Any, policy.settings)),
                 }
                 for path, policy in loaded.selected_policies().items()
             },

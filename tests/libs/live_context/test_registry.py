@@ -9,7 +9,6 @@ import pytest
 
 from slife2.libs.live_context import (
     SHIPPED_MESSAGES_KIND,
-    MessagesSettings,
     build_messages_policy,
     messages_policy_kinds,
     shipped_messages_policy,
@@ -17,6 +16,7 @@ from slife2.libs.live_context import (
 from slife2.libs.live_context.kinds.dual_granularity import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
+    DualGranularitySettings,
 )
 
 pytestmark = pytest.mark.unit
@@ -56,7 +56,7 @@ def test_the_shipped_kind_is_the_one_the_registry_builds() -> None:
 
 def test_a_named_definition_keeps_its_name_over_the_kind() -> None:
     policy = build_messages_policy(
-        "dual_granularity_tight", "dual_granularity", MessagesSettings(ceiling=0.6)
+        "dual_granularity_tight", "dual_granularity", DualGranularitySettings(ceiling=0.6)
     )
     assert policy.name == "dual_granularity_tight"
     assert policy.kind == "dual_granularity"
@@ -95,3 +95,22 @@ def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
     assert required == (*REQUIRED_AUTOLOAD, *policy.required_tools())
     assert "skill_use" in REQUIRED_AUTOLOAD
     assert "_context_rebuild" not in REQUIRED_AUTOLOAD
+
+
+def test_each_kind_owns_its_settings_class_and_definition_fields() -> None:
+    """The kind, not the loader, says what its `context.yaml` definition may write."""
+    from slife2.libs.live_context.registry import kind_spec
+
+    spec = kind_spec("dual_granularity")
+    settings = spec.settings()
+    assert isinstance(settings, DualGranularitySettings)
+    assert [field.key for field in spec.fields] == [
+        "ceiling",
+        "recall_page_limit",
+        "min_similarity",
+        "keyword_weight",
+        "rerank_min_score",
+        "compact_at",
+    ]
+    with pytest.raises(ValueError, match="unknown policy kind 'nope'"):
+        kind_spec("nope")

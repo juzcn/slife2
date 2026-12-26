@@ -10,7 +10,7 @@ selects it.
 
 from __future__ import annotations
 
-from slife2.libs.live_context.contract import MessagesPolicy, MessagesSettings
+from slife2.libs.live_context.contract import MessagesPolicy
 from slife2.libs.live_context.registry import (
     SHIPPED_MESSAGES_KIND,
     build_messages_policy,
@@ -20,7 +20,6 @@ from slife2.libs.live_context.registry import (
 
 __all__ = [
     "MessagesPolicy",
-    "MessagesSettings",
     "SHIPPED_MESSAGES_KIND",
     "build_messages_policy",
     "messages_policy_kinds",

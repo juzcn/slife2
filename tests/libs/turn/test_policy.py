@@ -8,13 +8,13 @@ import pytest
 
 from slife2.libs.harness import dumps
 from slife2.libs.live_context import (
-    MessagesSettings,
     build_messages_policy,
     messages_policy_kinds,
 )
 from slife2.libs.live_context.kinds.dual_granularity import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
+    DualGranularitySettings,
     compact,
 )
 from slife2.libs.turn.context import messages_from_turns
@@ -174,7 +174,7 @@ def test_the_dual_granularity_policy_compacts_with_the_shipped_view_rules() -> N
 
 def test_a_definition_carries_a_name_kind_and_settings() -> None:
     tight = build_messages_policy(
-        "dual_granularity_tight", "dual_granularity", MessagesSettings(ceiling=0.6)
+        "dual_granularity_tight", "dual_granularity", DualGranularitySettings(ceiling=0.6)
     )
     assert tight.name == "dual_granularity_tight"
     assert tight.kind == "dual_granularity"
@@ -185,7 +185,7 @@ def test_a_definition_carries_a_name_kind_and_settings() -> None:
 def test_the_registry_names_and_builds_kinds() -> None:
     assert messages_policy_kinds() == ("dual_granularity",)
     assert isinstance(
-        build_messages_policy("p", "dual_granularity", MessagesSettings()),
+        build_messages_policy("p", "dual_granularity", DualGranularitySettings()),
         DualGranularityPolicy,
     )
     assert TOOL_LOAD_POLICY_KINDS == {"autoload_unload": AutoloadUnloadPolicy}
@@ -256,7 +256,7 @@ def test_an_unknown_kind_names_the_known_ones() -> None:
         ValueError,
         match="messages.live_context: unknown policy kind 'nope'.*known kinds",
     ):
-        build_messages_policy("p", "nope", MessagesSettings())
+        build_messages_policy("p", "nope", DualGranularitySettings())
     with pytest.raises(
         ValueError, match="tool_schema.tool_load: unknown policy kind 'nope'"
     ):
