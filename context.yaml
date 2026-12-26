@@ -80,7 +80,7 @@ messages:
   # message keep-list for both (`message_granularity`).  Defining the same kind
   # twice under different names gives two selectable policies to compare.
   live_context:
-    policy: dual_granularity
+    policy: message_granularity
     policies:
       dual_granularity:
         kind: dual_granularity

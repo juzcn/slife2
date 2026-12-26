@@ -337,7 +337,7 @@ skills:
 # redraws the history after a rebuild and hides what a compaction hides.
 # `Ctrl+L` toggles it and writes the chosen mode back here.
 tui:
-  display: live
+  display: classic
 
 # The organization model.  A profile is a catalog of **posts** — roles, not
 # agent names.  A run takes one with `--post post.profile` (for example
