@@ -3,9 +3,11 @@
 **The store is policy-transparent** — it keeps one opaque JSON value in the
 existing `context.turn_ids` column (§8.1).  The kind whose state it is stamps
 its own kind beside its state (`encode_state`), decodes its envelope and its
-own bare state object, refuses a payload stamped for another kind with the
-remedy, and the dual kind alone reads the pre-stamp bare turn-id list as its
-own state so an existing turn store opens unchanged.
+own bare state object, and reads the other shipped kind's state shape as the
+equivalent selection (kept message addresses name their turns for the dual
+kind; dual `turn_ids` join the message kind as whole turns), so switching
+`live_context.policy` keeps an existing conversation.  The dual kind also
+reads the pre-stamp bare turn-id list so an older turn store opens unchanged.
 """
 
 from __future__ import annotations
@@ -65,16 +67,16 @@ def test_the_dual_initial_state_normalises_turn_ids() -> None:
     assert runtime.initial_state([3, 1, 3], {}).turn_ids == [3, 1]
 
 
-def test_a_dual_payload_stamped_for_another_kind_is_refused_with_the_remedy() -> None:
+def test_a_dual_codec_reads_the_message_kept_state_as_its_turns() -> None:
+    """Switching policy keeps the conversation: kept messages name their turns."""
     runtime = dual()
-    with pytest.raises(ValueError, match="message_granularity") as raised:
-        runtime.decode_state(
-            {"kind": "message_granularity", "state": {"kept": ["1.0"]}}
-        )
-    message = str(raised.value)
-    assert "dual_granularity" in message
-    assert "switch context.yaml back" in message
-    assert "agents/**/turns.db" in message
+    state = runtime.decode_state(
+        {"kind": "message_granularity", "state": {"kept": ["1.0", "1.2", "3.1"]}}
+    )
+    assert state.turn_ids == [1, 3]
+    assert runtime.decode_state({"kept": ["2.0"]}).turn_ids == [2]
+    with pytest.raises(ValueError, match="unknown policy kind"):
+        runtime.decode_state({"kind": "other_kind", "state": {"kept": ["1.0"]}})
 
 
 @pytest.mark.parametrize(
@@ -135,20 +137,25 @@ def test_the_message_payload_stamps_its_kind_around_kept_addresses() -> None:
     assert runtime.decode_state(None) == MGState()
 
 
-def test_a_message_payload_stamped_for_another_kind_is_refused_with_the_remedy() -> (
-    None
-):
+def test_a_message_codec_reads_the_dual_turn_state_as_whole_turns() -> None:
+    """Switching policy keeps the conversation: dual turns join as whole turns."""
     runtime = mg()
-    with pytest.raises(ValueError, match="dual_granularity") as raised:
-        runtime.decode_state(
-            {"kind": "dual_granularity", "state": {"turn_ids": [1]}}
-        )
-    message = str(raised.value)
-    assert "message_granularity" in message
-    assert "switch context.yaml back" in message
-    assert "agents/**/turns.db" in message
-    with pytest.raises(ValueError, match="holding kept"):
-        runtime.decode_state([1, 2]), "the dual legacy list is not this kind's state"
+    state = runtime.decode_state(
+        {"kind": "dual_granularity", "state": {"turn_ids": [3, 1]}}
+    )
+    assert state.whole_turns == [3, 1] and state.kept == []
+    assert runtime.decode_state([1, 2]).whole_turns == [1, 2]
+    assert runtime.encode_state(state) == {
+        "kind": "message_granularity",
+        "state": {"turn_ids": [3, 1]},
+    }
+    runtime.on_turn_saved(state, 4, [object(), object()])
+    assert runtime.encode_state(state) == {
+        "kind": "message_granularity",
+        "state": {"turn_ids": [3, 1, 4]},
+    }
+    with pytest.raises(ValueError, match="unknown policy kind"):
+        runtime.decode_state({"kind": "other_kind", "state": {"turn_ids": [1]}})
 
 
 @pytest.mark.parametrize(

@@ -252,32 +252,49 @@ async def test_a_saved_turn_joins_the_message_keep_list_and_restores() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_restore_under_another_kind_is_refused_with_the_remedy() -> None:
-    """A state written by this kind is refused under the dual kind."""
+async def test_a_restore_reads_a_dual_state_as_its_kept_messages() -> None:
+    """Switching policy keeps the conversation: dual turn ids restore as messages."""
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("one", "1"))
     store = TurnStore(agent_dir("jack") / "turns.db")
-    assert store.context() is not None
     store.set_context({"kind": "dual_granularity", "state": {"turn_ids": [1]}})
 
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
-        with pytest.raises(Exception, match="message_granularity"):
-            await client.call_tool(
-                "restore", {"agent": "jack", "messages": [SYSTEM]}
-            )
+        answer = await client.call_tool(
+            "restore", {"agent": "jack", "messages": [SYSTEM]}
+        )
+    data = answer.data
+    assert [m["_mid"] for m in data["messages"][1:]] == ["1.0", "1.1"]
+    assert data["state"] == {
+        "kind": "message_granularity",
+        "state": {"kept": ["1.0", "1.1"]},
+    }
 
 
 @pytest.mark.asyncio
-async def test_a_remember_under_another_kind_is_refused() -> None:
+async def test_a_remember_reads_a_dual_state_as_whole_turns() -> None:
+    """Saving a turn after a policy switch keeps the old whole turns and adds it."""
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("one", "1"))
     store = TurnStore(agent_dir("jack") / "turns.db")
     store.set_context({"kind": "dual_granularity", "state": {"turn_ids": [1]}})
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
-        with pytest.raises(Exception, match="message_granularity"):
-            await client.call_tool(
-                "remember", {"agent": "jack", "messages": _exchange("two", "2")}
-            )
+        await client.call_tool(
+            "remember", {"agent": "jack", "messages": _exchange("two", "2")}
+        )
+        answer = await client.call_tool(
+            "restore", {"agent": "jack", "messages": [SYSTEM]}
+        )
+    assert store.context() == {
+        "kind": "message_granularity",
+        "state": {"turn_ids": [1, 2]},
+    }
+    assert [m["_mid"] for m in answer.data["messages"][1:]] == [
+        "1.0",
+        "1.1",
+        "2.0",
+        "2.1",
+    ]
 
 
 # ── the rebuild pipeline ─────────────────────────────────────────────────────

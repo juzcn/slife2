@@ -2071,10 +2071,14 @@ module only parses and writes, never reads the shape of. The
 `messages.live_context` kind whose state it is owns the codec: it stamps its
 kind beside its state (`{"kind": ..., "state": ...}`; the dual kind's state is
 `{"turn_ids": [...]}` in the chosen order, `message_granularity`'s
-`{"kept": [...]}`), so a payload written by another kind is refused with the
-remedy. A pre-stamp bare JSON list of turn ids is read by the dual kind's codec
-as its own state, validated and normalised as it always was, so an existing
-file opens with no migration and nothing is deleted. A save advances the value
+`{"kept": [...]}`). **Switching `live_context.policy` keeps the conversation**:
+each codec reads the other shipped kind's state as its equivalent selection —
+`kept` message addresses name their turns for `dual_granularity`, and dual
+`turn_ids` join `message_granularity` as whole turns (expanded to their
+messages on restore) — so no turn is deleted and no migration step is run. A
+pre-stamp bare JSON list of turn ids is read by the dual kind's codec as its
+own state, validated and normalised as it always was, so an existing file
+opens unchanged. A save advances the value
 through the kind's `on_turn_saved` (`LiveAppend`). A turn can point outside
 itself: a tool output too large for the conversation is stored whole in the
 cabinet, and the turn keeps a marked window of it, so the row still holds

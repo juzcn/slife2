@@ -155,6 +155,23 @@ class DualLiveState:
     turn_opening: int = 0
 
 
+
+def _turns_from_kept(raw: Any) -> list[int] | None:
+    """The unique saved turn ids a list of `T.N` message addresses belongs to."""
+    if not isinstance(raw, list):
+        return None
+    turns: list[int] = []
+    for mid in raw:
+        if not isinstance(mid, str):
+            return None
+        turn, dot, index = mid.partition(".")
+        if not dot or not turn.isdigit() or not index.isdigit():
+            return None
+        turn_id = int(turn)
+        if turn_id not in turns:
+            turns.append(turn_id)
+    return turns
+
 class DualRuntime:
     """The `dual_granularity` flow — the kind's agent-side and store-side halves.
 
@@ -191,12 +208,11 @@ class DualRuntime:
     def decode_state(self, payload: Any) -> DualLiveState:
         """The live state a stored payload describes.
 
-        Accepts the kind-stamped envelope `{"kind": "dual_granularity", "state":
-        {"turn_ids": [...]}}`, the bare state object `{"turn_ids": [...]}` (a
-        direct RPC caller's state), and a bare JSON list of turn ids — the
-        shape written before the kind stamp, read as this kind's state so an
-        existing store opens unchanged.  A payload stamped for another kind is
-        refused with the remedy.
+        Accepts this kind's `{"turn_ids": [...]}` state (kind-stamped or bare,
+        and the pre-stamp bare turn-id list), and `message_granularity`'s
+        `{"kept": [...]}` message addresses as the turns they belong to, so
+        switching `live_context.policy` on an existing conversation carries
+        its turns across.
 
         **A damaged state is refused rather than coerced.**  A value that is
         not whole ints would otherwise silently add turns nobody chose; `bool`
@@ -220,15 +236,21 @@ class DualRuntime:
                 raise ValueError(
                     f"a stored live state envelope needs a policy kind, not {kind!r}"
                 )
-            if kind != self.policy.kind:
+            if kind not in ("dual_granularity", "message_granularity"):
                 raise ValueError(
-                    f"this conversation's live context was written by policy "
-                    f"kind {kind!r} and this conversation runs "
-                    f"{self.policy.kind!r}; switch context.yaml back to "
-                    f"{kind!r}, or delete its turn store (agents/**/turns.db) "
-                    f"and restart"
+                    f"this conversation's live state names an unknown policy "
+                    f"kind {kind!r}; known kinds: dual_granularity, "
+                    f"message_granularity"
                 )
             payload = payload.get("state")
+        if isinstance(payload, Mapping) and set(payload) == {"kept"}:
+            turns = _turns_from_kept(payload.get("kept"))
+            if turns is None:
+                raise ValueError(
+                    f"a stored value did not read as message ids: live state "
+                    f"kept ({payload.get('kept')!r})"
+                )
+            return DualLiveState(turn_ids=turns)
         if isinstance(payload, list):
             raw: Any = payload
         elif isinstance(payload, Mapping):

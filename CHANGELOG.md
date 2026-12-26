@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Switching `messages.live_context.policy` between `dual_granularity` and
+  `message_granularity` keeps existing conversations: each codec reads the
+  other shipped kind's persisted state as its equivalent selection (kept
+  message addresses name their turns; dual turn ids join the message kind as
+  whole turns and expand on restore), with no turn-store deletion or migration.
 - A conversation's live context is now the `messages.live_context` kind's own
   opaque JSON value (the schema and the `context.turn_ids` column are
   unchanged — no file needs deleting, and the store stays policy-transparent).

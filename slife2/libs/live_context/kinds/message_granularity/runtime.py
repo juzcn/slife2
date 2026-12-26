@@ -120,6 +120,10 @@ class MGState:
     #: Saved-turn message addresses kept, in time order.  Persisted as
     #: `{"kept": [...]}` under `context.state`.
     kept: list[str] = field(default_factory=list)
+    #: Whole saved turns kept by a state written for `dual_granularity` (a
+    #: switched conversation): expanded to message addresses on restore and
+    #: appended whole on save.  `None` when the state is message addresses.
+    whole_turns: list[int] | None = None
     #: The visible ids this turn's trim has hidden; turn-scoped, never persisted.
     hidden: set[str] = field(default_factory=set)
     compact_hold: bool = False
@@ -167,23 +171,30 @@ class MessageGranularityRuntime:
         return MGState(kept=kept)
 
     def encode_state(self, state: MGState) -> dict[str, Any]:
-        """The persisted payload: the kind stamp around `{"kept": [...]}`.
+        """The persisted payload: the kind stamp around this kind's state.
 
-        The store is policy-transparent, so the payload carries the writing kind
-        beside its state; the order of `kept` is the content.
+        A message state is `{"kept": [...]}`.  A state that arrived as whole
+        turns from `dual_granularity` and has not been rebuilt yet stays whole
+        turns (`{"turn_ids": [...]}`), so either kind can read it again.
         """
+        if state.whole_turns is not None and not state.kept:
+            return {
+                "kind": self.policy.kind,
+                "state": {"turn_ids": [int(turn_id) for turn_id in state.whole_turns]},
+            }
         return {
-            "kind": "message_granularity",
+            "kind": self.policy.kind,
             "state": {"kept": [str(mid) for mid in state.kept]},
         }
 
     def decode_state(self, payload: Any) -> MGState:
         """The live state a stored payload describes.
 
-        Accepts the kind-stamped envelope `{"kind": "message_granularity",
-        "state": {"kept": [...]}}` and the bare state object `{"kept": [...]}`
-        (a direct RPC caller's state).  A payload stamped for another kind is
-        refused with the remedy; anything else is damage.
+        Accepts this kind's `{"kept": [...]}` state and the `dual_granularity`
+        state (`{"turn_ids": [...]}` or its legacy bare turn-id list) as whole
+        turns, so switching `live_context.policy` on an existing conversation
+        carries its turns across.  Bare state objects (a direct RPC caller's
+        state) are read the same way; anything else is damage.
         """
         if payload is None:
             return MGState()
@@ -200,15 +211,29 @@ class MessageGranularityRuntime:
                 raise ValueError(
                     f"a stored live state envelope needs a policy kind, not {kind!r}"
                 )
-            if kind != self.policy.kind:
+            if kind not in ("message_granularity", "dual_granularity"):
                 raise ValueError(
-                    f"this conversation's live context was written by policy "
-                    f"kind {kind!r} and this conversation runs "
-                    f"{self.policy.kind!r}; switch context.yaml back to "
-                    f"{kind!r}, or delete its turn store (agents/**/turns.db) "
-                    f"and restart"
+                    f"this conversation's live state names an unknown policy "
+                    f"kind {kind!r}; known kinds: dual_granularity, "
+                    f"message_granularity"
                 )
             payload = payload.get("state")
+        if isinstance(payload, list):
+            turns = _turn_ids(payload)
+            if turns is None:
+                raise ValueError(
+                    f"a stored value did not read as turn ids: live state "
+                    f"turn_ids ({payload!r})"
+                )
+            return MGState(whole_turns=turns)
+        if isinstance(payload, Mapping) and set(payload) == {"turn_ids"}:
+            turns = _turn_ids(payload.get("turn_ids"))
+            if turns is None:
+                raise ValueError(
+                    f"a stored value did not read as turn ids: live state "
+                    f"turn_ids ({payload.get('turn_ids')!r})"
+                )
+            return MGState(whole_turns=turns)
         if not isinstance(payload, Mapping) or set(payload) != {"kept"}:
             raise ValueError(
                 f"a stored live state is one object holding kept, not {payload!r}"
@@ -233,6 +258,9 @@ class MessageGranularityRuntime:
         self, state: MGState, turn_id: int, messages: Sequence[Any]
     ) -> None:
         """A saved turn joins the live context: its messages `T.0..T.k` are kept."""
+        if state.whole_turns is not None and not state.kept:
+            state.whole_turns.append(int(turn_id))
+            return
         state.kept.extend(
             f"{int(turn_id)}.{index}" for index in range(len(messages))
         )
@@ -247,6 +275,8 @@ class MessageGranularityRuntime:
 
     def state_turns(self, state: MGState) -> list[int]:
         """The saved turns the kept messages belong to, in order."""
+        if state.whole_turns is not None and not state.kept:
+            return list(state.whole_turns)
         turns: list[int] = []
         for mid in state.kept:
             turn = _turn_of(mid)
@@ -583,13 +613,26 @@ class MessageGranularityRuntime:
             state = self.decode_state(stored)
         except ValueError as exc:
             raise _tool_error(str(exc)) from None
-        if not state.kept:
+        if not state.kept and state.whole_turns is None:
             return self._empty_restore(messages)
-        turn_ids = self.state_turns(state)
-        rows, missing = await off_loop(_rows, services.store, turn_ids)
-        unreadable_rows = _damaged(rows)
-        readable = [row for row in rows if not bool(row.get("unreadable"))]
-        rebuilt = render_kept(readable, state.kept, head=_head(messages))
+        if state.whole_turns is not None and not state.kept:
+            turn_ids = list(state.whole_turns)
+            rows, missing = await off_loop(_rows, services.store, turn_ids)
+            unreadable_rows = _damaged(rows)
+            readable = [row for row in rows if not bool(row.get("unreadable"))]
+            kept: list[str] = []
+            for row in readable:
+                turn_id = int(row["turn_id"])
+                count = len(row.get("messages") or ())
+                kept.extend(f"{turn_id}.{index}" for index in range(count))
+            rebuilt = render_kept(readable, kept, head=_head(messages))
+            state = MGState(kept=kept)
+        else:
+            turn_ids = self.state_turns(state)
+            rows, missing = await off_loop(_rows, services.store, turn_ids)
+            unreadable_rows = _damaged(rows)
+            readable = [row for row in rows if not bool(row.get("unreadable"))]
+            rebuilt = render_kept(readable, state.kept, head=_head(messages))
         services.logger.info(
             "restored %d message(s) for %s",
             len(rebuilt) - (1 if _head(messages) else 0),
@@ -1229,6 +1272,19 @@ def _saved_address(mid: str) -> bool:
     if not dot or not turn.isdigit() or not index.isdigit():
         return False
     return True
+
+
+def _turn_ids(raw: Any) -> list[int] | None:
+    """A list of turn ids, normalised; `None` when any entry is not a whole int."""
+    if not isinstance(raw, list):
+        return None
+    ids: list[int] = []
+    for value in raw:
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        if value not in ids:
+            ids.append(value)
+    return ids
 
 
 def _turn_of(mid: str) -> int | None:
