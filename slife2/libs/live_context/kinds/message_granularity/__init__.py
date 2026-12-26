@@ -10,7 +10,8 @@ as the selection unit.  The kind's package owns:
 * `document.py` — the in-memory message document: one row per message (`id`,
   `role`, `kind`, `tokens`, bounded `preview`), a per-page header (system
   prompt preview, budget/usage, current work, in-hand turn index) and paging
-  by whole turns under the decision input budget (shrink, then split);
+  by whole turns under the decision input budget (shrink, then split) — both
+  keeps page every row;
 * `selection.py` — the keep-list schemas and parse, the legality closure (a
   tool exchange whole, a kept message keeps its turn's opening, fixed rows
   always kept), the budget trim (whole atoms earliest-first, never a refusal)

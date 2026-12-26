@@ -27,7 +27,7 @@ import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from typing import Any
+from typing import Any, cast
 
 from fastmcp.exceptions import ToolError
 
@@ -175,7 +175,7 @@ class DualRuntime:
         self, turn_ids: Sequence[int], messages: Mapping[int, Sequence[Any]]
     ) -> DualLiveState:
         """The live state selecting those saved turns; the eval lane's starting context."""
-        return DualLiveState(turn_ids=[int(turn_id) for turn_id in turn_ids])
+        return DualLiveState(turn_ids=normalise_ids(turn_ids))
 
     def encode_state(self, state: DualLiveState) -> dict[str, Any]:
         """The persisted payload: the kind stamp around `{"turn_ids": [...]}`.
@@ -184,7 +184,7 @@ class DualRuntime:
         kind beside its state; the order of `turn_ids` is the content.
         """
         return {
-            "kind": "dual_granularity",
+            "kind": self.policy.kind,
             "state": {"turn_ids": [int(turn_id) for turn_id in state.turn_ids]},
         }
 
@@ -621,8 +621,9 @@ class DualRuntime:
         self, ctx: AgentContext, arguments: Mapping[str, Any]
     ) -> str:
         """`_context_rebuild`: apply a selection to the live context."""
+        noun = "turn" if ctx.recorded else "task"
         if compact.opening(ctx.messages) is None:
-            return "This turn has no opening message; nothing to rebuild."
+            return f"This {noun} has no opening message; nothing to rebuild."
         had_hidden = bool(ctx.state.hidden)
         try:
             applied = await self.apply_rebuild(
@@ -634,7 +635,7 @@ class DualRuntime:
         except ValueError as exc:
             raise ToolRefusal(str(exc)) from None
         if applied is None:
-            return "This turn has no opening message; nothing to rebuild."
+            return f"This {noun} has no opening message; nothing to rebuild."
         rebuilt = applied.rebuilt
         if (rebuilt.changed or had_hidden) and ctx.live is not None:
             # **The view the turn now runs on**, for a display following the
@@ -659,7 +660,7 @@ class DualRuntime:
     async def _apply_trim(self, ctx: AgentContext, arguments: Mapping[str, Any]) -> str:
         """`_context_compact`: hide a selection from the running turn's view."""
         selection = arguments.get("compact")
-        if compact.opening(ctx.messages) is None:
+        if ctx.recorded and compact.opening(ctx.messages) is None:
             return "This turn has no opening message; nothing to compact."
         if selection is None:
             raise ToolRefusal(compact.NO_SELECTION)
@@ -1709,7 +1710,7 @@ class DualRuntime:
         question at all.
         """
         store = services.store
-        policy = services.policy
+        policy = cast(DualGranularityPolicy, services.policy)
         logger_now = services.logger
         settings = policy.settings
         query = str(condition.get("query") or "")

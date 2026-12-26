@@ -1317,9 +1317,9 @@ class TurnStore:
     def set_context(self, value: Any) -> Any:
         """Replace the live-context value; answers with what was written.
 
-        The caller is the party that decided, and any JSON value is one of the
-        things it may decide — see `write_context` for why this store does not
-        refuse one.
+        The caller is the party that decided, and any JSON value but `null` is
+        one of the things it may decide — see `write_context` for why this
+        store does not refuse one (and why `None` is refused).
         """
         with self._connect() as connection:
             return write_context(connection, value)
@@ -2037,16 +2037,25 @@ def read_context(connection: sqlite3.Connection) -> Any | None:
 
     **Policy-transparent.**  The column holds one JSON value; the kind that
     wrote it owns its shape and its codec, and this module only refuses what
-    does not parse as JSON.  A damaged value is refused rather than read as
-    absent: `None` means "this conversation's context has not been recorded",
-    and the append path would turn a damaged value read as `None` into a
-    one-entry context on the next save, permanently and without a word.
+    does not parse as JSON or is JSON `null`.  A damaged value is refused
+    rather than read as absent: `None` means "this conversation's context has
+    not been recorded", and the append path would turn a damaged value read as
+    `None` into a one-entry context on the next save, permanently and without a
+    word.  A stored `null` is the same damage: it parses, but returning `None`
+    for it would make it indistinguishable from the absent row, so the next
+    save would silently replace the conversation's context with one turn.
     `_structural` is the refusal, and SDD Appendix C is the rule it follows.
     """
     row = connection.execute("SELECT turn_ids FROM context WHERE id = 1").fetchone()
     if row is None:
         return None
-    return _structural(row["turn_ids"], what="context.turn_ids")
+    parsed = _structural(row["turn_ids"], what="context.turn_ids")
+    if parsed is None:
+        raise ValueError(
+            "a stored value did not read as a live context: context.turn_ids "
+            "(None)"
+        )
+    return parsed
 
 
 def write_context(connection: sqlite3.Connection, value: Any) -> Any:
@@ -2057,12 +2066,19 @@ def write_context(connection: sqlite3.Connection, value: Any) -> Any:
     operation is "this is the value now"; the save's *append* is the one
     exception, and it lives in `append_context` where the transaction is.
 
-    **Any JSON value is legitimate.**  A guard protecting a *partial* selection
-    from being mistaken for a deliberate one has nothing to protect against
-    here: the caller has already made the decision, and a store that
+    **Any JSON value but `null` is legitimate.**  A guard protecting a *partial*
+    selection from being mistaken for a deliberate one has nothing to protect
+    against here: the caller has already made the decision, and a store that
     second-guessed it would turn an explicit clear into an error.  The store
-    never reads the value's shape.
+    never reads the value's shape; `null` is refused only because `None` is
+    `read_context`'s "nothing recorded" answer, and a stored `null` would read
+    back as an absent context on the next save.
     """
+    if value is None:
+        raise ValueError(
+            "a live-context value cannot be null: None means no context has "
+            "been recorded (context.turn_ids)"
+        )
     payload = json.dumps(value, ensure_ascii=False)
     connection.execute(
         "INSERT INTO context (id, turn_ids) VALUES (1, ?)"

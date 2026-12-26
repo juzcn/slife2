@@ -20,8 +20,10 @@ tool_schema:
   # least recently used tools, and `func_tool_unload` is the model's own unload.
   #
   # The selected `messages.live_context` kind's tools must stay in `autoload`.
-  # A home switching to `message_granularity` replaces the two dual names
-  # (`_context_rebuild`, `_context_compact`) with `_context_select` and
+  # The shipped list carries both kinds' harness tools, so either
+  # `live_context` policy is selected by editing `policy:` alone; a home that
+  # keeps only `dual_granularity` needs `_context_rebuild` / `_context_compact`,
+  # and one that keeps only `message_granularity` needs `_context_select` /
   # `_context_trim`; `context_usage` is shared.
   tool_load:
     policy: default
@@ -37,6 +39,8 @@ tool_schema:
           - _check_new_input
           - _context_compact
           - _context_rebuild
+          - _context_select
+          - _context_trim
           - context_usage
           - skill_use
           - check_async
@@ -87,24 +91,23 @@ messages:
         rerank_min_score: 0.3
         compact_at: 0.9
       # The message-unit kind: the same keep -> recall -> screen logic with the
-      # message as the selection unit.  Its tools are parameterless
-      # (`_context_select`, `_context_trim`, `context_usage`), so switching to it
-      # also replaces `_context_rebuild` / `_context_compact` in `autoload`
-      # above.  An existing conversation's live state is kind-stamped: restoring
-      # under another kind is refused — switch `context.yaml` back, or start a
-      # fresh conversation.
-      # message_granularity:
-      #   kind: message_granularity
-      #   ceiling: 0.8
-      #   recall_page_limit: 80
-      #   min_similarity: 0.52
-      #   keyword_weight: 1.0
-      #   rerank_min_score: 0.3
-      #   compact_at: 0.9
-      #   preview_chars: 600
-      #   header_chars: 800
-      #   decision_output: 1024
-      #   min_preview_chars: 80
+      # message as the selection unit.  Defined beside dual_granularity so
+      # `live_context.policy` selects either one; both kinds' harness tools are
+      # in `autoload` above.  An existing conversation's live state is
+      # kind-stamped: restoring under another kind is refused — switch
+      # `context.yaml` back, or start a fresh conversation.
+      message_granularity:
+        kind: message_granularity
+        ceiling: 0.8
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+        compact_at: 0.9
+        preview_chars: 600
+        header_chars: 800
+        decision_output: 1024
+        min_preview_chars: 80
       # Same kind, different parameters: select it under `live_context.policy`,
       # or replay it beside dual_granularity to see what the tighter ceiling
       # changes.

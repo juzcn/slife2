@@ -636,6 +636,10 @@ class MessageGranularityRuntime:
         parameterless, so there is no caller-supplied keep-list; the decision
         model reads the in-memory document (paged by whole turns), answers a
         keep-list, and the harness closes legality and trims over budget.
+        **Both keeps page under the decision model's context limit** so all
+        current-context rows and all merged rows are decided, however many
+        pages they take.  Recall has no budget control of its own — every
+        survivor reaches the screen in hit-rank order.
         """
         if selection_in is not None:
             raise _tool_error(
@@ -688,6 +692,7 @@ class MessageGranularityRuntime:
         keep_ids: set[str] = set()
         recall_condition: dict[str, Any] | None = None
         decisions: list[str] = []
+        fixed_in_hand = fixed_rows(rows)
         for page in pages:
             shown = {row.id for row in page.rows}
             answer = await self._ask(
@@ -713,7 +718,7 @@ class MessageGranularityRuntime:
             else:
                 keep_ids.update(known)
         decision = decisions[0] if decisions else ""
-        first_keep = selection.close(rows, keep_ids, fixed=fixed_rows(rows))
+        first_keep = selection.close(rows, keep_ids, fixed=fixed_in_hand)
         base_rows = [row for row in rows if row.id in first_keep]
 
         # ── recall ───────────────────────────────────────────────────────
@@ -732,12 +737,17 @@ class MessageGranularityRuntime:
                 ]
 
         # ── screen ───────────────────────────────────────────────────────
+        # The final keep reads the merged rows in priority order: the messages
+        # the first keep kept first, then the recalled turns in hit-rank order.
         complete = _ordered_rows([*base_rows, *recalled_rows])
+        screen_rows = _priority_rows([*base_rows, *recalled_rows])
         screen = ""
+        screen_pages = 0
         final_candidates: set[str]
         if recalled_rows:
-            final_candidates, screen = await self._screen(
+            final_candidates, screen, screen_pages = await self._screen(
                 services,
+                screen_rows,
                 complete,
                 head,
                 usage_text,
@@ -805,6 +815,7 @@ class MessageGranularityRuntime:
                     "outside": outside,
                     "carried": carried,
                     "pages": len(pages),
+                    "screen_pages": screen_pages,
                     "keep": [row.id for row in rows if row.id in first_keep],
                     "recall": recall_condition,
                     "recall_status": stage.status,
@@ -881,23 +892,30 @@ class MessageGranularityRuntime:
     async def _screen(
         self,
         services: StoreServices,
+        candidates: Sequence[Row],
         complete: Sequence[Row],
         head: Mapping[str, Any] | None,
         usage_text: str,
         budget_line: str,
         decisions: list[str],
-    ) -> tuple[set[str], str]:
-        """The second keep over the complete rows; `(kept ids, status)`."""
+    ) -> tuple[set[str], str, int]:
+        """The second keep over the complete rows; `(kept ids, status, pages)`.
+
+        Pages are packed from *candidates* in priority order — the messages the
+        first keep kept first, then the recalled turns in hit-rank order — and
+        every page is asked, so merged rows over one decision call's context
+        limit still all reach the decision.
+        """
         settings = self.policy.settings
         header = header_text(
             head=head,
-            rows=complete,
+            rows=candidates,
             header_chars=settings.header_chars,
             budget_line=budget_line,
             usage=usage_text,
         )
         pages = pack_pages(
-            complete,
+            candidates,
             header=header,
             page_budget=self._page_budget(services, "screen", header),
             preview_chars=settings.preview_chars,
@@ -912,12 +930,12 @@ class MessageGranularityRuntime:
                 services, "screen", page.document, usage_text, decisions
             )
             if answer is None:
-                return {row.id for row in complete}, "failed"
+                return {row.id for row in complete}, "failed", len(pages)
             parsed, reason = selection.parse_decision(answer, allow_recall=False)
             if parsed is None:
                 services.logger.info("recall_screen_unreadable reason=%s", reason)
                 decisions.append(reason)
-                return {row.id for row in complete}, "unreadable"
+                return {row.id for row in complete}, "unreadable", len(pages)
             unknown = [mid for mid in parsed.keep if mid not in shown]
             if unknown:
                 services.logger.info("recall_screen_unknown ids=%s", unknown)
@@ -927,9 +945,9 @@ class MessageGranularityRuntime:
                     "recall_screen_unreadable reason=the keep-list named no "
                     "message in the document"
                 )
-                return {row.id for row in complete}, "unreadable"
+                return {row.id for row in complete}, "unreadable", len(pages)
             kept.update(known)
-        return kept, status
+        return kept, status, len(pages)
 
     async def _recall_into(
         self,
@@ -937,12 +955,12 @@ class MessageGranularityRuntime:
         condition: dict[str, Any],
         in_hand: Sequence[int],
     ) -> MGRecallStage:
-        """Run one recall condition over the turn log; no per-turn cost cut.
+        """Run one recall condition over the turn log; no budget control.
 
         **A turn is the index unit; its messages become rows.**  The store's
         hybrid retrieval returns turns, the floors gate and rerank them, and
-        every survivor is carried to the screen — the message budget decides
-        after it, not a whole-turn cost here.
+        every survivor is carried to the screen in hit-rank order; the screen
+        pages all of them and the final budget trim decides what stays.
         """
         settings = self.policy.settings
         store = services.store
@@ -1257,6 +1275,18 @@ def _ordered_rows(rows: Sequence[Row]) -> list[Row]:
             return (0, 0, row.index)
 
     return sorted(unique.values(), key=key)
+
+
+def _priority_rows(rows: Sequence[Row]) -> list[Row]:
+    """Rows in the given order, each id once (the first occurrence wins)."""
+    seen: set[str] = set()
+    ordered: list[Row] = []
+    for row in rows:
+        if row.id in seen:
+            continue
+        seen.add(row.id)
+        ordered.append(row)
+    return ordered
 
 
 def _head(messages: list[dict[str, Any]]) -> dict[str, Any] | None:

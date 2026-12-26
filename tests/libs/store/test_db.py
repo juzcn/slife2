@@ -436,6 +436,48 @@ def test_a_damaged_context_value_is_refused_not_read_as_absent(tmp_path) -> None
         store.context()
 
 
+def test_a_null_context_value_is_refused_not_read_as_absent(tmp_path) -> None:
+    """JSON `null` is damage too: `None` is the store's "nothing recorded" sentinel.
+
+    Reading a stored `null` as `None` would make a damaged row look like a
+    fresh conversation — the next save's append hook would receive `None` and
+    replace the context with a one-turn list, silently and permanently.
+    """
+    path = tmp_path / "jack.turn.db"
+    store = TurnStore(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("INSERT INTO context (id, turn_ids) VALUES (1, 'null')")
+    with pytest.raises(ValueError, match="context.turn_ids"):
+        store.context()
+    with pytest.raises(ValueError, match="cannot be null"):
+        store.set_context(None)
+
+
+@pytest.mark.asyncio
+async def test_a_save_over_a_null_context_rolls_back(tmp_path) -> None:
+    """The append hook never sees a stored `null` as an absent context."""
+    from slife2.libs.store.db import LiveAppend
+
+    path = tmp_path / "jack.turn.db"
+    store = TurnStore(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("INSERT INTO context (id, turn_ids) VALUES (1, 'null')")
+    seen: list[object] = []
+
+    def extend(payload, turn_id, messages):
+        seen.append(payload)
+        return [payload, turn_id]
+
+    with pytest.raises(ValueError, match="context.turn_ids"):
+        await store.save_turn(
+            messages=[{"role": "user", "content": "hi"}],
+            embedder=EMBEDDER,
+            live=LiveAppend(extend=extend),
+        )
+    assert seen == [], "the hook never ran on the damaged row"
+    assert store.count() == 0, "the refused save stored no turn"
+
+
 @pytest.mark.asyncio
 async def test_a_missing_live_context_row_is_reported_not_dropped(tmp_path) -> None:
     """**A name with no row is damage, not a shorter conversation.**

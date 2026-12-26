@@ -151,6 +151,59 @@ class Screen(Replies):
     """The recall screen seam."""
 
 
+class RankedEmbedder(StubEmbedder):
+    """A reranker whose score follows a marker word in the recalled turn."""
+
+    rerank_model = "stub-rerank"
+
+    async def rerank(
+        self, query: str, documents: list[str], top_n: int | None = None
+    ) -> list[tuple[int, float]] | None:
+        scored = [
+            (
+                index,
+                1.0
+                if "top" in document
+                else 0.7
+                if "second" in document
+                else 0.1,
+            )
+            for index, document in enumerate(documents)
+        ]
+        return sorted(scored, key=lambda item: item[1], reverse=True)
+
+
+class ScreenKeeper:
+    """A recall screen that keeps every row it is shown and records each page."""
+
+    def __init__(self) -> None:
+        self.asked: list[list[dict[str, Any]]] = []
+
+    async def __call__(
+        self,
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[Any],
+    ) -> str:
+        self.asked.append(messages)
+        document = messages[-1]["content"]
+        ids = [
+            json.loads(line)["id"]
+            for line in document.splitlines()
+            if line.startswith('{"id"')
+        ]
+        return json.dumps({"keep": ids})
+
+
+def _shown_ids(document: str) -> list[str]:
+    return [
+        json.loads(line)["id"]
+        for line in document.splitlines()
+        if line.startswith('{"id"')
+    ]
+
+
 async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list[int]:
     written: list[int] = []
     for question, answer in exchanges:
@@ -474,6 +527,127 @@ async def test_pages_union_their_keeps_across_the_in_hand_turns() -> None:
         f"{ids[1]}.0",
         f"{ids[1]}.1",
     ], "the union of every page's keep"
+
+
+@pytest.mark.asyncio
+async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget() -> None:
+    """Both keeps page all rows under the decision input limit; the trim is the bound."""
+    ask = Replies(
+        json.dumps({"keep": ["1.0", "1.1"], "recall": {}}),
+        json.dumps({"keep": ["2.0", "2.1", "cur.0"], "recall": {}}),
+    )
+    config = _config(
+        window=1200,
+        ceiling=0.1,
+        decision_output=200,
+        preview_chars=400,
+        min_preview_chars=80,
+    )
+    async with Client(
+        build_context(config, embedder=EMBEDDER, ask=ask, screen=Screen())
+    ) as client:
+        ids = await _seed(
+            client, "jack", ("one " * 100, "1 " * 100), ("two " * 100, "2 " * 100)
+        )
+        answer = await client.call_tool(
+            "rebuild",
+            {
+                "agent": "jack",
+                "messages": [
+                    SYSTEM,
+                    _mid(f"{ids[0]}.0", "user", "one " * 100),
+                    _mid(f"{ids[0]}.1", "assistant", "1 " * 100),
+                    _mid(f"{ids[1]}.0", "user", "two " * 100),
+                    _mid(f"{ids[1]}.1", "assistant", "2 " * 100),
+                    {"role": "user", "content": "now"},
+                ],
+                "state": {
+                    "kept": [
+                        f"{ids[0]}.0",
+                        f"{ids[0]}.1",
+                        f"{ids[1]}.0",
+                        f"{ids[1]}.1",
+                    ]
+                },
+                "carried": 1,
+                "prompt_window": 1200,
+            },
+        )
+    assert len(ask.asked) == 2, (
+        "the first page's keep spent the message budget, but paging continues "
+        "under the decision input budget"
+    )
+    assert answer.data["state"]["state"]["kept"] == []
+    assert answer.data["trimmed"] == 4
+
+
+@pytest.mark.asyncio
+async def test_the_screen_pages_keep_first_then_hit_rank_and_pages_all() -> None:
+    """Screen pages: first-keep rows first, then recalled turns by hit rank."""
+    ask = Replies(
+        json.dumps({"keep": ["1.0", "1.1"], "recall": {"query": "trump"}})
+    )
+    screen = ScreenKeeper()
+    config = _config(
+        window=1200,
+        ceiling=0.3,
+        decision_output=200,
+        preview_chars=400,
+        min_preview_chars=80,
+    )
+    async with Client(
+        build_context(
+            config,
+            embedder=RankedEmbedder(),
+            ask=ask,
+            screen=screen,
+        )
+    ) as client:
+        ids = await _seed(
+            client,
+            "jack",
+            ("one " * 100, "1 " * 100),
+            ("second trump " * 50, "second " * 100),
+            ("top trump " * 50, "top " * 100),
+        )
+        answer = await client.call_tool(
+            "rebuild",
+            {
+                "agent": "jack",
+                "messages": [
+                    SYSTEM,
+                    _mid(f"{ids[0]}.0", "user", "one " * 100),
+                    _mid(f"{ids[0]}.1", "assistant", "1 " * 100),
+                    {"role": "user", "content": "now"},
+                ],
+                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "carried": 1,
+                "prompt_window": 1200,
+            },
+        )
+    data = answer.data
+    assert data["recalled_pool"] == 4, (
+        "recall carried both turns' messages; no budget cut before the screen"
+    )
+    assert len(screen.asked) == 3, (
+        "all merged rows are paged under the decision input budget"
+    )
+    first = _shown_ids(screen.asked[0][-1]["content"])
+    assert first[:2] == [f"{ids[0]}.0", f"{ids[0]}.1"]
+    assert "cur.0" in first
+    second = _shown_ids(screen.asked[1][-1]["content"])
+    assert second and all(mid.startswith(f"{ids[2]}.") for mid in second), (
+        "the hit-ranked turn (ids[2], scoring top) is the next page"
+    )
+    third = _shown_ids(screen.asked[2][-1]["content"])
+    assert third and all(mid.startswith(f"{ids[1]}.") for mid in third), (
+        "the lower-ranked hit follows in hit-rank order"
+    )
+    assert data["state"]["state"]["kept"] == [
+        f"{ids[2]}.0",
+        f"{ids[2]}.1",
+    ], "the budget trim kept the newer top-ranked turn"
+    assert data["trimmed"] >= 2
 
 
 @pytest.mark.asyncio

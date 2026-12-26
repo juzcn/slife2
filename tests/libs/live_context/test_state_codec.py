@@ -59,6 +59,12 @@ def test_the_dual_codec_reads_the_legacy_bare_list_as_its_state() -> None:
     assert runtime.decode_state([]).turn_ids == []
 
 
+def test_the_dual_initial_state_normalises_turn_ids() -> None:
+    """The eval lane's starting state follows the same id rule as a stored list."""
+    runtime = dual()
+    assert runtime.initial_state([3, 1, 3], {}).turn_ids == [3, 1]
+
+
 def test_a_dual_payload_stamped_for_another_kind_is_refused_with_the_remedy() -> None:
     runtime = dual()
     with pytest.raises(ValueError, match="message_granularity") as raised:

@@ -5,7 +5,7 @@
 `kinds/` and owns its decision schemas, its parses, its tool names and its
 message view.  This module is the contract the hosts (the agent server, the
 task server, the context plugin and the offline replay) read: a policy's name,
-kind, settings and the pure rules that price, fit, render and compact a
+kind, settings and the pure rules that price, render and compact a
 conversation.  Nothing here imports a kind; shared code imports this module and
 the registry, never a kind package directly.
 
@@ -126,23 +126,6 @@ class MessagesPolicy(Protocol):
 
     def turn_cost(self, messages: Sequence[Mapping[str, Any]]) -> int:
         """What one turn costs the context, in estimated tokens."""
-        ...
-
-    def recall_budget(
-        self, *, prompt_window: int, base_cost: int, ceiling: float
-    ) -> int:
-        """What the recall may spend, once the kept turns are paid for."""
-        ...
-
-    def fit(
-        self,
-        ranked: Sequence[int],
-        costs: Mapping[int, int],
-        budget: int,
-        *,
-        question: bool,
-    ) -> list[int]:
-        """Which of the ranked candidates the budget buys, in time order."""
         ...
 
     def render(

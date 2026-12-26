@@ -502,9 +502,11 @@ def test_the_initial_state_keeps_every_message_of_the_named_turns() -> None:
     assert state.kept == ["2.0", "2.1", "5.0", "5.1", "5.2"]
 
 
-def test_the_policy_fit_keeps_every_candidate_and_the_render_uses_the_shared_builder() -> None:
+def test_the_policy_has_no_recall_budget_and_renders_with_the_shared_builder() -> None:
+    """Recall has no budget control: the screen's paging spends the budget."""
     policy = MESSAGE_GRANULARITY
-    assert policy.fit([3, 1], {3: 999, 1: 1}, 5, question=True) == [3, 1]
+    assert not hasattr(policy, "recall_budget")
+    assert not hasattr(policy, "fit")
     rows = [_turn(1, *_exchange("q", "a"))]
     rendered = policy.render(rows, head={"role": "system", "content": "sys"})
     assert [m["_mid"] for m in rendered[1:]] == ["1.0", "1.1"]

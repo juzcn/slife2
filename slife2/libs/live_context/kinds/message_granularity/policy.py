@@ -41,11 +41,12 @@ from slife2.libs.turn.tokens import estimate_turn_tokens
 class MessageGranularityPolicy:
     """The message-granularity kind: messages are the unit a context selects.
 
-    The rebuild half's arithmetic is the shared contract's — the message budget
-    and the closure are the runtime's (`selection.py`), and the recall funnel
-    no longer drops a turn by whole-turn cost: the screen shows every recalled
-    candidate's messages and the message budget decides after it, so `fit`
-    keeps every ranked candidate.  The compaction half exposes the view rules
+    The rebuild half's arithmetic is the runtime's (`selection.py`): the
+    message budget and the closure decide what stays, and both keeps page every
+    row under the decision model's context limit.  Recall has no budget control
+    of its own — the screen pages the merged messages in priority order (the
+    first keep's messages, then the recalled turns by hit rank) and the final
+    budget trim decides what stays.  The compaction half exposes the view rules
     the shared tool contract reads, without annotating the messages: the agent
     never sees a message id.
     """
@@ -89,28 +90,6 @@ class MessageGranularityPolicy:
 
     def turn_cost(self, messages: Sequence[Mapping[str, Any]]) -> int:
         return estimate_turn_tokens(messages)
-
-    def recall_budget(
-        self, *, prompt_window: int, base_cost: int, ceiling: float
-    ) -> int:
-        return int(prompt_window * ceiling) - base_cost
-
-    def fit(
-        self,
-        ranked: Sequence[int],
-        costs: Mapping[int, int],
-        budget: int,
-        *,
-        question: bool,
-    ) -> list[int]:
-        """Every candidate the recall found: the message budget decides after the screen.
-
-        Unlike the dual kind, a turn is not dropped whole for costing more than
-        the recall's remaining headroom — the screen shows all its messages
-        beside the kept ones, and the message-level budget trims only what the
-        final keep leaves over.
-        """
-        return [int(turn_id) for turn_id in ranked]
 
     def render(
         self,

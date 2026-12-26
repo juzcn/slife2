@@ -22,6 +22,7 @@ keep.
 
 This conversation is running against a limited context window.{% if usage %}  The
 last measured call was {{ usage }}; the document header states the message
-budget.{% endif %}  When the rows do not fit the budget, the harness drops whole
-turns earliest-first; keep what the current work truly needs rather than what
+budget.{% endif %}  The rows are paged under the decision context's budget and
+every page is decided; kept rows over the message budget are dropped whole
+atoms earliest-first.  Keep what the current work truly needs rather than what
 merely shares the project.

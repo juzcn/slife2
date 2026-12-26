@@ -121,9 +121,9 @@ SCREEN_REPLY: dict[str, Any] = {
     "type": "object",
     "description": (
         "The final keep-list for the turn running, over the complete set of "
-        "message rows: the ones kept in hand and the ones recalled from the "
-        "turn log, in time order. Name every message to keep; a message not "
-        "named is left out."
+        "message rows: first the ones kept in hand, then the ones recalled "
+        "from the turn log in hit-rank order. Name every message to keep; a "
+        "message not named is left out."
     ),
     "additionalProperties": False,
     "required": ["keep"],

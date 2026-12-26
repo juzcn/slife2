@@ -1428,8 +1428,11 @@ message count and not content size. **Paging** packs whole turns under the
 decision input budget (`prompt_window − instruction − decision_output −
 header`); each page is one one-shot forced call and the keeps are unioned; the
 header repeats on every page; only the page holding the running turn asks
-`recall`; a single turn over the budget shrinks its previews down to
-`min_preview_chars`, then splits at message boundaries. **Legality closure**:
+`recall`; a single turn over the page budget shrinks its previews down to
+`min_preview_chars`, then splits at message boundaries. **Both keeps page
+every row**: the in-hand messages of the first keep and the merged messages of
+the screen may exceed the decision model's context limit, so each is paged
+under that budget and every page is decided. **Legality closure**:
 a tool exchange (the assistant call and all its results) is kept whole when any
 member is kept; any kept message of a turn keeps that turn's opening message;
 fixed rows are always kept (the system prompt, the running turn's opening and
@@ -1437,10 +1440,13 @@ frontier); a historical closing answer is selectable. **Budget**: `ceiling ×
 prompt_window − base` (system prompt + running tail); the keep-list is a
 preference — over budget, whole atoms (a turn's kept block) are dropped
 earliest-first, deterministically, never a refusal on the automatic path.
-**Rebuild**: the first keep over the in-hand rows → recall (the existing
+**Rebuild**: the first keep over all in-hand rows → recall (the existing
 turn-level hybrid retrieval; a turn is the index unit and its messages become
-rows; every survivor goes on, no whole-turn cost cut) → the screen keep over the
-kept ∪ recalled rows → closure → budget trim → state = the final kept ids.
+rows; every survivor goes on in hit-rank order, with no recall budget control
+of its own) → the screen keep over the kept ∪ recalled rows in priority order
+(first the messages the first keep kept, then the recalled turns in hit-rank
+order), paged under the decision input budget → closure → budget trim →
+state = the final kept ids.
 **Transient trim** (`compact_at`): the document over the visible rows (the
 durable kept messages + the running tail, minus what this turn already hid) →
 keep-list → closure → trim → the dropped ids are the turn's hidden set; the

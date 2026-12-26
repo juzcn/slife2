@@ -76,9 +76,9 @@ SELECT_DECISION_TEXT = (
 SCREEN_DECISION = "_message_screen"
 SCREEN_DECISION_TEXT = (
     "Keep the messages the current work truly needs from the complete message "
-    "rows — the ones kept from the conversation in hand and the ones recalled "
-    "from the turn log, in time order. The answer is the final keep-list: a "
-    "message not named is left out."
+    "rows — first the ones kept from the conversation in hand, then the ones "
+    "recalled from the turn log in hit-rank order. The answer is the final "
+    "keep-list: a message not named is left out."
 )
 
 TRIM_DECISION = "_message_trim"

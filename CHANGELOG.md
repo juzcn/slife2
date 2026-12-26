@@ -17,13 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   per message: id, role, kind, tokens, bounded preview) and answers a keep-list;
   the harness closes legality (a tool exchange whole, a kept message keeps its
   turn's opening, fixed rows always kept) and enforces the message budget
-  (whole atoms trimmed earliest-first, never refused). The agent never sees a
-  message id: its tools are parameterless (`_context_select`, `_context_trim`,
+  (whole atoms trimmed earliest-first, never refused). Both keeps page every
+  row under the decision model's context limit; recall has no budget control
+  of its own, and the screen pages the merged rows in priority order — the
+  first keep's messages first, then the recalled turns by hit rank. The agent
+  never sees a message id: its tools are parameterless (`_context_select`, `_context_trim`,
   `context_usage`). Settings add `preview_chars`, `header_chars`,
-  `decision_output` and `min_preview_chars` to the shared six. A commented
-  definition is in `context.yaml` (switching requires replacing
-  `_context_rebuild` / `_context_compact` in `autoload` with `_context_select` /
-  `_context_trim`).
+  `decision_output` and `min_preview_chars` to the shared six. Both
+  `dual_granularity` and `message_granularity` are defined in the shipped
+  `context.yaml` and selected with `live_context.policy:`; `autoload` carries
+  both kinds' harness tools so switching changes only that one line.
 - `messages.tool_result` gains the `keep_head_tail_dump` kind: an oversized
   tool result keeps its head and tail (the bytes left after the `[DUMP:…]`
   address are split evenly between the two ends, by UTF-8 bytes), omits the

@@ -210,8 +210,8 @@ class Selector(Protocol):
 
 class Screener(Protocol):
     """The recall screen, as a seam: the complete context in — the turns kept
-    in hand and the recalled turns together, in time order — the screen tool's
-    raw argument text out.
+    in hand and the recalled turns together, in the kind's order — the screen
+    tool's raw argument text out.
 
     One call and no parse here, for `DecisionModel`'s reason: `_screen_into`
     reads the reply and treats an unreadable one as a failed screen.
@@ -378,10 +378,11 @@ async def _ask_screen(
     """The recall screen's forced tool call, over the complete context.
 
     **The keep question over the assembled context**: the conversation sent is
-    the turns kept in hand and the recalled turns together, in time order, with
-    their `[TURN:…]` footnotes, plus the current message — as the kind shapes
-    it (`_ask_material`).  The forced tool is the screen's own; its call is
-    consumed inside the rebuild and is never written into a conversation.
+    the turns kept in hand and the recalled turns together, in the kind's
+    order, with their `[TURN:…]` footnotes, plus the current message — as the
+    kind shapes it (`_ask_material`).  The forced tool is the screen's own; its
+    call is consumed inside the rebuild and is never written into a
+    conversation.
     """
     return await _ask_material(
         config,
