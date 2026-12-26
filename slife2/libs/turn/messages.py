@@ -278,9 +278,10 @@ class Message:
     #: assigned when its id arrives, and the view derives the running turn's
     #: from its offset and recomputes the rest.  `to_wire` and `to_record` both
     #: omit it; the model sees the `[MESSAGE:{"id": …}]` annotation the view
-    #: appends — into a person's or tool's content, or into an assistant
-    #: message's thinking — which is the same id in the one place the model
-    #: reads.  Empty for the system prompt, which is not addressable.
+    #: appends — into a tool result's content, or into an assistant message's
+    #: thinking — which is the same id in the one place the model reads.  A
+    #: user message and an assistant answer's content carry none.  Empty for
+    #: the system prompt, which is not addressable.
     mid: str = ""
 
     def to_wire(self) -> dict[str, Any]:

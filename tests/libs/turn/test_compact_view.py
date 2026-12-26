@@ -47,8 +47,8 @@ def call(call_id: str, name: str = "fake__echo") -> Message:
     )
 
 
-def result(call_id: str, text: str = "ok") -> Message:
-    return Message(role="tool", content=text, tool_call_id=call_id)
+def result(call_id: str, text: str = "ok", mid: str = "") -> Message:
+    return Message(role="tool", content=text, tool_call_id=call_id, mid=mid)
 
 
 def test_the_turn_opens_at_the_last_user_message() -> None:
@@ -63,26 +63,30 @@ def test_a_conversation_with_no_user_message_has_no_opening() -> None:
     assert opening([system()]) is None
 
 
-def test_the_view_annotates_the_messages_the_model_did_not_write() -> None:
-    """The id is in the view, like the `[TURN:]` footnote — and only on what the
-    model is reading.
+def test_the_view_annotates_only_what_the_model_reads() -> None:
+    """Tool results and thinking carry the id; no message's own words do.
 
-    **An assistant message never gets one.**  Its content is what the model
-    said, and a marker written there is a sentence it never wrote: the model
-    copies it into the next answer, once per call (the `cur.N` chain a live
-    session showed).  The id itself is still kept on the view's copy, for the
-    exchange rule; the opening is fixed and carries neither text nor id.
+    **A user message never gets one**: every user message opens its turn, and
+    a turn's opening is fixed — the current turn's is the live question, and a
+    historical turn's opening is its turn's anchor (a historical turn is
+    dropped whole by `_context_rebuild`).  **An assistant message's content
+    never gets one**: it is what the model said, and a marker written there is
+    a sentence it never wrote that it copies into the next answer (the `cur.N`
+    chain a live session showed).  Its id is still kept on the view's copy for
+    the exchange rule.
     """
     first = Message(role="user", content="a", mid="7.0")
     second = Message(role="assistant", content="b", mid="7.1")
+    tool = result("c1", "ok", "7.2")
     third = user("c")
 
-    got = view([first, second, third], [])
+    got = view([first, second, tool, third], [])
 
-    assert [m.mid for m in got] == ["7.0", "7.1", "cur.0"]
-    assert got[0].content == 'a [MESSAGE:{"id": "7.0"}]'
+    assert [m.mid for m in got] == ["7.0", "7.1", "7.2", "cur.0"]
+    assert got[0].content == "a", "a turn's opening is fixed and carries no id"
     assert got[1].content == "b", "the model's own words, untouched"
-    assert got[2].content == "c", "the opening is fixed and needs no id"
+    assert got[2].content == 'ok [MESSAGE:{"id": "7.2"}]'
+    assert got[3].content == "c", "the opening is fixed and needs no id"
     assert first.content == "a", "the view is a copy"
 
 
@@ -112,11 +116,16 @@ def test_the_view_drops_hidden_ids_and_keeps_order() -> None:
     got = view([first, second, third], ["7.1"])
 
     assert [m.mid for m in got] == ["7.0", "cur.0"]
-    assert [m.content for m in got] == ['a [MESSAGE:{"id": "7.0"}]', "c"]
+    assert [m.content for m in got] == ["a", "c"]
 
 
-def test_the_system_and_the_opening_are_not_selectable() -> None:
-    """Everything else — historical and current — is the model's to drop."""
+def test_the_system_and_every_turns_opening_are_not_selectable() -> None:
+    """A user message is never a candidate — historical or current.
+
+    Every user message opens its turn; hiding a historical turn's opening would
+    orphan its answer and could put an assistant message first in the request.
+    Tool results and exchange leaders (and thinking messages) are the model's
+    to drop."""
     head = system()
     past = Message(role="user", content="old", mid="7.0")
     now, tool = user("now"), result("c1")
@@ -126,7 +135,7 @@ def test_the_system_and_the_opening_are_not_selectable() -> None:
     assert at is not None
     opening_mid = got[at].mid
 
-    assert selectable(got, opening_mid) == ["7.0", "cur.1"]
+    assert selectable(got, opening_mid) == ["cur.1"]
 
 
 def test_a_half_named_exchange_is_split_and_a_whole_one_is_not() -> None:
@@ -235,7 +244,7 @@ def test_a_due_compaction_answers_the_view_and_its_candidates() -> None:
     assert asked is not None
     got, candidates = asked
     assert [m.mid for m in got] == ["", "7.0", "cur.0", "cur.1"]
-    assert candidates == ["7.0", "cur.1"]
+    assert candidates == ["cur.1"]
 
 
 def test_a_compaction_is_not_due_below_the_fraction_or_while_held() -> None:

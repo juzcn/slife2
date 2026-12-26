@@ -102,8 +102,11 @@ def test_the_policy_owns_the_message_id_scheme() -> None:
     assert schema == compact.live_schema()
     assert schema == DUAL_GRANULARITY.compact_schema()
     view = DUAL_GRANULARITY.compact_view(messages, set())
-    assert DUAL_GRANULARITY.compact_selectable(view) == ["7.0", "cur.1"]
-    assert DUAL_GRANULARITY.compact_unknown(["7.0", "cur.1"], ["7.0", "9.9"]) == ["9.9"]
+    assert DUAL_GRANULARITY.compact_selectable(view) == ["cur.1"]
+    assert DUAL_GRANULARITY.compact_unknown(["cur.1"], ["7.0", "9.9"]) == [
+        "7.0",
+        "9.9",
+    ]
 
 
 def test_the_dual_granularity_policy_compacts_with_the_shipped_view_rules() -> None:

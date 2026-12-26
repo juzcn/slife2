@@ -23,20 +23,27 @@ turn's saved row is unchanged, and the next rebuild starts from the full list.
 **A `_context_rebuild` resets the view**: hiding is per-turn, and a history edit
 starts it over (`loop.hidden` is cleared).
 
-**An annotation never goes into the model's own answer.**  The live id is a
-marginal note on what the model is *reading*: a person's message and a tool's
-result carry it in their content; an assistant message that carries thinking
-carries it in its thinking — the reasoning replayed to the model, not the
-answer it wrote.  An assistant message's content is what the model said, and a
-marker written there is a sentence it never wrote that it copies into the next
-answer (a live session showed the `cur.N` chain growing once per call), so the
-content of an assistant message is never annotated.  An assistant message
-without thinking that asked for tools is still addressable through its exchange:
-its id is the one immediately before the first result's, and the schema states
-that inference.  A tool exchange is dropped by naming both members (see
-:func:`split_exchanges`), and an exchange with a member the view cannot name is
-never dropped — its whole group stays rather than leaving an orphan call or an
-orphan result behind.
+**An annotation never goes into a message the model wrote, nor on a turn's
+opening.**  The live id is a marginal note on what the model is *reading*: a
+tool's result carries it in its content; an assistant message that carries
+thinking carries it in its thinking — the reasoning replayed to the model, not
+the answer it wrote.  An assistant message's content is what the model said,
+and a marker written there is a sentence it never wrote that it copies into
+the next answer (a live session showed the `cur.N` chain growing once per
+call), so the content of an assistant message is never annotated.  An assistant
+message without thinking that asked for tools is still addressable through its
+exchange: its id is the one immediately before the first result's, and the
+schema states that inference.  **Every person's message is its turn's opening
+(or the running turn's), and it is fixed**: hiding a historical turn's opening
+while keeping its later messages would leave an answer with no question, drop
+the turn's only `[TURN:]` footnote, and — for the earliest kept turn — make the
+request start with an assistant message, which the Anthropic wire refuses (its
+first non-system message must be `user`).  A historical turn as a whole is
+dropped by `_context_rebuild`, which is the turn-granularity half; compaction
+only trims what lies between a turn's question and the running turn's opening.
+A tool exchange is dropped by naming both members (see :func:`split_exchanges`),
+and an exchange with a member the view cannot name is never dropped — its whole
+group stays rather than leaving an orphan call or an orphan result behind.
 
 **The selection is the model's; the harness checks it against the view.**  The
 selector is asked which live messages this turn no longer needs, over the same
@@ -195,22 +202,25 @@ def view(
     message (set by `messages_from_turns`), `cur.{index}` for one of the turn
     running, counted from its opening (the opening itself is `cur.0`).  The
     *annotation* — the `[MESSAGE:{"id": …}]` text — goes on what the model is
-    reading: a person's message and a tool's result in their content, and an
-    assistant message's thinking when it has thinking.  An assistant message's
-    content is what the model said and is never annotated — the model copies a
-    marker written into its own words into the next answer; its id is still
-    kept on the view's copy for the exchange rule, and an exchange's assistant
-    message without thinking is named by the schema's one-before inference.
-    **One view for both readers**: the selector is sent this same annotated
-    copy, so the model's own `_context_compact` call and the automatic
-    selector see the same ids and infer the same assistant id.  Nothing is
-    annotated that the view does
-    not offer (`selectable`): the system prompt and the turn's opening message
-    carry no annotation, and an empty-content message gains one like any other
-    — `with_note` writes the note alone — so every member of a tool exchange
-    can be named.  Both the mid and the note are copies and never reach the
-    record; `hidden` holds the same ids, so hiding a message does not renumber
-    the ones around it.
+    reading: a tool's result in its content, and an assistant message's
+    thinking when it has thinking.  An assistant message's content is what the
+    model said and is never annotated — the model copies a marker written into
+    its own words into the next answer; its id is still kept on the view's copy
+    for the exchange rule, and an exchange's assistant message without thinking
+    is named by the schema's one-before inference.  A user message is never
+    annotated either: every user message opens a turn (the running turn's or a
+    historical one), and every turn's opening is fixed — hiding a historical
+    turn's opening would orphan its answer, lose its `[TURN:]` footnote and
+    could make the request start with an assistant message.  **One view for
+    both readers**: the selector is sent this same annotated copy, so the
+    model's own `_context_compact` call and the automatic selector see the same
+    ids and infer the same assistant id.  Nothing is annotated that the view
+    does not offer (`selectable`): the system prompt, the turn's opening, and a
+    plain assistant answer carry no annotation, and an empty-content tool
+    result gains one like any other — `with_note` writes the note alone — so
+    every member of a tool exchange can be named.  Both the mid and the note
+    are copies and never reach the record; `hidden` holds the same ids, so
+    hiding a message does not renumber the ones around it.
     """
     at = opening(messages)
     hidden_ids = set(hidden)
@@ -228,7 +238,7 @@ def view(
             out.append(message)
             continue
         note = annotation(mid)
-        if index != at and message.role in ("user", "tool"):
+        if index != at and message.role == "tool":
             out.append(
                 replace(message, content=with_note(message.content, note), mid=mid)
             )
@@ -245,17 +255,20 @@ def view(
 def selectable(view: Sequence[Message], opening_mid: str) -> list[str]:
     """The view's ids a selector may drop: the nameable messages but the opening.
 
-    **A message is a candidate only when it can be named.**  The person's
-    messages and tool results carry an annotation (`view`), and so does an
-    assistant message that carries thinking; an assistant message that asked
-    for tools is nameable as its exchange's leader whether or not it has
-    thinking (the schema's one-before inference).  A plain assistant answer —
-    neither thinking nor tool calls — is the model's own words with nothing to
-    annotate it and no exchange to reach it, so it is not offered.  The opening
-    message is fixed — hiding it would leave the model answering nothing — and
-    the system prompt is the conversation's instructions rather than its
-    history.  A historical message hidden here is a view edit for this turn
-    only; the conversation's durable shape is `_context_rebuild`'s.
+    **A message is a candidate only when it can be named.**  Tool results
+    carry an annotation (`view`), and so does an assistant message that carries
+    thinking; an assistant message that asked for tools is nameable as its
+    exchange's leader whether or not it has thinking (the schema's one-before
+    inference).  A plain assistant answer — neither thinking nor tool calls —
+    is the model's own words with nothing to annotate it and no exchange to
+    reach it, so it is not offered.  **A user message is never offered**: every
+    user message opens its turn, and a turn's opening is fixed — hiding a
+    historical turn's opening would leave its answer without its question, drop
+    the turn's `[TURN:]` footnote, and could put an assistant message first,
+    which the Anthropic wire refuses.  A historical turn as a whole is dropped
+    by `_context_rebuild` (the turn-granularity half).  A historical message
+    hidden here is a view edit for this turn only; the conversation's durable
+    shape is `_context_rebuild`'s.
     """
     return [
         message.mid
@@ -263,7 +276,7 @@ def selectable(view: Sequence[Message], opening_mid: str) -> list[str]:
         if message.mid
         and message.mid != opening_mid
         and (
-            message.role in ("user", "tool")
+            message.role == "tool"
             or (
                 message.role == "assistant"
                 and (message.tool_calls or _has_thinking(message))
@@ -439,17 +452,19 @@ def live_schema() -> dict[str, Any]:
                 "description": (
                     "The live message ids to drop: the ids the "
                     '`[MESSAGE:{"id": …}]` annotations show, historical or current. '
-                    "Name only ids this view offers: the annotated ones — the "
-                    "person's messages and tool results, and an assistant "
-                    "message's thinking when it carries thinking — and, for a "
-                    "tool exchange, the assistant message of the exchange: its "
-                    "id is annotated in its thinking when it has thinking, and "
-                    "otherwise it is the one immediately before the first "
-                    "result's in the same numbering (`cur.N` for the running "
-                    "turn, `<turn_id>.N` for an earlier one), the only id to "
-                    "write without an annotation. The system prompt and the "
-                    "turn's opening message are fixed and carry no id; any "
-                    "other id the view does not offer is refused. A JSON array "
+                    "Name only ids this view offers: the annotated ones — tool "
+                    "results, and an assistant message's thinking when it "
+                    "carries thinking — and, for a tool exchange, the "
+                    "assistant message of the exchange: its id is annotated in "
+                    "its thinking when it has thinking, and otherwise it is "
+                    "the one immediately before the first result's in the same "
+                    "numbering (`cur.N` for the running turn, `<turn_id>.N` "
+                    "for an earlier one), the only id to write without an "
+                    "annotation. The system prompt and every turn's opening "
+                    "message (the person's message that starts the turn) are "
+                    "fixed and carry no id; a historical turn as a whole is "
+                    "dropped by `_context_rebuild`, not here; any other id the "
+                    "view does not offer is refused. A JSON array "
                     "of strings, never a string containing one; `[]` drops "
                     "nothing, and an empty object is not a decision. "
                     "Drop only what is completely irrelevant — a search or report "

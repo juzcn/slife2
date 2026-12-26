@@ -1209,10 +1209,10 @@ class TurnRuntime:
                     "the selection named "
                     + ", ".join(repr(mid) for mid in unknown)
                     + ", which this turn's view does not offer — the system "
-                    "prompt and the opening message are fixed, and every other "
-                    "id is one its [MESSAGE:…] annotation shows (in a message "
-                    "or its thinking), or the assistant message of a tool "
-                    "exchange that carries none"
+                    "prompt and every turn's opening message are fixed, and "
+                    "every other id is one its [MESSAGE:…] annotation shows "
+                    "(in a tool result or a thinking), or the assistant "
+                    "message of a tool exchange that carries none"
                 ),
             )
         # **The policy hides its selection; the harness owns the view.**  A

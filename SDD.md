@@ -1303,18 +1303,27 @@ Rules:
   kind's spelling. The policy owns the scheme — `turn_message_id`, `live_id`,
   `compact_schema`, `compact_selectable`, `compact_unknown` — so the view, the
   events, a rebuilt row and the tool's schema name a message identically. The
-  view writes the id as `[MESSAGE:{"id": …}]` on what the model is reading: the
-  person's message and the tool result in their content, and an assistant
-  message's thinking when it carries thinking. An assistant message's content is
-  never annotated — a marker there is a sentence the model never wrote and it
-  copies it into the next answer (a live session showed the `cur.N` chain
-  growing once per call). The annotation is never stored; a turn's ids enter the
+  view writes the id as `[MESSAGE:{"id": …}]` on what the model is reading: a
+  tool result in its content, and an assistant message's thinking when it
+  carries thinking. An assistant message's content is never annotated — a
+  marker there is a sentence the model never wrote and it copies it into the
+  next answer (a live session showed the `cur.N` chain growing once per call).
+  **A user message is never annotated either**: every user message opens its
+  turn (the running turn's or a historical one), and every turn's opening is
+  fixed. Hiding a historical turn's opening would leave its answer without its
+  question, remove the turn's only `[TURN:]` footnote, and — for the earliest
+  kept turn — make the request start with an assistant message, which the
+  Anthropic wire refuses (its first non-system message must be `user`). A
+  historical turn as a whole is dropped by `_context_rebuild`, the
+  turn-granularity half; compaction trims only what lies inside a turn. The
+  annotation is never stored; a turn's ids enter the
   live list when its id arrives, with the same spelling a rebuild derives from
-  the row. **A message is a drop candidate only when it can be named**: the
-  annotated messages and, for a tool exchange, its assistant message even
-  without an annotation (its id is the one immediately before the first
-  result's, which the schema states). A plain assistant answer is not offered. A
-  compaction's ids are the ones `_context_compact` accepts.
+  the row. **A message is a drop candidate only when it can be named**: tool
+  results, thinking messages, and — for a tool exchange — its assistant message
+  even without an annotation (its id is the one immediately before the first
+  result's, which the schema states). A plain assistant answer is not offered,
+  and a user message is never offered. A compaction's ids are the ones
+  `_context_compact` accepts.
 - **The turn running carries a prompt, not a footnote.** `[TURN-PROMPT:{…}]`
   is added before the turn and removed before it is saved (`without_lead`), so
   it never reaches the row or the index. Its payload is a mapping — today `now`

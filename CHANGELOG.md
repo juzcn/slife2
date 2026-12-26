@@ -79,7 +79,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   repaired placeholder with no live id) is held whole instead of leaving an
   orphan call or result behind. The selector reads the same annotated view
   the model does (one annotation rule for both), inferring a thinking-less
-  exchange leader's id the same way.
+  exchange leader's id the same way. A historical turn's opening user message
+  is fixed, not annotated and not a drop candidate: every user message opens a
+  turn, and hiding a historical opening would leave its answer without its
+  question, lose the turn's `[TURN:]` footnote and could make the request start
+  with an assistant message (which the Anthropic wire refuses). A historical
+  turn is dropped whole by `_context_rebuild`; compaction trims between the
+  question and the running turn's opening.
 
 ### Removed
 

@@ -2821,8 +2821,10 @@ class AgentCore:
 
         **The record is untouched, and the view is the whole list.**  A
         historical turn's messages are hidden the same transient way a spent
-        tool result is; the candidates are the person's messages and the tool
-        results, which are the ones carrying an id.  Hidden messages stay in
+        tool result is; the candidates are the tool results, thinking messages
+        and tool-exchange leaders, which are the ones that can be named (a
+        turn's opening user message is fixed; a historical turn as a whole is
+        `_context_rebuild`'s).  Hidden messages stay in
         `loop.messages`, the turn's saved row and the store's live-context list;
         only the list the model is sent shrinks (`slife2.libs.turn.compact`).
         The next turn starts from the full conversation; `_context_rebuild` is
