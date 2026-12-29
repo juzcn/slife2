@@ -3303,3 +3303,295 @@ async def test_a_cancelled_copy_finishes_the_take_back_after_the_worker_stops(
             break
         await asyncio.sleep(0.01)
     assert not target.exists(), "the worker finished the take-back"
+
+
+# --- text a provider may hand as lone surrogates ------------------------------
+#
+# A provider's JSON can carry a lone surrogate in a tool argument, and every
+# boundary here — SQLite, the filesystem, the embedder, FastMCP's JSON answer —
+# refuses UTF-8 it cannot encode.  The repair belongs at the boundary: every
+# model string is made storable once, before it is answered, stored or asked,
+# so an answer is the same text as the row and no committed write ends in a
+# serialisation error.
+
+
+def _fixed(value: str) -> str:
+    return value.replace("\ud800", "\ufffd")
+
+
+@pytest.mark.asyncio
+async def test_a_lone_surrogate_in_a_written_field_is_repaired_in_answer_and_row() -> (
+    None
+):
+    """A write's answer and its row carry the same repaired text.
+
+    A lone surrogate in a title, tag, summary or period reached the stored row
+    only through `_store`, while the row the tool answered with still carried
+    the raw surrogate — so FastMCP failed to serialise the answer after the
+    write committed, and a read answered different text from the write.
+    """
+    bad = "bad\ud800text"
+    fixed = _fixed(bad)
+
+    async with Client(cabinet()) as client:
+        note = await payload(
+            client, "note_write", subject="surrogate", content="body", tags=bad
+        )
+        note_read = await payload(client, "note_read", subject="surrogate")
+        report = await payload(
+            client,
+            "report_write",
+            title="report",
+            content="body",
+            tags=bad,
+            period_start=bad,
+        )
+        report_read = await payload(client, "report_read", title="report")
+        diary = await payload(
+            client, "diary_write", content="body", date="2026-01-01", tags=bad
+        )
+        summarised = await payload(
+            client,
+            "cabinet_summarize",
+            kind=NOTE,
+            key="surrogate",
+            summary=bad,
+            tags=bad,
+        )
+        annotated = await payload(client, "note_read", subject="surrogate")
+
+    assert note["tags"] == note_read["tags"] == fixed
+    assert report["tags"] == report_read["tags"] == fixed
+    assert report["period_start"] == report_read["period_start"] == fixed
+    assert diary["tags"] == fixed
+    assert summarised["summary"] == annotated["summary"] == fixed
+    assert summarised["tags"] == annotated["tags"] == fixed
+
+
+@pytest.mark.asyncio
+async def test_a_lone_surrogate_in_a_key_is_echoed_repaired_by_remove_and_dump() -> (
+    None
+):
+    """Keys come back as the row holds them, never as the raw argument.
+
+    A repaired key is stored under U+FFFD; echoing the caller's surrogate back
+    in `note_remove`'s answer or `dump_save`'s `kept` made the answer fail to
+    serialise — after the note was already deleted or the dump written.
+    """
+    bad = "bad\ud800call"
+    fixed = _fixed(bad)
+
+    async with Client(cabinet()) as client:
+        wrote = await payload(client, "note_write", subject=bad, content="body")
+        removed = await payload(client, "note_remove", subject=bad)
+        dumped = await payload(client, "dump_save", call=bad, output="out")
+        image = await payload(
+            client, "image_save", url="data:image/png" + bad + ";base64,AAAA"
+        )
+        sourced = await payload(client, "image_source", key=image["key"])
+        url_image = await payload(
+            client, "image_save", url="https://example.test/" + bad
+        )
+
+    assert wrote["key"] == fixed
+    assert removed == {"kind": NOTE, "key": fixed, "removed": True}
+    assert dumped["kept"] == fixed
+    assert image["mime"] == _fixed("image/png" + bad)
+    assert sourced["key"] == image["key"]
+    assert url_image["source"] == "https://example.test/" + fixed
+
+
+@pytest.mark.asyncio
+async def test_image_save_reads_an_uppercase_scheme_as_the_same_url() -> None:
+    """The URL grammar is case-insensitive for schemes; the tool reads it so."""
+    async with Client(cabinet()) as client:
+        url = await payload(client, "image_save", url="HTTPS://example.test/shot.png")
+        data = await payload(client, "image_save", url="DATA:image/png;BASE64,AAAA")
+
+    assert url["source"] == "HTTPS://example.test/shot.png"
+    assert url["key"].startswith("pictures/url-")
+    assert data["mime"] == "image/png"
+
+
+@pytest.mark.asyncio
+async def test_a_lone_surrogate_in_a_file_save_field_is_repaired() -> None:
+    """Saved-file fields, categories and failed sources are all made storable.
+
+    A category with a lone surrogate crashed the SQLite binding in
+    `file_list`; a failed source's raw entry or error text broke the answer's
+    serialisation; and the saved row's title, tags and summary came back raw.
+    """
+    bad = "bad\ud800text"
+    fixed = _fixed(bad)
+    source = data_dir() / "fixable.txt"
+    source.write_bytes(b"x")
+
+    async with Client(cabinet()) as client:
+        saved = await payload(
+            client,
+            "file_save",
+            paths=[str(source)],
+            title=bad,
+            tags=bad,
+            summary=bad,
+            category="docs" + bad,
+        )
+        listed = await payload(client, "file_list", category="docs" + bad)
+        missing = await payload(client, "file_save", paths=[bad])
+
+    row = saved["saved"][0]
+    assert row["key"] == f"docs{fixed}/fixable.txt"
+    assert (row["title"], row["tags"], row["summary"]) == (fixed, fixed, fixed)
+    assert keys(listed["entries"]) == [row["key"]]
+    assert missing["saved"] == []
+    assert missing["failed"][0]["source"] == fixed
+    assert "\ud800" not in missing["failed"][0]["error"]
+
+
+class Utf8Embedder(StubEmbedder):
+    """An embedder whose hop, like the real one, refuses unrepaired surrogates."""
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        for text in texts:
+            text.encode("utf-8")
+        return await super().embed(texts)
+
+
+@pytest.mark.asyncio
+async def test_a_lone_surrogate_in_a_search_input_is_repaired_before_the_embedder() -> (
+    None
+):
+    """A sentence and a keywords-only query reach the UTF-8 embedder repaired.
+
+    The keyword expression already applied `storable`; the meaning leg did not,
+    so the same provider argument failed with `UnicodeEncodeError` out of the
+    embedding request.
+    """
+    embedder = Utf8Embedder()
+
+    async with Client(build_server(load(), embedder=embedder)) as client:
+        await payload(
+            client, "note_write", subject="one", content=f"a note about {WORD}"
+        )
+        by_sentence = await payload(
+            client, "cabinet_search", sentences=["bad\ud800term"]
+        )
+        by_words = await payload(client, "cabinet_search", keywords=["bad\ud800word"])
+
+    asked = [text for call in embedder.calls for text in call]
+    assert "bad\ufffdterm" in asked
+    assert "bad\ufffdword" in asked
+    assert by_sentence["browsed"] is False
+    assert by_words["browsed"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_bound_the_grammar_does_not_know_is_the_tools_refusal() -> None:
+    """A listing's bad time bound is a `ToolError`, not FastMCP's wrapper.
+
+    `InvalidTimeBound` escaped `off_loop` on the listing tools and reached the
+    model behind `Error calling tool '<name>': …` with a traceback in the log,
+    while `cabinet_search` answered its own sentence.
+    """
+    async with Client(cabinet()) as client:
+        for tool, arguments in (
+            ("note_list", {"since": "whenever"}),
+            ("diary_list", {"until": "whenever"}),
+            ("file_list", {"since": "whenever"}),
+            ("report_list", {"until": "whenever"}),
+            ("cabinet_search", {"since": "whenever"}),
+        ):
+            with pytest.raises(ToolError) as caught:
+                await ask(client, tool, **arguments)
+            said = str(caught.value)
+            assert said.startswith(("invalid since bound", "invalid until bound")), said
+            assert "Error calling tool" not in said
+
+
+@pytest.mark.asyncio
+async def test_a_keyword_search_without_a_vector_index_never_asks_the_embedder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cabinet with no meaning leg answers its words without an embedder.
+
+    The keyword expression is already enough when no vector table exists; a
+    sentences-only search still raises, and a keyword-only search answers with
+    `meaning: not_indexed`.  A browse on a server whose cabinet is already
+    synced does not resolve the embedder either.
+    """
+    store = store_of(index_path("jack"))
+    embedder = StubEmbedder()
+    await store.sync(embedder)
+    await store.write(NOTE, "one", text="some text", embedder=embedder)
+    with store._connect() as connection:
+        connection.execute("DROP TABLE cabinet_vec")
+        connection.execute("DELETE FROM index_meta WHERE key = 'vector_identity'")
+
+    class NoEmbedder(StubEmbedder):
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            raise AssertionError(
+                "the embedder was asked for a meaning leg that is gone"
+            )
+
+    answer = await store.search(keywords=["some"], embedder=NoEmbedder())
+    assert [row["key"] for row in answer["results"]] == ["one"]
+    assert answer["meaning"] == "not_indexed"
+
+    async def unreachable(connection: object) -> Any:
+        raise AssertionError("browse asked for an embedder")
+
+    server = build_server(load(), embedder=StubEmbedder())
+    async with Client(server) as client:
+        await ask(client, "note_write", agent="jill", subject="fresh", content="body")
+        monkeypatch.setattr(
+            "slife2.clients.embedder.EmbedderConnection.get", unreachable
+        )
+        browsed = await payload(client, "cabinet_search", agent="jill")
+
+    assert keys(browsed["results"]) == ["fresh"]
+    assert browsed["browsed"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_char_window_returns_the_whole_remainder_when_it_fits() -> None:
+    """A window that holds the rest of the text omits `next`, so it must win.
+
+    Only the full remainder can omit the `next` field; when it fits by a few
+    bytes, every shorter count carries `next` and does not — the binary search
+    read that non-monotonic size as "shorter fits", stopped early and answered
+    a spurious partial window with a `next` for text that fit whole.
+    """
+    body = "x" * 1970  # exactly fills the 2048-byte window with this path
+    await save_dump("call_exact", body)
+    tight = with_tool_result(load(), bytes=2_048)
+
+    async with Client(build_server(tight, embedder=StubEmbedder())) as client:
+        answer = await ask(client, "dump_read", call="call_exact", mode="char")
+
+    assert text_size(answer) <= 2_048
+    page = json.loads(answer)
+    assert page["text"] == body
+    assert page["chars"] == len(body)
+    assert "next" not in page
+
+
+@pytest.mark.asyncio
+async def test_a_dot_category_lists_no_file_rather_than_every_file() -> None:
+    """`.` and `..` are stripped to nothing by the folder normalisation.
+
+    Read as an empty category they meant "no filter", so `file_list(category=".")`
+    answered with every saved file instead of the folder nobody has — and the
+    save side already refuses a category that is not one folder name.
+    """
+    source = data_dir() / "dotted.txt"
+    source.write_bytes(b"x")
+
+    async with Client(cabinet()) as client:
+        await ask(client, "file_save", paths=[str(source)])
+        everything = await payload(client, "file_list")
+        dotted = await payload(client, "file_list", category=".")
+        parent = await payload(client, "file_list", category="..")
+        spaced = await payload(client, "file_list", category=" . ")
+
+    assert everything["total"] == 1
+    assert dotted["total"] == parent["total"] == spaced["total"] == 0

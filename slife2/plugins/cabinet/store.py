@@ -1192,6 +1192,21 @@ class CabinetStore:
         # `UnicodeEncodeError` out of the SELECT, and the mirror stem's UTF-8
         # encode raised the same way.
         key = storable(key)
+        # **Every text column the caller owns is normalised the same way.**  A
+        # lone surrogate in a title, tag, summary, source or period reached the
+        # stored row only through `storable` in `_store`, while the row handed
+        # back still carried the raw surrogate — so the write committed and the
+        # answer then failed to serialise, and a read answered different text
+        # from the write.  The row is normalised once here, before anything is
+        # written or returned.
+        title = storable(title)
+        tags = storable(tags)
+        source = storable(source)
+        file_path = storable(file_path)
+        mime = storable(mime)
+        summary = storable(summary)
+        period_start = storable(period_start)
+        period_end = storable(period_end)
         spec = SPECS.get(kind)
         if spec is None:
             raise ValueError(_KIND_HINT)
@@ -1438,6 +1453,11 @@ class CabinetStore:
         if not spec.searchable:
             raise ValueError(CORPUS_KIND_HINT)
         key = storable(key)
+        # The annotation's two fields are model text like any other; normalise
+        # them before they reach the row and the answer, or the write would
+        # commit and its answer fail to serialise a lone surrogate.
+        summary = storable(summary)
+        tags = storable(tags)
         with self._connect() as connection:
             # **The read is inside the write lock, and the write uses what it
             # read.**  The row and its file were read on one connection and the
@@ -1586,6 +1606,9 @@ class CabinetStore:
             raise ValueError(_KIND_HINT)
         clauses, values = time_window(since, until, axis=spec.time, day=spec.day)
         if category:
+            # A category is model text bound into the query like any other; a
+            # lone surrogate there reached SQLite as a UTF-8 binding failure.
+            category = storable(category)
             # **Escaped, or the filter is not the query it says it is.**  A
             # category is a folder name and `LIKE` reads two of the characters a
             # folder name may hold as wildcards: `my_notes` would match
@@ -1640,7 +1663,7 @@ class CabinetStore:
         since: str | None = None,
         until: str | None = None,
         limit: int = 20,
-        embedder: Embedder,
+        embedder: Embedder | None = None,
     ) -> dict[str, Any]:
         """Corpus documents matching the *words* and the *sentences*, best first.
 
@@ -1755,7 +1778,7 @@ class CabinetStore:
         # while a keywords-only search still answers and says
         # `meaning: not_indexed`.
         requested_meaning = any(sentence.strip() for sentence in sentences)
-        meaning_state = self._meaning_state()
+        meaning_state = self.meaning_state()
         if requested_meaning and meaning_state != "ok":
             raise RuntimeError(
                 f"{self.path}: the semantic index is not built, so a "
@@ -1774,7 +1797,19 @@ class CabinetStore:
 
         # **The shortlist, its numbers and its order are `fuse_shortlist`'s**,
         # so this page is put together by the same rule the catalogue's is.
-        queries, lists = await self._semantic_lists(sentences, embedder, over)
+        # **A meaning leg that was never built is not asked**: a keywords-only
+        # search on a cabinet with no vector index is answered by the keyword
+        # leg and must not depend on an embedder being reachable; one empty
+        # question list lets the fusion still read the keyword hits.
+        if meaning_state == "ok":
+            if embedder is None:
+                raise RuntimeError(
+                    f"{self.path}: the semantic index is built, and the search "
+                    f"was given no embedder to ask it with"
+                )
+            queries, lists = await self._semantic_lists(sentences, embedder, over)
+        else:
+            queries, lists = [], ([[]] if keyword_hits is not None else [])
         ordered, meaning, worded = fuse_shortlist(
             lists, keyword_hits, queries, self._meaning_of
         )
@@ -1801,7 +1836,7 @@ class CabinetStore:
             "meaning": meaning_state,
         }
 
-    def _meaning_state(self) -> str:
+    def meaning_state(self) -> str:
         """Whether the semantic leg can be asked: `ok` or `not_indexed`.
 
         A recorded index whose table is gone is damage and raises, the same
@@ -1852,8 +1887,12 @@ class CabinetStore:
         its own ranked list, so a vector that never arrived is a question with no
         answer — and an unchecked short answer reached it as a `zip` of two lists
         of different lengths, which names the symptom rather than the fact.
+
+        The text handed to the embedder goes through `storable`, like stored
+        text and the keyword expression: a provider's JSON can hand a lone
+        surrogate, and it must not reach the UTF-8 request that carries it.
         """
-        phrases = [sentence for sentence in sentences if sentence.strip()]
+        phrases = [storable(sentence) for sentence in sentences if sentence.strip()]
         if not phrases:
             return [], []
         queries = await checked_vectors(

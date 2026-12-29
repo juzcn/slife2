@@ -111,6 +111,7 @@ from slife2.clients.embedder import EmbedderConnection
 from slife2.helpers import timeouts as _T
 from slife2.helpers.fs import WINDOWS_RESERVED_NAMES
 from slife2.helpers.threads import off_loop
+from slife2.helpers.timeutil import InvalidTimeBound
 from slife2.libs.host.config import (
     CABINET_SERVER_NAME,
     Config,
@@ -121,7 +122,7 @@ from slife2.libs.host.paths import local_path
 from slife2.libs.plugin.audience import FOR_THE_MODEL
 from slife2.libs.plugin.protocol import conversation_reader, house_server, serve_plugin
 from slife2.libs.store.answer import search_answer
-from slife2.libs.store.index import MAX_PAGE, Embedder, page_limit
+from slife2.libs.store.index import MAX_PAGE, Embedder, page_limit, storable
 from slife2.libs.turn.tools import as_tool_text
 from slife2.plugins.cabinet.store import (
     CORPUS_KIND_HINT,
@@ -507,6 +508,11 @@ async def _save_entry(
     vector (`Spec.vectorized`), so the write neither asks a model anything nor
     opens an embedding connection.
     """
+    entry = storable(entry)
+    title = storable(title)
+    tags = storable(tags)
+    summary = storable(summary)
+    category = storable(category)
     scheme = urllib.parse.urlsplit(entry).scheme.casefold()
     from_url = scheme in ("http", "https")
     if not from_url and scheme and "://" in entry:
@@ -526,6 +532,11 @@ async def _save_entry(
             raise ToolError(f"no such file: {source}")
         name = source.name
         mime = mimetypes.guess_type(name)[0] or ""
+    # A local filename decoded with surrogateescape on POSIX can carry a lone
+    # surrogate; repair it before it becomes the cabinet's own file and row, or
+    # the copied filename and the repaired key would name two different files.
+    name = storable(name)
+    mime = storable(mime)
     chosen = category.strip() or category_for(name)
     # Windows strips trailing dots and spaces from a path component, so
     # `notes.` is the notes directory; normalize to the component that
@@ -773,15 +784,18 @@ def build_server(
     ) -> dict[str, Any]:
         """One page of one kind, as the store built it."""
         opened = await cabinet(ctx)
-        return await off_loop(
-            opened.listing,
-            kind,
-            since=since or None,
-            until=until or None,
-            limit=limit,
-            offset=offset,
-            **filters,
-        )
+        try:
+            return await off_loop(
+                opened.listing,
+                kind,
+                since=storable(since) or None,
+                until=storable(until) or None,
+                limit=limit,
+                offset=offset,
+                **filters,
+            )
+        except InvalidTimeBound as exc:
+            raise ToolError(str(exc)) from None
 
     async def missing_row(
         ctx: Context, kind: str, key: str, said: str
@@ -807,6 +821,7 @@ def build_server(
         still there, and the readers stream it like any other text file.
         """
         opened = await cabinet(ctx)
+        call = storable(call)
         row = await missing_row(
             ctx, DUMP, call, f"there is no saved output for the call {call!r}."
         )
@@ -850,6 +865,7 @@ def build_server(
         stay inside the cabinet, and the bytes must still be on disk.
         """
         opened = await cabinet(ctx)
+        path = storable(path)
         await missing_row(ctx, FILE, path, f"there is no saved file at {path!r}.")
         try:
             target = resolve(opened.root, path)
@@ -859,11 +875,13 @@ def build_server(
             raise ToolError(f"{path!r} is recorded but is not on disk any more.")
         return target
 
-    async def remove_of(ctx: Context, kind: str, key: str, said: str) -> None:
+    async def remove_of(ctx: Context, kind: str, key: str, said: str) -> dict[str, Any]:
         """Delete one row of one kind, or raise this tool's miss."""
         opened = await cabinet(ctx)
-        if await opened.remove(kind, key) is None:
+        row = await opened.remove(kind, key)
+        if row is None:
             raise ToolError(said)
+        return row
 
     # ── Notes ────────────────────────────────────────────────────────────
 
@@ -888,6 +906,7 @@ def build_server(
             `summary` and `path`.
         """
         opened = await cabinet(ctx)
+        subject = storable(subject)
         row = await opened.write(
             NOTE,
             subject,
@@ -923,6 +942,7 @@ def build_server(
             `summary` and `path`.
         """
         opened = await cabinet(ctx)
+        subject = storable(subject)
         row = await opened.write(
             NOTE,
             subject,
@@ -946,9 +966,16 @@ def build_server(
         Returns:
             `kind`, `key` and `removed` (`true`).
         """
-        await remove_of(ctx, NOTE, subject, f"there is no note about {subject!r}.")
+        subject = storable(subject)
+        removed = await remove_of(
+            ctx, NOTE, subject, f"there is no note about {subject!r}."
+        )
         logger.info("note_remove subject=%s", subject)
-        return {"kind": NOTE, "key": subject, "removed": True}
+        return {
+            "kind": NOTE,
+            "key": str(removed.get("key") or subject),
+            "removed": True,
+        }
 
     @mcp.tool(name="note_read", meta=FOR_THE_MODEL)
     async def note_read(ctx: Context, subject: str) -> dict[str, Any]:
@@ -961,6 +988,7 @@ def build_server(
             `kind`, `key`, `title`, `time`, `tags`, `summary`, `path` and
             `text`.
         """
+        subject = storable(subject)
         row = await missing_row(
             ctx, NOTE, subject, f"there is no note about {subject!r}."
         )
@@ -1174,7 +1202,11 @@ def build_server(
             stored under that name is kept beside this one.
         """
         opened = await cabinet(ctx)
-        entries = [path.strip() for path in paths if path.strip()]
+        entries = []
+        for path in paths:
+            repaired = storable(path).strip()
+            if repaired:
+                entries.append(repaired)
         if not entries:
             raise ToolError("name at least one local path or http(s) URL.")
         saved: list[dict[str, Any]] = []
@@ -1196,11 +1228,14 @@ def build_server(
                 # must not hide the files already stored — a retry that did
                 # not know them would store them again under `-1` names.
                 logger.info("file_save refused %r: %s", entry, exc)
-                failed.append({"source": entry, "error": str(exc)})
+                failed.append({"source": entry, "error": storable(str(exc))})
             except Exception as exc:  # noqa: BLE001 - one source's failure is the answer's other half
                 logger.warning("file_save failed for %r: %s", entry, exc, exc_info=exc)
                 failed.append(
-                    {"source": entry, "error": f"{type(exc).__name__}: {exc}"}
+                    {
+                        "source": entry,
+                        "error": storable(f"{type(exc).__name__}: {exc}"),
+                    }
                 )
             else:
                 saved.append(facts(written))
@@ -1219,9 +1254,12 @@ def build_server(
         Returns:
             `kind`, `key` and `removed` (`true`).
         """
-        await remove_of(ctx, FILE, path, f"there is no saved file at {path!r}.")
+        path = storable(path)
+        removed = await remove_of(
+            ctx, FILE, path, f"there is no saved file at {path!r}."
+        )
         logger.info("file_remove path=%s", path)
-        return {"kind": FILE, "key": path, "removed": True}
+        return {"kind": FILE, "key": str(removed.get("key") or path), "removed": True}
 
     @mcp.tool(name="file_read", meta=FOR_THE_MODEL)
     async def file_read(
@@ -1336,6 +1374,14 @@ def build_server(
             `entries` (each row's fields, with `excerpt`), `total`, `limit` and
             `offset`.
         """
+        # The same normalisation the save applies: a filesystem strips a
+        # trailing dot or space from a path component, so `images.` files a
+        # document under `images/` and must list there too.  A name that is
+        # nothing but dots or spaces (`.` or `..`) is kept as given so the
+        # filter matches no folder rather than becoming empty and listing
+        # every saved file.
+        raw_category = storable(category).strip()
+        normalized = raw_category.rstrip(". ")
         return await page_of(
             ctx,
             FILE,
@@ -1343,10 +1389,7 @@ def build_server(
             until=until,
             limit=limit,
             offset=offset,
-            # The same normalisation the save applies: a filesystem strips a
-            # trailing dot or space from a path component, so `images.` files a
-            # document under `images/` and must list there too.
-            category=category.strip().rstrip(". "),
+            category=normalized or raw_category,
         )
 
     # ── Reports ──────────────────────────────────────────────────────────
@@ -1378,6 +1421,7 @@ def build_server(
             `summary`, `period_start`, `period_end` and `path`.
         """
         opened = await cabinet(ctx)
+        title = storable(title)
         row = await opened.write(
             REPORT,
             title,
@@ -1406,6 +1450,7 @@ def build_server(
             `kind`, `key`, `title`, `time`, `tags`, `summary`, `period_start`,
             `period_end`, `path` and `text`.
         """
+        title = storable(title)
         row = await missing_row(
             ctx, REPORT, title, f"there is no report called {title!r}."
         )
@@ -1440,6 +1485,7 @@ def build_server(
             `summary`, `period_start`, `period_end` and `path`.
         """
         opened = await cabinet(ctx)
+        title = storable(title)
         row = await opened.write(
             REPORT,
             title,
@@ -1465,9 +1511,16 @@ def build_server(
         Returns:
             `kind`, `key` and `removed` (`true`).
         """
-        await remove_of(ctx, REPORT, title, f"there is no report called {title!r}.")
+        title = storable(title)
+        removed = await remove_of(
+            ctx, REPORT, title, f"there is no report called {title!r}."
+        )
         logger.info("report_remove title=%s", title)
-        return {"kind": REPORT, "key": title, "removed": True}
+        return {
+            "kind": REPORT,
+            "key": str(removed.get("key") or title),
+            "removed": True,
+        }
 
     @mcp.tool(name="report_list", meta=FOR_THE_MODEL)
     async def report_list(
@@ -1631,6 +1684,8 @@ def build_server(
             tool: The tool's name, so a listing says what produced this.
         """
         opened = await cabinet(ctx)
+        call = storable(call)
+        tool = storable(tool)
         row = await opened.write(
             DUMP,
             call,
@@ -1645,9 +1700,10 @@ def build_server(
         # is the number a reader sees; encoding the output again to count its
         # bytes would copy every byte of a file that is already on disk.
         size = written.stat().st_size
-        logger.info("dump_save call=%s tool=%s bytes=%d", call, tool, size)
+        kept = str(row["key"])
+        logger.info("dump_save call=%s tool=%s bytes=%d", kept, tool, size)
         return {
-            "kept": call,
+            "kept": kept,
             "mirror": str(row["mirror"]),
             "path": accessible_path(written),
             "size": size,
@@ -1691,7 +1747,9 @@ def build_server(
             `size`.
         """
         opened = await cabinet(ctx)
-        if url.startswith(("http://", "https://")):
+        url = storable(url)
+        lowered = url.casefold()
+        if lowered.startswith(("http://", "https://")):
             digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
             key = f"{PICTURES_DIR}/url-{digest}"
             mime = mimetypes.guess_type(url)[0] or ""
@@ -1706,22 +1764,23 @@ def build_server(
             assert row is not None, "an upsert always writes"
             return {
                 "key": key,
-                "source": url,
+                "source": str(row.get("source") or ""),
                 "mime": str(row.get("mime") or ""),
                 "size": int(row.get("size") or 0),
             }
-        if not url.startswith("data:"):
+        if not lowered.startswith("data:"):
             raise ToolError("image_save takes a base64 data: URI or an http(s) URL")
         header, _, payload = url.partition(",")
-        if not header.endswith(";base64") or not payload:
+        if not header.casefold().endswith(";base64") or not payload:
             raise ToolError("image_save takes a base64 data: URI")
         try:
             data = base64.b64decode(payload, validate=True)
         except Exception as exc:  # noqa: BLE001 - every decode failure is one refusal
             raise ToolError(f"that data: URI is not valid base64: {exc}") from exc
-        mime = header.removeprefix("data:").removesuffix(";base64") or (
-            "application/octet-stream"
-        )
+        mime = header[5:]
+        if mime.casefold().endswith(";base64"):
+            mime = mime[:-7]
+        mime = mime or "application/octet-stream"
         relative = (
             f"{PICTURES_DIR}/{hashlib.sha256(data).hexdigest()[:16]}"
             f"{mimetypes.guess_extension(mime) or '.img'}"
@@ -1797,14 +1856,16 @@ def build_server(
             `key`, `url`, `mime` and `size`.
         """
         opened = await cabinet(ctx)
+        key = storable(key)
         row = await missing_row(ctx, IMAGE, key, f"there is no image at {key!r}.")
+        found_key = str(row.get("key") or key)
         saved = str(row.get("file_path") or "")
         if not saved:
             source = str(row.get("source") or "")
             if not source:
                 raise ToolError(f"the image at {key!r} has no source left to attach")
             return {
-                "key": key,
+                "key": found_key,
                 "url": source,
                 "mime": str(row.get("mime") or ""),
                 "size": int(row.get("size") or 0),
@@ -1818,7 +1879,7 @@ def build_server(
         data = await off_loop(target.read_bytes)
         mime = str(row.get("mime") or "application/octet-stream")
         return {
-            "key": key,
+            "key": found_key,
             "url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}",
             "mime": mime,
             "size": len(data),
@@ -1880,15 +1941,26 @@ def build_server(
             browse).
         """
         opened = await cabinet(ctx)
+        keywords = keywords or ()
+        sentences = sentences or ()
+        # A browse and a keywords-only search on a cabinet with no vector index
+        # never ask the meaning leg, so the embedder is resolved only when that
+        # leg exists and the call is not a browse (the catalogue's rule).
+        browse = not keywords and not any(sentence.strip() for sentence in sentences)
+        if browse:
+            embedder = None
+        else:
+            state = await off_loop(opened.meaning_state)
+            embedder = await embedding.get() if state == "ok" else None
         try:
             found = await opened.search(
-                keywords=keywords or (),
-                sentences=sentences or (),
+                keywords=keywords,
+                sentences=sentences,
                 kind=kind.strip(),
-                since=since or None,
-                until=until or None,
+                since=storable(since) or None,
+                until=storable(until) or None,
                 limit=limit,
-                embedder=await embedding.get(),
+                embedder=embedder,
             )
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
@@ -1930,6 +2002,7 @@ def build_server(
         wanted = kind.strip()
         if wanted not in DOCUMENT_KINDS:
             raise ToolError(CORPUS_KIND_HINT)
+        key = storable(key)
         # **A diary's key is the day every tool spells.**  `diary_write` and
         # `diary_update` store the canonical `YYYY-MM-DD`, so a summarise naming
         # `20260105` would describe a row the reader can never reach — the same
@@ -2115,20 +2188,33 @@ def _char_window(
             page["next"] = base + index + count
         return page
 
-    low, high = 0, room
+    def too_small() -> ToolError:
+        return ToolError(
+            f"a {budget}-byte window cannot hold a character of this text — "
+            f"raise `messages.tool_result.bytes`; the file is at {_where(where)}."
+        )
+
+    if room <= 0:
+        raise too_small()
+    # **The whole remainder is tested first.**  Only the full window can omit
+    # `next`, and that key costs bytes: a binary search over counts would see
+    # `page_of(room)` fit while `page_of(room - 1)` did not, and stop short of
+    # a window that holds the whole rest of the text.
+    whole = page_of(room)
+    if _size(whole) <= budget:
+        return whole
+    # Below `room` every count carries `next`, so the size is monotone in the
+    # count and the binary search finds the largest window that fits.
+    low, high = 0, room - 1
     while low < high:
         middle = (low + high + 1) // 2
         if _size(page_of(middle)) <= budget:
             low = middle
         else:
             high = middle - 1
-    count = low
-    if count == 0:
-        raise ToolError(
-            f"a {budget}-byte window cannot hold a character of this text — "
-            f"raise `messages.tool_result.bytes`; the file is at {_where(where)}."
-        )
-    return page_of(count)
+    if low == 0:
+        raise too_small()
+    return page_of(low)
 
 
 def _grep_pattern(pattern: str) -> str:
@@ -2723,7 +2809,7 @@ def _diary_key(value: str) -> str:
     that is not a day cannot sort with the rest, so it is refused before the
     store is asked to hold it.
     """
-    day = value.strip() or _today()
+    day = storable(value).strip() or _today()
     try:
         parsed = _day(day)
     except ValueError as exc:

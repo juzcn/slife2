@@ -100,6 +100,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   machine-wide source error recorded before another home opens is applied when
   that home's catalogue is seeded; and closing the catalogue drops the previous
   stores' failure record.
+- Cabinet: a lone surrogate in a written field (title, tag, summary, source,
+  period), an annotation or a saved-file field is repaired before the row and
+  its answer are built, so a write answer matches its row and no committed
+  write ends in a JSON serialisation error; keys and file/category inputs are
+  repaired at the boundary instead of failing SQLite, the embedder or the
+  answer's serialisation (`note_remove`, `file_list`, `file_save`,
+  `dump_save`, `image_save`/`image_source`, search sentences and keywords);
+  `image_save` accepts an uppercase URL or `data:` scheme; the listing tools
+  raise `ToolError` for an invalid time bound like `cabinet_search`;
+  `file_list(category=".")` lists no file instead of every file; a
+  keywords-only search or browse with no vector index does not ask the
+  embedder; and a character read returns the whole remainder when it fits
+  without a spurious `next`.
 
 ## [0.9.1] - 2026-12-27
 
