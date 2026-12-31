@@ -1941,8 +1941,8 @@ def build_server(
             browse).
         """
         opened = await cabinet(ctx)
-        keywords = keywords or ()
-        sentences = sentences or ()
+        keywords = keywords or []
+        sentences = sentences or []
         # A browse and a keywords-only search on a cabinet with no vector index
         # never ask the meaning leg, so the embedder is resolved only when that
         # leg exists and the call is not a browse (the catalogue's rule).
