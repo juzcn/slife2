@@ -30,7 +30,7 @@ from slife2.libs.host.paths import subagent_file
 logger = logging.getLogger(__name__)
 
 #: What a subagent is when the call that made it named no role, and the word the
-#: shipped `subagent.j2` opens with.  A **role** is what a subagent is *for* —
+#: shipped `subagent.j2` names as its role.  A **role** is what a subagent is *for* —
 #: the one part of what it is that its maker decides and not the system — and it
 #: is kept in the subagent's own file, which is where everything about one
 #: subagent lives (`subagent_spec`).

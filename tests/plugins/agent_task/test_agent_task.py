@@ -656,12 +656,14 @@ async def test_a_task_needs_a_description_that_stands_alone(
 async def test_the_task_runs_as_the_agent_on_the_rendered_template(
     hub: Client, store: Store, window: Window
 ) -> None:
-    """The agent's prompt, the hub's tools, the template as the user message.
+    """The agent's prompt with the task section, the hub's tools, and the
+    task's user message.
 
     Three claims in one turn because they are one fact: a task is the agent
-    working.  The user message is the *rendered* template rather than the
-    description verbatim, which is what tells the loop that nobody is listening
-    and that what it sends when it stops is the whole of what comes back.
+    working.  The system prompt is the agent's with `agent_task.j2` appended,
+    which tells the loop that nobody is listening and that what it sends when it
+    stops is the whole of what comes back; the user message is the rendered
+    `agent_task_user.j2` — the name and the description.
     """
     built = build(text_turn("three tries"), hub=hub, context=store, window=window)
     await start(built)
@@ -669,21 +671,23 @@ async def test_the_task_runs_as_the_agent_on_the_rendered_template(
 
     messages = built.messages()
     assert messages[0].role == "system"
-    assert AGENT in str(messages[0].content)
+    system = str(messages[0].content)
+    assert AGENT in system
+    assert "▸ Agent task" in system
+    assert "nobody can answer a question" in system
+    # The prompt is the one place the exclusions are stated, now that the
+    # registry does not filter them.
+    assert "do not use `_async`" in system
     users = [message for message in messages if message.role == "user"]
     assert len(users) == 1
     opening = users[0].content
     assert isinstance(opening, str)
     # A task gets the same per-turn prompt every other conversation does, and
-    # the rendered template follows it.
+    # the rendered task user message follows it.
     assert opening.startswith(TURN_PROMPT_PREFIX)
     opening = strip_marker(opening, TURN_PROMPT_PREFIX)
     assert opening.startswith("▸ Agent task: research")
     assert DESCRIPTION in opening
-    assert "nobody can answer a question" in opening
-    # The prompt is the one place the exclusions are stated, now that the
-    # registry does not filter them.
-    assert "do not use `_async`" in opening
 
     # **The hub's own list, by name** — compared against what the hub
     # advertises rather than against two names, because there is no per-caller

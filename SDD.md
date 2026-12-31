@@ -533,8 +533,11 @@ included in the system prompt and read from the home at that moment, so a
 replacement reaches the next conversation. **It is the system's deliverable, not
 the operator's document**: a person may read it, an edit is not supported, and a
 reinstall replaces it, with no `AGENTS-default.md` beside it. A home without one
-is refused where the prompt is rendered. The system prompt is the shipped
-`system.j2` and is not configurable. The installer takes its requirements from
+is refused where the prompt is rendered. The system prompt is stacked from
+shipped templates and is not configurable: `system.j2` + `agent.j2` +
+`AGENTS.md` for an agent, `system.j2` + `AGENTS.md` + `subagent.j2` for a
+subagent, and `agent_task.j2` appended last for an agent task, whose user
+message is `agent_task_user.j2`. The installer takes its requirements from
 the shipped `slife2.yaml`, never the live one, which may lag a release until
 the install replaces it; an upgrade must not depend on the home's file.
 
@@ -608,7 +611,8 @@ new pair and re-renders the system prompt's charter paragraph.
 **Staffing is a fact, not a setting**: `staffing_of` reads the claim and answers
 `attended`, `unattended` or `unknown`, and the prompt, card and approval path
 share that one reader. **A subagent is not a post**: it keeps `subagent.j2`, has
-no charter, and never reads one.
+no charter, and never reads one (its system prompt is `system.j2` + `AGENTS.md` +
+`subagent.j2`).
 
 ### 4.4 `status`, `down`, and `logs`
 
@@ -647,9 +651,9 @@ second half. A subagent:
 - has the maker's tool set, except that `subagent_create`, `subagent_remove`,
   `peer_agent_take_post` and `peer_agent_leave_post` refuse a subagent caller
   (§4.5.3);
-- has its own role-specific system prompt (`subagent.j2`), its own
-  `subagent.yaml`, and its own stored conversation, cabinet, and media
-  directory;
+- has its own role-specific system prompt part (`subagent.j2`, appended after
+  `AGENTS.md`), its own `subagent.yaml`, and its own stored conversation,
+  cabinet, and media directory;
 - has no process, no window, and no claim on an agent name; it is unattended in
   §7.7's sense — its turns are never `watched`, `_approve` runs the classic
   branch, and a blocking surface is refused at once; its conversation MAY be
@@ -709,11 +713,12 @@ network meets.
 
 #### 4.5.2 Role
 
-- **`role`** is a word included in the subagent's prompt — the shipped
-  `subagent.j2`, not the agent's `system.j2`, because a subagent must be told
-  what it is, whose it is, and where its work comes from. The template states
-  the unattended fact too — nobody is watching and there is no one to ask — as
-  a headless agent's prompt does (§10.5).
+- **`role`** is a word included in the subagent's prompt. Its system prompt is
+  the base `system.j2` and `AGENTS.md` with the shipped `subagent.j2` appended
+  — not the agent's `agent.j2` — because a subagent must be told what it is,
+  whose it is, and where its work comes from. That section states the
+  unattended fact too — nobody is watching and there is no one to ask — as a
+  headless agent's prompt does (§10.5).
 
 #### 4.5.3 One level only
 
@@ -2792,15 +2797,17 @@ Properties:
    runs one turn and has no second turn to receive a result from `_async`, and
    its `check_async` is the agent server's — so the loop answers a backgrounded
    call with the correction rather than stranding its result. `agent_task_start`
-   stays in the list and the opening template says not to use it.
+   stays in the list and the `agent_task.j2` section of the task's system
+   prompt says not to use it.
 5. **`finished` means delivered.** A task's answer is its product and no copy is
    kept, so a task whose answer reached no conversation is `failed`.
 
 **The maker is a conversation, not an agent name.** `agent_task_start` reads the
 caller's whole `(agent, subagent)`, and that pair is the identity every hop the
-task makes carries: the prompt (`system.j2` for an agent, `subagent.j2` with the
-role for a subagent), the model, the context restored and rebuilt, the plan, and
-the tools' binding. A subagent that starts a task is asking for a turn of *its*
+task makes carries: the prompt (`system.j2` + `agent.j2` + `AGENTS.md` for an
+agent, `system.j2` + `AGENTS.md` + `subagent.j2` for a subagent, with
+`agent_task.j2` appended last), the model, the context restored and rebuilt, the
+plan, and the tools' binding. A subagent that starts a task is asking for a turn of *its*
 conversation. A subagent's task whose record is gone fails instead of running: a
 directory without `subagent.yaml` is not a conversation, and restoring it would
 recreate the record-less directory that blocks the name.
@@ -2809,10 +2816,12 @@ A task runs one turn, so it makes one rebuild; zero would make it the one turn i
 the system whose context nobody decided. That rebuild is **private**: the task's
 `_context_rebuild` (or the kind's select tool) runs on the clone `restore` read
 and publishes nothing, so a task cannot move the conversation's live-context
-state; the state a restart replays is the principal's. Its opening message is the shipped `agent_task.j2`:
-nobody is waiting, nobody can answer a question, the message sent when the task
-stops is the whole of what comes back, and the model must not use `_async` or
-start another task. It does not have the turn that started it, because `restore`
+state; the state a restart replays is the principal's. Its system prompt is the
+maker's with `agent_task.j2` appended last: nobody is waiting, nobody can answer
+a question, the answer handed over when the task stops is the whole of what
+comes back, and the model must not use `_async` or start another task. Its user
+message is the shipped `agent_task_user.j2`: the task's name and description.
+It does not have the turn that started it, because `restore`
 reads the stored turn list and a turn is written only when it ends; the
 description must restate the last exchange.
 

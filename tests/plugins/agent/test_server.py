@@ -5492,10 +5492,10 @@ async def test_a_subagent_runs_on_the_model_its_own_file_names(context, hub) -> 
 async def test_a_subagents_prompt_is_its_own_and_says_what_it_is(context, hub) -> None:
     """`role` reaches the prompt, and the prompt is not the maker's.
 
-    An agent's own conversation opens with the shipped `system.j2`; a subagent
-    is told what it is instead (`subagent.j2`).  Which is why `role` is a word
-    and not a template: it is the one part of what a subagent is that its maker
-    decides.
+    An agent's own conversation opens with `system.j2` + `agent.j2`; a subagent
+    stacks `subagent.j2` after `AGENTS.md`, told what it is.  Which is why
+    `role` is a word and not a template: it is the one part of what a subagent
+    is that its maker decides.
     """
     backend = FakeBackend(text_turn("ok"), text_turn("ok"))
     server = build_server(
@@ -5511,8 +5511,10 @@ async def test_a_subagents_prompt_is_its_own_and_says_what_it_is(context, hub) -
     await send(server, "one")
 
     named = backend.calls[0][0][0].content
-    assert named.startswith(
-        f"You are researcher, one of {DEFAULT_AGENT}'s subagents — your role is code reviewer."
+    assert named.startswith("You are researcher, a terminal agent. Be concise.")
+    assert (
+        f"You are one of {DEFAULT_AGENT}'s subagents — your role is code reviewer."
+        in named
     )
     assert f"from {DEFAULT_AGENT} or another subagent" in named
     assert backend.calls[1][0][0].content.startswith(f"You are {DEFAULT_AGENT},")

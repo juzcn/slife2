@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The system prompt is stacked by `system.j2` from parts: the identity line,
+  then `agent.j2` (the agent's own post, staffing and unattended reply routing,
+  renamed from `system.j2`), the home's `AGENTS.md`, `subagent.j2` after it for
+  a subagent, and `agent_task.j2` last for an agent task. An agent task's user
+  message is the shipped `agent_task_user.j2`: its name and description, with
+  the task rules in the system prompt's `agent_task.j2` section.
 - A broken `slife2.yaml` gets the same refusal sentence from the loader, a
   listing tool and a config edit — `cannot read <path>: …` for YAML it cannot
   parse, `<path>: expected a mapping at the top level` for a top level that is

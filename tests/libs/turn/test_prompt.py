@@ -205,3 +205,100 @@ def test_a_subagent_never_reads_a_post(isolated_runtime: Path) -> None:
     assert messages
     assert "A POST FOR THE SUBAGENT" not in messages[0].content
     assert "research" in messages[0].content
+
+
+def test_the_agent_system_prompt_stacks_system_agent_and_the_guide(
+    isolated_runtime: Path,
+) -> None:
+    (isolated_runtime / "AGENTS.md").write_text("THE HOME'S GUIDE\n", encoding="utf-8")
+    live = default_config()
+
+    messages = opening_messages("jack", "", live, SubagentSpec())
+    system = str(messages[0].content or "")
+
+    assert system.startswith("You are jack, a terminal agent. Be concise.")
+    assert "▸ Subagent" not in system and "▸ Agent task" not in system
+    assert system.index("You are jack,") < system.index("THE HOME'S GUIDE")
+
+
+def test_the_subagent_system_prompt_stacks_the_subagent_part_after_the_guide(
+    isolated_runtime: Path,
+) -> None:
+    (isolated_runtime / "AGENTS.md").write_text("THE HOME'S GUIDE\n", encoding="utf-8")
+    live = default_config()
+
+    messages = opening_messages(
+        "jack", "researcher", live, SubagentSpec(role="research")
+    )
+
+    assert messages
+    system = str(messages[0].content or "")
+    base = system.index("You are researcher, a terminal agent. Be concise.")
+    guide = system.index("THE HOME'S GUIDE")
+    part = system.index("▸ Subagent")
+    assert base < guide < part
+    assert "one of jack's subagents — your role is research" in system
+    assert "Nobody is watching this conversation" in system
+    assert "subagent_task_response" in system
+
+
+def test_an_agent_task_appends_the_task_part_to_the_makers_prompt(
+    isolated_runtime: Path,
+) -> None:
+    (isolated_runtime / "AGENTS.md").write_text("THE HOME'S GUIDE\n", encoding="utf-8")
+    live = default_config()
+
+    agent_task = str(
+        opening_messages("jack", "", live, SubagentSpec(), kind="agent_task")[0].content
+    )
+    assert "▸ Agent task" in agent_task and "▸ Subagent" not in agent_task
+    assert agent_task.index("THE HOME'S GUIDE") < agent_task.index("▸ Agent task")
+    assert "do not use `_async`" in agent_task
+    assert "answer with the result itself" in agent_task
+
+    subagent_task = str(
+        opening_messages(
+            "jack",
+            "researcher",
+            live,
+            SubagentSpec(role="research"),
+            kind="agent_task",
+        )[0].content
+    )
+    assert subagent_task.index("THE HOME'S GUIDE") < subagent_task.index("▸ Subagent")
+    assert subagent_task.index("▸ Subagent") < subagent_task.index("▸ Agent task")
+    # Being last, the task part overrides the maker prompt's reply routing.
+    assert (
+        "Reply tools named above belong to the conversation you stand in"
+        in subagent_task
+    )
+
+
+def test_a_headless_agents_task_keeps_the_agents_prompt_and_appends_the_task(
+    isolated_runtime: Path,
+) -> None:
+    (isolated_runtime / "AGENTS.md").write_text("THE HOME'S GUIDE\n", encoding="utf-8")
+    from slife2.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(AgentClaim.now("jack", headless=True))
+    live = default_config()
+
+    system = str(
+        opening_messages("jack", "", live, SubagentSpec(), kind="agent_task")[0].content
+    )
+
+    assert "Nobody is watching this conversation" in system
+    assert system.rindex("Act on it") < system.rindex("▸ Agent task")
+
+
+def test_the_task_user_message_carries_the_name_and_the_description() -> None:
+    """`agent_task_user.j2` is the task's one input; the rules are the system
+    prompt's `agent_task.j2` section."""
+    opening = render_instruction(
+        "agent_task_user.j2", name="research", description="DESC"
+    )
+
+    assert opening.startswith("▸ Agent task: research")
+    assert "DESC" in opening
+    for rule in ("do not use `_async`", "Nobody is waiting", "AgentTaskResult"):
+        assert rule not in opening, rule

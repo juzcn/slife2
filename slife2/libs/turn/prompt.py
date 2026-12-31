@@ -1,21 +1,33 @@
 """Rendering the text this system puts in front of a model.
 
-The shipped prompt templates — the **system prompt** (`system.j2`), rendered
-when a conversation starts; the **agent-task opening** (`slife2.plugins.agent_task.server`);
-and the **subagent's prompt** (`subagent.j2`) — live in
-`slife2/libs/turn/templates/`.  A `messages.live_context` kind's decision
-instructions are its own templates beside its package
-(`slife2.libs.live_context.kinds.dual_granularity/templates/`).  They are all
-prompts with holes in them, so they are all templates here rather than one
-template and one f-string.
+The shipped prompt templates live in `slife2/libs/turn/templates/`.  **The
+system prompt is stacked from parts**, assembled by `system.j2`:
+
+* `system.j2` — the base and assembler of every system prompt: the identity
+  line, then `agent.j2` (an agent's own post, staffing and unattended reply
+  routing) for an agent's conversation, then the home's `AGENTS.md`, then
+  `subagent.j2` (whose subagent, its role, the unattended reply tools) for a
+  subagent's conversation, then `agent_task.j2` (a background task's one-turn
+  rules) when the turn is an agent task — appended to the agent's or subagent's
+  prompt;
+* `agent_task_user.j2` — the agent task's opening user message: the task's name
+  and description, which is what the task is given.
+
+So the agent's system prompt is `system.j2` + `agent.j2` + `AGENTS.md`, the
+subagent's is `system.j2` + `AGENTS.md` + `subagent.j2`, and the agent task's
+is the agent's or subagent's system prompt + `agent_task.j2`.  A
+`messages.live_context` kind's decision instructions are its own templates
+beside its package (`slife2.libs.live_context.kinds.dual_granularity/templates/`).
+They are all prompts with holes in them, so they are all templates here rather
+than one template and one f-string.
 
 **The two entry points are the difference between the prompt and an
 instruction.**  `render_system_prompt` puts the home's **`AGENTS.md`** — the
 system-delivered guide to the model's tools, beside the config — into the
-context as `agents_md`, so `system.j2` opens with it.  `render_instruction`
-is for the instruction templates, which are one turn's text and the same in
-every home; it reads nothing from the home, and a template it renders may not
-ask for the guide.
+context as `agents_md`, so `system.j2` carries it between the agent part and
+the subagent/task parts.  `render_instruction` is for the instruction
+templates, which are one turn's text and the same in every home; it reads
+nothing from the home, and a template it renders may not ask for the guide.
 
 The prompt is a Jinja2 template so the parts of it that depend on *who is
 asking* can be written as such: a prompt is text with holes in it, and a
@@ -54,23 +66,32 @@ logger = logging.getLogger(__name__)
 #: Where the templates this distribution ships live.
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 
-#: The shipped template for an agent's own system prompt.
+#: The system prompt template: the base and assembler of every system prompt.
 DEFAULT_TEMPLATE = "system.j2"
 
-#: The system prompt a subagent's conversation opens with.  **Not the template
-#: an agent's own conversation uses** (`DEFAULT_TEMPLATE`): the two have
-#: different things to say — this one says what a subagent is, whose it is, and
-#: where its work comes from — and the agent's own prompt cannot say any of
-#: that.  A bare name, so it is looked up among the templates shipped beside
-#: `system.j2`.
+#: The agent part, included by `system.j2` for an agent's own conversation (and
+#: its tasks): the post and principal, approval levels, the staffing snapshot,
+#: and the unattended reply routing when nobody is watching.
+AGENT_PROMPT = "agent.j2"
+
+#: The subagent part, included by `system.j2` after `AGENTS.md` for a
+#: subagent's conversation (and its tasks): whose subagent it is, its role, the
+#: unattended fact and the reply tools that reach whoever asked.  A bare name,
+#: so it is looked up among the templates shipped beside `system.j2`.
 #:
 #: **One template for every role, for now.**  `role` reaches it as a word ("You
-#: are scout, one of jill's subagents — your role is code reviewer") and not yet
-#: as a choice of *file*: a per-role template is the step this design leaves open,
+#: are one of jill's subagents — your role is code reviewer") and not yet as a
+#: choice of *file*: a per-role template is the step this design leaves open,
 #: and it is left open on purpose rather than guessed at — a role that selects
 #: `prompts/<role>.j2` needs an answer for a role with no file, and that answer
 #: is a design decision.
 SUBAGENT_PROMPT = "subagent.j2"
+
+#: The agent-task part, included by `system.j2` last for a task turn: a
+#: background turn as the conversation it stands in for, one turn, with the
+#: final reply as the task result and no `_async` or nested task.  Being last,
+#: it overrides the maker prompt's reply routing.
+AGENT_TASK_PROMPT = "agent_task.j2"
 
 
 class _NoGuide:
@@ -262,9 +283,20 @@ def staffing_snapshot(
 
 
 def opening_messages(
-    agent: str, subagent: str, live: Config, spec: SubagentSpec
+    agent: str,
+    subagent: str,
+    live: Config,
+    spec: SubagentSpec,
+    *,
+    kind: str = "",
 ) -> list[Message]:
     """What a conversation starts with: its system prompt, and nothing else.
+
+    The system prompt is stacked by `system.j2`: an agent's own conversation is
+    `system.j2` + `agent.j2` + `AGENTS.md`; a subagent's is `system.j2` +
+    `AGENTS.md` + `subagent.j2`; a task's is the agent's or subagent's prompt
+    with `agent_task.j2` appended last.  `kind` is the run mode: empty for a
+    conversation, or `agent_task` for a background agent task.
 
     Rendered when the conversation starts rather than once at startup,
     because the agent name is a property of the *key* — the server is shared,
@@ -290,8 +322,15 @@ def opening_messages(
 
     **And it is told what it is, from its own file** (`subagent_spec`): the
     `role` the agent named it with is the one thing from that file the prompt
-    uses.  Its prompt is `subagent.j2`, not the agent's `system.j2`
-    (`SUBAGENT_PROMPT`), because the two say different things.
+    uses.  Its part is `subagent.j2` (`SUBAGENT_PROMPT`), appended after
+    `AGENTS.md`, because an agent's own prompt cannot say whose subagent it is.
+
+    **A task appends `agent_task.j2`** (`AGENT_TASK_PROMPT`) to the current
+    agent's or subagent's prompt, after every other part: it states the task's
+    one-turn rules and, being last, overrides the maker prompt's reply routing
+    — a task answers with its final reply, not through a reply tool.  The
+    task's user message (its name and description) is `agent_task_user.j2`,
+    rendered by the task server.
 
     **And an agent's own prompt is rendered with whether anybody is
     watching**, read off the claim the client under that name wrote
@@ -309,12 +348,19 @@ def opening_messages(
     those cases: it is always unattended, so its prompt has no claim to read —
     `subagent.j2` states the fact itself.
     """
+    task = kind == "agent_task"
     if subagent:
         system = render_system_prompt(
-            SUBAGENT_PROMPT,
+            None,
             agent_name=subagent,
             agent=agent,
             role=spec.role,
+            subagent=subagent,
+            task=task,
+            headless=False,
+            post=None,
+            staffing=None,
+            waiting=[],
         )
     else:
         claim = read_claim(agent)
@@ -322,6 +368,8 @@ def opening_messages(
         system = render_system_prompt(
             None,
             agent_name=agent,
+            subagent="",
+            task=task,
             headless=claim is None or claim.headless,
             # **A subagent never reads this.**  The branch above is a
             # subagent's whole prompt; a post is a role an agent took for this

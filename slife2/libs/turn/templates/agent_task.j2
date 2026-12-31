@@ -1,15 +1,15 @@
-▸ Agent task: {{ name }}
+
+▸ Agent task
 
 You are running one background turn as yourself: the same conversation, context
 and tools. Nobody is waiting, and nobody can answer a question — your answer is
 the task result, handed over automatically to you as a `[AgentTaskResult:…]`
-marker message.
+marker message. Reply tools named above belong to the conversation you stand in
+for, not to this task.
 
 This task is one turn, so do not use `_async` or start another task: a result
 arriving later would have nowhere to go. Call the tools you need in the ordinary
 way and wait for them.
-
-{{ description }}
 
 Work with the tools you have, and answer with the result itself: what you found,
 what you did, what it is.

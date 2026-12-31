@@ -8,9 +8,9 @@ inbox, no cut-ins), and its stop message is delivered to the conversation as an
 `agent-task:<name>` message wearing `[AgentTaskResult:{…}]`.  That named message
 is the answer.
 
-The task's opening template (`agent_task.j2`) already says nobody is waiting,
-nobody can answer a question, and the message sent when the task stops is the
-whole of what comes back — so the probe adds no prompt of its own.
+The `agent_task.j2` section of the task's system prompt already says nobody is
+waiting, nobody can answer a question, and the answer handed over when the task
+stops is the whole of what comes back — so the probe adds no prompt of its own.
 """
 
 from __future__ import annotations

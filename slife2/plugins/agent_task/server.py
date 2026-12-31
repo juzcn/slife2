@@ -26,7 +26,9 @@ for a task the agent started, and the subagent's when a subagent started it.
 turn's first boundary decides on that snapshot with `publish=False` — the
 task's context is its own, and the conversation's list is not moved.  The head
 is that conversation's system prompt, rendered the way the agent server renders
-it.
+it with `agent_task.j2` appended last (`opening_messages(..., kind="agent_task")`),
+and the task's one user message is `agent_task_user.j2`: the task's name and
+description.
 SDD §5.5's *the context is chosen, not accumulated* has no exception for a
 task: one that ran on whatever happened to be in a list would be the one turn in
 this system whose context nobody decided.  `restore` and `rebuild` are
@@ -71,8 +73,9 @@ than because it was left out:
   request to poison either way.
 * **The rules are the prompt's, not the registry's.**  A task is one turn, so a
   result that arrives later — from a background tool call or from another task —
-  has nowhere to land.  The opening template tells the model not to use
-  `_async` or start another task; the hub's catalogue is unchanged.  The
+  has nowhere to land.  The `agent_task.j2` section of the task's system prompt
+  tells the model not to use `_async` or start another task; the hub's
+  catalogue is unchanged.  The
   registry is **flat** — no parents, no depth — and there is no cap on tasks
   started; `agent_task_list` and `agent_task_cancel` make them visible and
   stoppable.
@@ -205,19 +208,22 @@ SERVER_NAME = AGENT_TASK_SERVER_NAME
 CONFIG_KEY = CHANNEL
 
 # **A task shares the maker's identity, and the prompt carries the rest.**  The
-# modes it must not use — `_async` and another task — are named in the opening
-# template; the registry is the hub's list, with the five live-conversation
-# bodies replaced by this turn's own (`live_bodies`).
+# modes it must not use — `_async` and another task — are named in the
+# `agent_task.j2` section appended to its system prompt; the registry is the
+# hub's list, with the five live-conversation bodies replaced by this turn's
+# own (`live_bodies`).
 
 # The tools, the states, the channel and the marker are
 # `slife2.libs.plugin.vocabulary`'s: each crosses a process boundary — the
 # scheduler starts a task, the window draws its answer, the probe reads the
 # result — so the readers import the names without loading this server.
 
-#: The template a task is opened with.  Asked for by bare name, so it is the
-#: shipped one — this is machinery, the way this system tells a loop that nobody
-#: is listening, rather than something an operator writes.
-OPENING_TEMPLATE = "agent_task.j2"
+#: The user message a task is opened with: its name and description.  Asked for
+#: by bare name, so it is the shipped one — this is machinery, the way this
+#: system tells a loop that nobody is listening, rather than something an
+#: operator writes.  The rules that make the turn a task live in the system
+#: prompt's `agent_task.j2` section (`slife2.libs.turn.prompt`).
+OPENING_TEMPLATE = "agent_task_user.j2"
 
 #: How many *ended* tasks the registry keeps, so that asking about one that has
 #: finished still has an answer.  Bounded because a model can start tasks for as
@@ -632,10 +638,11 @@ def build_server(
         reads the one the task is standing in for — which is the same fact as
         the key being the maker's, seen from the tool side.
 
-        **The hub's whole list, by name, with two bodies replaced.**  A task's
-        opening template is the one place that says what *choices* not to make —
-        `_async` and another task — and the registry is not a second list of the
-        same rules.  But `attach_image` and `_check_new_input` are not choices:
+        **The hub's whole list, by name, with two bodies replaced.**  The
+        `agent_task.j2` section of a task's system prompt is the one place that
+        says what *choices* not to make — `_async` and another task — and the
+        registry is not a second list of the same rules.  But `attach_image`
+        and `_check_new_input` are not choices:
         they act on a live turn's own message list, and the list the hub's
         versions would reach is this conversation's *other* turn, in another
         process.  So their declarations stay the hub's and their bodies are this
@@ -878,21 +885,24 @@ def build_server(
     # ── the loop ─────────────────────────────────────────────────────────
 
     async def run_loop(task: AgentTask, observer: TurnObserver) -> TurnResult:
-        """One task's turn: the template as the user message, then the maker's
-        own order around it — restore, rebuild, and the loop.
+        """One task's turn: the maker's system prompt with `agent_task.j2`
+        appended, the task's user message, then the maker's own order around it
+        — restore, rebuild, and the loop.
 
         **The steps are the turn runtime's** (`slife2.libs.turn.runtime`),
-        shared with the agent server: the head is the maker's system prompt,
-        `restore` reads the context this conversation had, `rebuild` decides
-        what the turn runs on **privately** — `publish=False`, so the
-        conversation's live-context list is not moved — and the loop advances
-        it.  What is a task's own is the store — a local list — the absence of
-        an inbox, and the absence of a record, which is argued below.
+        shared with the agent server: the head is the maker's system prompt
+        with the task section appended, `restore` reads the context this
+        conversation had, `rebuild` decides what the turn runs on **privately**
+        — `publish=False`, so the conversation's live-context list is not moved
+        — and the loop advances it.  What is a task's own is the store — a local
+        list — the absence of an inbox, and the absence of a record, which is
+        argued below.
 
         **The head and the model are the maker's, not the agent's.**  A task
         stands in for the conversation that asked for it, so an agent's task
-        runs on the agent's shipped system prompt and the default model, and
-        a subagent's task runs on `subagent.j2` and the model its own record
+        runs on the agent's shipped system prompt with `agent_task.j2`
+        appended and the default model, and a subagent's task runs on
+        `subagent.j2` with `agent_task.j2` appended and the model its own record
         names.  The two are the same choice the agent server makes when it opens
         that conversation, and they are read from `subagent_spec` — the library
         both servers share — so a prompt or a model changed since the maker's
@@ -943,12 +953,17 @@ def build_server(
         name, provider, settings = current.resolve(spec.model)
         model = ModelRef(f"{name}/{settings.model}", name, provider.api, settings.model)
         # **The maker's own head, built by the one builder** — including the
-        # claim's `headless` paragraph and the empty-prompt case.  Rendering it
-        # here by hand diverged from `opening_messages` on both: a task of an
-        # unattended agent was told it had a person, and a template that
-        # rendered empty produced a `content: ""` system message where an
-        # ordinary turn sends none.
-        head = opening_messages(task.agent, task.subagent, current, spec)
+        # claim's `headless` paragraph, the `agent_task.j2` section appended
+        # last, and the empty-prompt case.  Rendering it here by hand diverged
+        # from `opening_messages` on both: a task of an unattended agent was
+        # told it had a person, and a template that rendered empty produced a
+        # `content: ""` system message where an ordinary turn sends none.
+        head = opening_messages(
+            task.agent, task.subagent, current, spec, kind="agent_task"
+        )
+        # The task's one user message: its name and its description.  The rules
+        # that make the turn a task are in the system prompt's `agent_task.j2`
+        # section above.
         opening = render_instruction(
             OPENING_TEMPLATE, name=task.name, description=task.description
         )
