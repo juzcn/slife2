@@ -1034,9 +1034,12 @@ async def test_the_dead_end_regression_a_turn_larger_than_the_window_is_reduced(
     keeps every message the turn ever had.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
-    window = 800
+    # The window has to fit the conversation's system prompt (the rendered
+    # guide) and the kept opening itself; the huge result is what must be far
+    # past it.
+    window = 4000
     cfg = _agent_config(window=window)
-    huge = "word " * 1200  # far past the window in tokens
+    huge = "word " * 4000  # far past the window in tokens
 
     def rows_of(document: str) -> list[dict[str, Any]]:
         return [
