@@ -5,16 +5,19 @@ system prompt is stacked from parts**, assembled by `system.j2`:
 
 * `system.j2` — the base and assembler of every system prompt: the identity
   line, then `agent.j2` (an agent's own post, staffing and unattended reply
-  routing) for an agent's conversation, then the home's `AGENTS.md`, then
+  routing) for an agent's conversation, then the guide (`guide.j2`), then
   `subagent.j2` (whose subagent, its role, the unattended reply tools) for a
   subagent's conversation, then `agent_task.j2` (a background task's one-turn
   rules) when the turn is an agent task — appended to the agent's or subagent's
   prompt;
+* `guide.j2` — the model's guide to its tools, rendered for the conversation's
+  selected `messages.live_context` policy: the harness tools it names are
+  `_check_new_input` plus the ones that policy owns (`model_visible_tools()`);
 * `agent_task_user.j2` — the agent task's opening user message: the task's name
   and description, which is what the task is given.
 
-So the agent's system prompt is `system.j2` + `agent.j2` + `AGENTS.md`, the
-subagent's is `system.j2` + `AGENTS.md` + `subagent.j2`, and the agent task's
+So the agent's system prompt is `system.j2` + `agent.j2` + the guide, the
+subagent's is `system.j2` + the guide + `subagent.j2`, and the agent task's
 is the agent's or subagent's system prompt + `agent_task.j2`.  A
 `messages.live_context` kind's decision instructions are its own templates
 beside its package (`slife2.libs.live_context.kinds.dual_granularity/templates/`).
@@ -22,12 +25,12 @@ They are all prompts with holes in them, so they are all templates here rather
 than one template and one f-string.
 
 **The two entry points are the difference between the prompt and an
-instruction.**  `render_system_prompt` puts the home's **`AGENTS.md`** — the
-system-delivered guide to the model's tools, beside the config — into the
-context as `agents_md`, so `system.j2` carries it between the agent part and
-the subagent/task parts.  `render_instruction` is for the instruction
-templates, which are one turn's text and the same in every home; it reads
-nothing from the home, and a template it renders may not ask for the guide.
+instruction.**  `render_system_prompt` renders the guide (`guide.j2`) for the
+conversation's policy and puts it into the context as `guide`, so `system.j2`
+carries it between the agent part and the subagent/task parts.
+`render_instruction` is for the instruction templates, which are one turn's
+text and the same in every home; it has no policy context, and a template it
+renders may not ask for the guide.
 
 The prompt is a Jinja2 template so the parts of it that depend on *who is
 asking* can be written as such: a prompt is text with holes in it, and a
@@ -39,8 +42,8 @@ because the server is shared, so two instances on one server are two names askin
 the same process.  Rendering once would make the first caller's name everybody's.
 Rendering it per *turn* would be the same mistake one size smaller: a
 conversation's agent cannot change, so there would be nothing to re-render for.
-`AGENTS.md` is read at that same moment, which is what makes a replacement reach
-the next conversation rather than the next restart.
+The guide is rendered at that same moment from the policy the conversation
+starts under.
 
 Jinja2 caches compiled templates, so rendering per turn costs a dict lookup and
 a format operation, not a parse.
@@ -56,10 +59,10 @@ from jinja2 import Environment, FileSystemLoader, TemplateError, select_autoesca
 
 from slife2.libs.host import organization_doc
 from slife2.libs.host.config import Config, ConfigError, post_for
-from slife2.libs.host.paths import AGENTS_DOC, agents_doc
 from slife2.libs.host.runtime import read_claim
 from slife2.libs.host.subagents import SubagentSpec
 from slife2.libs.turn.messages import Message
+from slife2.libs.turn.tools import CHECK_NEW_INPUT
 
 logger = logging.getLogger(__name__)
 
@@ -69,12 +72,17 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 #: The system prompt template: the base and assembler of every system prompt.
 DEFAULT_TEMPLATE = "system.j2"
 
+#: The model's guide to its tools, rendered for the selected
+#: `messages.live_context` policy — its harness-tool paragraph follows
+#: `model_visible_tools()` plus the fixed `_check_new_input`.
+GUIDE_TEMPLATE = "guide.j2"
+
 #: The agent part, included by `system.j2` for an agent's own conversation (and
 #: its tasks): the post and principal, approval levels, the staffing snapshot,
 #: and the unattended reply routing when nobody is watching.
 AGENT_PROMPT = "agent.j2"
 
-#: The subagent part, included by `system.j2` after `AGENTS.md` for a
+#: The subagent part, included by `system.j2` after the guide for a
 #: subagent's conversation (and its tasks): whose subagent it is, its role, the
 #: unattended fact and the reply tools that reach whoever asked.  A bare name,
 #: so it is looked up among the templates shipped beside `system.j2`.
@@ -97,17 +105,16 @@ AGENT_TASK_PROMPT = "agent_task.j2"
 class _NoGuide:
     """What `render_instruction` puts where the guide would be: a mistake if printed.
 
-    An instruction template has no home document in its context, and one that
-    asks for `agents_md` anyway is a system prompt rendered through the wrong
-    entry point.  An empty string would be a prompt silently missing the section
-    it asked for — the hidden degrade this codebase refuses — so the value
-    raises when Jinja prints it, which is the same `ConfigError` a missing
-    `AGENTS.md` gives.
+    An instruction template has no policy context, and one that asks for `guide`
+    anyway is a system prompt rendered through the wrong entry point.  An empty
+    string would be a prompt silently missing the section it asked for — the
+    hidden degrade this codebase refuses — so the value raises when Jinja
+    prints it, which is the same `ConfigError` a broken guide template gives.
     """
 
     def __str__(self) -> str:
         raise ConfigError(
-            "agents_md is in a system prompt's context only; render this template "
+            "guide is in a system prompt's context only; render this template "
             "with render_system_prompt"
         )
 
@@ -150,61 +157,59 @@ def render_instruction(template: str | Path, **context: object) -> str:
     the agent-task opening (`slife2.plugins.agent_task.server`).  A bare name is
     looked up among the shipped templates; a path is looked up beside itself.
 
-    **Nothing from the home is in its context**, and `agents_md` is a value
-    that raises if asked for (`_NoGuide`): these templates say what to do with
-    one turn, which is the same in every home, and the guide belongs to the
-    system prompt rather than to a second kind of prompt.
+    **Nothing from the home is in its context**, and `guide` is a value that
+    raises if asked for (`_NoGuide`): these templates say what to do with one
+    turn, which is the same in every home, and the guide belongs to the system
+    prompt rather than to a second kind of prompt.
 
     Raises:
         ConfigError: If the template is missing or does not render.
     """
-    return _render(template, {"agents_md": _NoGuide(), **context})
+    return _render(template, {"guide": _NoGuide(), **context})
 
 
-def render_system_prompt(template: str | Path | None, **context: object) -> str:
+def render_guide(live: Config) -> str:
+    """The model's guide to its tools, from `guide.j2` for *live*'s policy.
+
+    **The template sees the selected policy, not the home.**  *harness_tools*
+    is the fixed `_check_new_input` plus the `messages.live_context` policy's
+    `model_visible_tools()` — the `_`-prefixed tools the model's list carries
+    for it — and *messages_policy* is its name, so the guide names only the
+    harness tools this conversation has.
+
+    Raises:
+        ConfigError: If `guide.j2` cannot be read or rendered.
+    """
+    messages_policy = live.messages_policy
+    return _render(
+        GUIDE_TEMPLATE,
+        {
+            "messages_policy": messages_policy.name,
+            "harness_tools": [
+                CHECK_NEW_INPUT,
+                *messages_policy.model_visible_tools(),
+            ],
+        },
+    )
+
+
+def render_system_prompt(
+    template: str | Path | None, *, live: Config, **context: object
+) -> str:
     """Render the system prompt for one conversation.
 
     `template` is empty for the shipped default, a bare name for one of the
     packaged templates, or a path to a template of its own.
 
-    **The home's `AGENTS.md` is in the context as `agents_md`**, and it is
-    required: a home has one beside `slife2.yaml`, exactly as it has the config,
-    and a missing one is a `ConfigError` naming the file rather than a prompt
-    that silently opens without the guide.  It is read here rather than once at
-    startup because it is the installer's to replace — a reinstalled guide
-    reaches the next conversation.
+    **The guide is rendered from *live*'s selected policy** (`render_guide`)
+    and is in the context as `guide`, so `system.j2` carries it between the
+    agent part and the subagent/task parts.
 
     Raises:
-        ConfigError: If the template or `AGENTS.md` is missing, unreadable, or
-            does not render.
+        ConfigError: If the template or `guide.j2` is missing or does not
+            render.
     """
-    return _render(template, {"agents_md": _agents_md(), **context})
-
-
-def _agents_md() -> str:
-    """The home's guide to the model's tools, or the `ConfigError` saying why not.
-
-    **A missing file and an unreadable one are different answers**, the rule the
-    config loader states (`slife2.libs.host.config._config_file`, SDD Appendix
-    C): only "no such file" is missing; a directory where the document should be,
-    or a read the filesystem refused, is named as that rather than read as a home
-    without a guide.
-    """
-    path = agents_doc()
-    try:
-        return path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        raise ConfigError(
-            f"no {AGENTS_DOC} in {path.parent}: a home has one beside "
-            "slife2.yaml — the model's guide to its tools, which the system "
-            "prompt opens with — and slife2 has none built in. The installer "
-            "writes it; run the installer again to restore it."
-        ) from None
-    except (OSError, UnicodeDecodeError) as exc:
-        # `UnicodeDecodeError` is a `ValueError`; without it here a guide saved
-        # in another encoding escaped the named refusal and failed the turn with
-        # the codec's message about a byte.
-        raise ConfigError(f"cannot read {path}: {exc}") from exc
+    return _render(template, {"guide": render_guide(live), **context})
 
 
 def _render(template: str | Path | None, context: dict[str, object]) -> str:
@@ -293,10 +298,10 @@ def opening_messages(
     """What a conversation starts with: its system prompt, and nothing else.
 
     The system prompt is stacked by `system.j2`: an agent's own conversation is
-    `system.j2` + `agent.j2` + `AGENTS.md`; a subagent's is `system.j2` +
-    `AGENTS.md` + `subagent.j2`; a task's is the agent's or subagent's prompt
-    with `agent_task.j2` appended last.  `kind` is the run mode: empty for a
-    conversation, or `agent_task` for a background agent task.
+    `system.j2` + `agent.j2` + the guide (`guide.j2`); a subagent's is
+    `system.j2` + the guide + `subagent.j2`; a task's is the agent's or
+    subagent's prompt with `agent_task.j2` appended last.  `kind` is the run
+    mode: empty for a conversation, or `agent_task` for a background agent task.
 
     Rendered when the conversation starts rather than once at startup,
     because the agent name is a property of the *key* — the server is shared,
@@ -322,8 +327,8 @@ def opening_messages(
 
     **And it is told what it is, from its own file** (`subagent_spec`): the
     `role` the agent named it with is the one thing from that file the prompt
-    uses.  Its part is `subagent.j2` (`SUBAGENT_PROMPT`), appended after
-    `AGENTS.md`, because an agent's own prompt cannot say whose subagent it is.
+    uses.  Its part is `subagent.j2` (`SUBAGENT_PROMPT`), appended after the
+    guide, because an agent's own prompt cannot say whose subagent it is.
 
     **A task appends `agent_task.j2`** (`AGENT_TASK_PROMPT`) to the current
     agent's or subagent's prompt, after every other part: it states the task's
@@ -352,6 +357,7 @@ def opening_messages(
     if subagent:
         system = render_system_prompt(
             None,
+            live=live,
             agent_name=subagent,
             agent=agent,
             role=spec.role,
@@ -367,6 +373,7 @@ def opening_messages(
         staffing, waiting = staffing_snapshot(live, agent)
         system = render_system_prompt(
             None,
+            live=live,
             agent_name=agent,
             subagent="",
             task=task,

@@ -1,14 +1,15 @@
 """The facts the installer needs from inside the project.
 
-`seed` puts the shipped configuration, the machine-level `machine.yaml`, the
-model's guide (`AGENTS.md`) and the bundled `skills/` and `jobs/` where slife2
-will read them, with **three update rules**: `slife2.yaml` follows the release —
-a changed shipped copy replaces the live one, which is renamed to
-`slife2-deprecated.yaml` — and `machine.yaml` follows the release the same way,
-its previous copy kept as `machine-deprecated.yaml` — while `AGENTS.md`,
-`skills/` and `jobs/` are the system's delivery and a reinstall replaces them.
-`AGENTS.md` is the model's guide: a person may read it in the home, but editing
-it is not supported and there is no reference copy to merge.
+`seed` puts the shipped configuration, the machine-level `machine.yaml` and the
+bundled `skills/` and `jobs/` where slife2 will read them, with **three update
+rules**: `slife2.yaml` and its `context.yaml` follow the release — a changed
+shipped copy replaces the live one, which is renamed to
+`slife2-deprecated.yaml` or `context-deprecated.yaml` — and `machine.yaml`
+follows the release the same way, its previous copy kept as
+`machine-deprecated.yaml` — while `skills/` and `jobs/` are the system's
+delivery and a reinstall replaces them.  The model's guide is not a home file:
+it is the `guide.j2` template the agent ships and renders per conversation for
+the selected policy.
 `require` reads the *shipped* configuration with the project's own loader
 and prints every external program it names, with the place that names it — and,
 for a `cli:` entry, the line that installs it.  The home's `slife2.yaml` is the
@@ -57,15 +58,6 @@ MACHINE_ENV_VAR = "SLIFE2_MACHINE_CONFIG"
 DEPRECATED_NAME = "slife2-deprecated.yaml"
 #: Where the live context policies are kept when the shipped copy replaces them.
 CONTEXT_DEPRECATED_NAME = "context-deprecated.yaml"
-
-#: The model's guide to its tools, delivered beside the configuration.  The
-#: name is `slife2.libs.host.paths.AGENTS_DOC`, repeated because `seed` is
-#: stdlib-only and runs before the package is importable; the two spellings must
-#: stay one name, or the installer writes a file the prompt never finds.
-#:
-#: **The guide is the system's file, not the operator's**: a reinstall replaces
-#: it, as it replaces a bundled skill or job (`_seed_over`).
-AGENTS_NAME = "AGENTS.md"
 
 
 def _say(message: str) -> None:
@@ -157,71 +149,6 @@ def _seed_file(
 #: Both are things a person or a model *uses*, not project source: `skills/`
 #: ships the playbooks and `jobs/` ships the code-defined tools.
 SEED_TREES = ("skills", "jobs")
-
-
-def _seed_over(
-    source: Path,
-    home: Path,
-    *,
-    name: str,
-    label: str,
-    dry_run: bool,
-) -> int:
-    """Copy the shipped *name* into *home*, replacing the home's copy.
-
-    **Overwrite is the whole update story**, the rule `seed_trees` follows: the
-    file is the system's delivery, not the operator's document.  `AGENTS.md` is
-    the model's guide, visible in the home so a person can read it, and a local
-    edit is unsupported — the next install replaces it.  There is no reference
-    copy, because there is nothing to merge.
-
-    A checkout's own file is already the live one, so seeding it beside itself
-    is a no-op.  A copy that fails is a warning, not a fatal install: the
-    configuration is in place, the home keeps whatever guide it had, and the
-    fix is to close whatever holds the file and run the installer again.
-    """
-    if not source.is_file():
-        _warn(
-            f"no shipped {name} at {source}; the home gets no {name}, and "
-            f"slife2 requires one.",
-            label,
-        )
-        return 0
-
-    try:
-        source = source.resolve()
-        home = home.resolve()
-        live = home / name
-        if source.parent == home:
-            _say(
-                f"{label}: checkout detected; {live} is the live file; nothing to seed."
-            )
-            return 0
-        shipped = source.read_bytes()
-        if live.is_file() and live.read_bytes() == shipped:
-            _say(f"{label}: {live} already matches the shipped {name}.")
-            return 0
-        existed = live.exists()
-        if dry_run:
-            verb = "overwrite" if existed else "create"
-            _say(f"{label}: would {verb} {live} from the shipped {name}.")
-            return 0
-        home.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, live)
-        if existed:
-            _say(f"{label}: overwrote {live} with the shipped {name}.")
-        else:
-            _say(f"{label}: created {live} from the shipped {name}.")
-        return 0
-    except OSError as exc:
-        print(
-            f"{label}: {exc}\n"
-            "  the configuration is in place and the install continues; only "
-            f"the shipped {name} could not be written. Close whatever holds the "
-            "file and run the installer again.",
-            file=sys.stderr,
-        )
-        return 0
 
 
 def seed_trees(source: Path, home: Path, dry_run: bool) -> int:
@@ -323,10 +250,11 @@ def seed(source: Path, home: Path, dry_run: bool) -> int:
     `slife2.yaml` and its `context.yaml` follow the release — the shipped copy
     replaces a differing live one, which is renamed to `slife2-deprecated.yaml`
     or `context-deprecated.yaml` — `machine.yaml` follows the same way, with
-    the previous copy kept as `machine-deprecated.yaml`, while `AGENTS.md`,
-    `skills/` and `jobs/` are the system's delivery and are copied over the
-    home with files of the same name replaced.  A checkout whose home is the checkout itself is a no-op for the
-    home's files; the machine file is still seeded beside `~/.slife2`.
+    the previous copy kept as `machine-deprecated.yaml`, while `skills/` and
+    `jobs/` are the system's delivery and are copied over the home with files
+    of the same name replaced.  A checkout whose home is the checkout itself is
+    a no-op for the home's files; the machine file is still seeded beside
+    `~/.slife2`.
     """
     code = _seed_file(
         source,
@@ -349,13 +277,6 @@ def seed(source: Path, home: Path, dry_run: bool) -> int:
     if code:
         return code
     _seed_machine(source, dry_run)
-    _seed_over(
-        source.parent / AGENTS_NAME,
-        home,
-        name=AGENTS_NAME,
-        label=AGENTS_NAME,
-        dry_run=dry_run,
-    )
     return seed_trees(source.parent, home, dry_run)
 
 

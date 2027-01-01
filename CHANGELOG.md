@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The model's guide moved from the home file `AGENTS.md` into the template
+  `slife2/libs/turn/templates/guide.j2`, rendered per conversation from the
+  selected `messages.live_context` policy: its harness-tool paragraph lists
+  `_check_new_input` plus that policy's `model_visible_tools()` (for example
+  `_context_rebuild` / `_context_compact` under `dual_granularity`,
+  `_context_select` / `_context_trim` under `message_granularity`).  The
+  installer no longer seeds `AGENTS.md` and a home no longer requires it.
+
 ## [0.10.0] - 2026-12-31
 
 ### Added

@@ -4747,9 +4747,9 @@ async def test_a_staffing_snapshot_reaches_the_prompt_and_refreshes(
             if message.role == "system"
         )
 
-    assert "unfilled" in system_prompt(0)
+    assert "approver — unfilled" in system_prompt(0)
     assert f"{DEFAULT_AGENT} (online)" in system_prompt(1)
-    assert "unfilled" not in system_prompt(1)
+    assert "approver — unfilled" not in system_prompt(1)
 
 
 class FakeA2A:
@@ -5493,7 +5493,7 @@ async def test_a_subagents_prompt_is_its_own_and_says_what_it_is(context, hub) -
     """`role` reaches the prompt, and the prompt is not the maker's.
 
     An agent's own conversation opens with `system.j2` + `agent.j2`; a subagent
-    stacks `subagent.j2` after `AGENTS.md`, told what it is.  Which is why
+    stacks `subagent.j2` after the guide, told what it is.  Which is why
     `role` is a word and not a template: it is the one part of what a subagent
     is that its maker decides.
     """

@@ -53,8 +53,8 @@ stopped process left `pending` is closed by the next start's sweep — `missed` 
 it never started, `failed` if it had.  The poll also records the newest fire
 each task missed while nothing was running — and **nothing is announced**: a
 note handed over would be a second thing said to a conversation.  The ledger is
-where the answer is and `schedule_runs` is how it is read; the shipped
-`AGENTS.md` tells the model to look.
+where the answer is and `schedule_runs` is how it is read; the guide tells the
+model to look.
 """
 
 from __future__ import annotations
@@ -1039,7 +1039,7 @@ async def sweep_once(
     now-in-flight run settled `failed` by a list fetched before it started.
 
     **Nothing is announced.**  A note to the window would announce one, and the
-    shipped `AGENTS.md` tells the model to read the ledger instead:
+    guide tells the model to read the ledger instead:
     `schedule_runs` holds the answer, which is what makes "did it run?" a
     question with an answer rather than a message nobody asked for.
     """

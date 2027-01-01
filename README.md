@@ -54,7 +54,7 @@ a reader does belongs in the design document.
 | **Catalogue** | Every tool, playbook, job, and command the model may discover. |
 | **Job** | One Python function in `jobs/`, exposed as the tool `job__<name>`. |
 | **Dump** | A tool output stored whole in the cabinet because it was too large for the conversation. |
-| **Home** | A data directory: configuration (`slife2.yaml`, `context.yaml`), `AGENTS.md`, skills, jobs, agents. |
+| **Home** | A data directory: configuration (`slife2.yaml`, `context.yaml`), skills, jobs, agents. |
 | **Runtime directory** | The machine-wide records, locks, and logs of the shared servers. |
 
 ## Requirements
@@ -132,8 +132,7 @@ lines print the `source` line to run, or open a new terminal.
 Python 3.13 is installed only when the machine has none; `uv python upgrade 3.13`
 moves it to a newer patch. The installer seeds the bundled `skills/` and `jobs/`
 into the data directory, **overwriting files of the same name**; a skill or job
-you added under another name stays untouched. `AGENTS.md` is overwritten too —
-it is the system's guide to the model's tools, not a file to edit. `slife2.yaml`
+you added under another name stays untouched. `slife2.yaml`
 and `context.yaml` follow the release: when the shipped copy changes, your
 current file is renamed to `slife2-deprecated.yaml` or `context-deprecated.yaml`
 and the shipped one takes its place. What the installer installs is read from
@@ -195,8 +194,7 @@ export DEEPSEEK_API_KEY=...
 `slife2.yaml` and `context.yaml` beside it are required — there is no built-in
 configuration or context policy. The installer seeds both shipped files into a
 new home; a checkout uses the `slife2.yaml` and `context.yaml` beside its code.
-`AGENTS.md` is required too; the installer writes it, and a reinstall replaces
-it. The machine-level file `machine.yaml` is seeded beside the default home
+The machine-level file `machine.yaml` is seeded beside the default home
 (`~/.slife2/machine.yaml`) only when absent; a checkout reads its own
 `machine.yaml`.
 
@@ -593,10 +591,13 @@ follows the same rule, the replaced file kept as `context-deprecated.yaml`.
 `machine.yaml` follows the release the same way: a changed shipped copy replaces
 the live one, which is kept as `machine-deprecated.yaml`.
 
-`AGENTS.md` sits beside the configuration and is required as well. It is the
-model's guide to its tools, included in the system prompt every conversation
-opens with. It is the system's deliverable, not a file to edit: a reinstall
-replaces it, and there is no `AGENTS-default.md`.
+The model's guide to its tools is not a home file: it is the `guide.j2`
+template in `slife2/libs/turn/templates/`, rendered per conversation for the
+selected `messages.live_context` policy and included in the system prompt.  Its
+harness-tool paragraph lists `_check_new_input` plus that policy's
+`model_visible_tools()` — `_context_rebuild` / `_context_compact` under
+`dual_granularity`, `_context_select` / `_context_trim` under
+`message_granularity`.
 
 `slife2.yaml` and `context.yaml` are safe to check in. They should contain no
 secrets; every credential is a `${VAR}` reference resolved at runtime.
@@ -672,7 +673,7 @@ cli:
 
 `context.yaml` is the tree of surfaces. Each leaf surface has `policy:` (the
 selected definition) and `policies:` (named definitions, each a `kind` and that
-surface's parameters). The shipped file:
+surface's parameters). For example:
 
 ```yaml
 version: 2
@@ -718,7 +719,7 @@ eval:
   out: runtime/eval-report.json
 ```
 
-The shipped `slife2.yaml`, `context.yaml` and `machine.yaml` are annotated in
+The `slife2.yaml`, `context.yaml` and `machine.yaml` files are annotated in
 place and are the reference for every key.
 
 ### Context engineering lab
@@ -772,7 +773,7 @@ cases:
     relevant: [1]            # history turns the context should hold
 ```
 
-The shipped `context.yaml` leaves tracing off. A runnable example case suite is
+The reference `context.yaml` leaves tracing off. A runnable example case suite is
 `context-eval/eval-cases.yaml`.
 
 ### Editing the configuration
@@ -986,7 +987,7 @@ configured and inert.
 | `localhost.run` | An `ssh` client | A random `*.lhr.life` hostname that rotates every few hours; TLS terminates at the provider. |
 | `cloudflare` | The `cloudflared` binary | A `*.trycloudflare.com` hostname stable for the process's lifetime. |
 
-The built-in default is `ngrok`. The shipped `machine.yaml` selects `cloudflare`,
+The built-in default is `ngrok`. The reference `machine.yaml` selects `cloudflare`,
 which needs no account; set `default:` to `localhost.run` if `cloudflared` is not
 installed. A tunnel that is not up, or whose URL cannot be reached, is refused
 rather than handed out. The `tunnel_status` tool reports the state, URL,
@@ -1018,7 +1019,7 @@ A replacement is the whole document; an omitted tag or period is cleared.
 A dump is a tool output too large for the conversation. It is stored whole in its
 file, keyed by the tool call id; the conversation carries a marked window within
 the selected `messages.tool_result` policy's `bytes` — `keep_head_tail_dump`
-(the shipped selection) keeps the head and the tail evenly and omits the middle,
+keeps the head and the tail evenly and omits the middle,
 `keep_head_dump` keeps the head only. `dump_read` reads any
 part by line or character, and
 `dump_grep` finds a literal within one line and answers both addresses.
@@ -1319,7 +1320,6 @@ reads its own `machine.yaml` instead. A data directory (a **home**) contains:
 <data>/
   slife2.yaml                  configuration; required
   context.yaml                 context surfaces and their policies; required
-  AGENTS.md                    the model's guide to its tools; required
   skills/                      <name>/SKILL.md playbooks
   jobs/                        <name>.py code-defined tools
   agents/

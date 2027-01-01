@@ -1755,7 +1755,7 @@ async def test_the_sweep_announces_nothing_because_the_ledger_is_where_you_look(
     None
 ):
     """Printing unsettled runs into every turn's prompt would be one plugin
-    reaching into a prompt another plugin owns; the shipped `AGENTS.md` tells
+    reaching into a prompt another plugin owns; the guide tells
     the model to read the ledger instead. What the agent gets is a ledger it
     can read — which is what makes "did it run?" a question with an answer
     rather than a message nobody asked for."""

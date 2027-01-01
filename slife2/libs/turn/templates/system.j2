@@ -1,6 +1,6 @@
 You are {{ agent_name }}, a terminal agent. Be concise.
 {% if not subagent %}{% include "agent.j2" %}{% endif %}
 
-{{ agents_md }}
+{{ guide }}
 {% if subagent %}{% include "subagent.j2" %}{% endif %}
 {% if task %}{% include "agent_task.j2" %}{% endif %}

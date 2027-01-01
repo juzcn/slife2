@@ -1428,7 +1428,7 @@ class SubagentSettings:
     (`slife2.libs.host.subagents.subagent_spec`): a subagent is made today and
     removed tomorrow, so its settings go where its directory goes rather than
     into a file an operator has to keep in step with it.  Its *prompt* stacks
-    the shipped `subagent.j2` after `system.j2` and `AGENTS.md` instead of the
+    the shipped `subagent.j2` after `system.j2` and the guide instead of the
     agent's `agent.j2`, because what a subagent has to be told is what it is,
     whose it is, and where its work comes from, and the agent's part cannot say
     that.

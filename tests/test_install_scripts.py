@@ -2337,15 +2337,12 @@ def test_both_installers_take_requirements_from_the_shipped_source() -> None:
 
 
 def _seed(source: Path, home: Path, *extra: str) -> subprocess.CompletedProcess[str]:
-    """Run `seed` with the bundle a real one carries: two configs and its guide.
+    """Run `seed` with the bundle a real one carries: the two configs.
 
-    Every shipped bundle has `AGENTS.md` and `context.yaml` beside `slife2.yaml`;
-    a fixture that omitted them would be seeding a bundle no installer produces
-    — and would assert the warning path instead of the one users take.
+    Every shipped bundle has `context.yaml` beside `slife2.yaml`; a fixture
+    that omitted it would be seeding a bundle no installer produces — and
+    would assert the warning path instead of the one users take.
     """
-    guide = source.parent / "AGENTS.md"
-    if not guide.exists():
-        guide.write_text("shipped guide\n", encoding="utf-8")
     context = source.parent / "context.yaml"
     if not context.exists():
         context.write_text(CONTEXT_YAML, encoding="utf-8")
@@ -2490,62 +2487,6 @@ def test_seed_dry_run_says_the_live_configuration_would_be_replaced(
     assert "would rename" in result.stdout
     assert live.read_text(encoding="utf-8") == "mine: true\n"
     assert not (home / "slife2-deprecated.yaml").exists()
-
-
-def test_seed_overwrites_the_guide(tmp_path: Path) -> None:
-    """`AGENTS.md` is the system's delivery, overwritten like `skills/`.
-
-    The guide is the model's, not the operator's: a reinstall replaces the
-    home's copy with the shipped one and writes no reference beside it.
-    """
-    root = tmp_path / "repo"
-    root.mkdir()
-    source = root / "slife2.yaml"
-    source.write_text("shipped: true\n", encoding="utf-8")
-    (root / "AGENTS.md").write_text("shipped guide\n", encoding="utf-8")
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / "slife2.yaml").write_text("shipped: true\n", encoding="utf-8")
-    (home / "AGENTS.md").write_text("old guide\n", encoding="utf-8")
-
-    result = _seed(source, home)
-
-    assert result.returncode == 0, result.stderr
-    assert (home / "AGENTS.md").read_text(encoding="utf-8") == "shipped guide\n"
-    assert not (home / "AGENTS-default.md").exists()
-    assert "overwrote" in result.stdout
-
-
-def test_seed_creates_a_missing_guide(tmp_path: Path) -> None:
-    """A home the installer made has both documents it requires."""
-    root = tmp_path / "repo"
-    root.mkdir()
-    source = root / "slife2.yaml"
-    source.write_text("shipped: true\n", encoding="utf-8")
-    (root / "AGENTS.md").write_text("shipped guide\n", encoding="utf-8")
-    home = tmp_path / "home"
-
-    result = _seed(source, home)
-
-    assert result.returncode == 0, result.stderr
-    assert (home / "AGENTS.md").read_text(encoding="utf-8") == "shipped guide\n"
-
-
-def test_seed_dry_run_says_the_guide_would_be_overwritten(tmp_path: Path) -> None:
-    root = tmp_path / "repo"
-    root.mkdir()
-    source = root / "slife2.yaml"
-    source.write_text("shipped: true\n", encoding="utf-8")
-    (root / "AGENTS.md").write_text("shipped guide\n", encoding="utf-8")
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / "AGENTS.md").write_text("old guide\n", encoding="utf-8")
-
-    result = _seed(source, home, "--dry-run")
-
-    assert result.returncode == 0, result.stderr
-    assert "would overwrite" in result.stdout
-    assert (home / "AGENTS.md").read_text(encoding="utf-8") == "old guide\n"
 
 
 def test_seed_does_nothing_in_a_checkout(tmp_path: Path) -> None:

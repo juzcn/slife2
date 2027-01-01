@@ -116,7 +116,6 @@ include = [
     "/slife2.yaml",
     "/context.yaml",
     "/machine.yaml",
-    "/AGENTS.md",
 ]
 
 [build-system]

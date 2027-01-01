@@ -30,8 +30,10 @@ Every function tool takes `_timeout`, `_async` and `_approve`. `_async` answers 
 | CLI | `cli_get`, `cli_list`, `cli_set`, `cli_remove`, `cli_set_enabled` |
 | Models | `model_get`, `model_list`, `model_set`, `model_remove`, `model_switch` |
 
-Harness tools — `_check_new_input`, `_context_*` — are the harness's; it calls them, and so may you.
+{% if harness_tools %}
+Harness tools — {% for tool in harness_tools %}`{{ tool }}`{% if not loop.last %}, {% endif %}{% endfor %} — are the harness's; it calls them, and so may you.
 
+{% endif %}
 ## Configured sources
 
 The shipped home provides:

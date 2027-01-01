@@ -75,7 +75,7 @@ reviewers checking a change against the invariants.
 | **Approval level** | `machine` or `human`, per action class; a class nobody writes takes the default, and a missing default is `human`. |
 | **Conversation id** | The pair `(agent, subagent)` identifying the conversation a call is for; the subagent component is empty for an agent's own conversation. |
 | **Conversation key** | `(home, agent, subagent)`: the identity a shared server keys per-conversation state by; unique on a machine. |
-| **Home** | A data directory holding `slife2.yaml`, `context.yaml`, `AGENTS.md`, `skills/`, `jobs/`, and `agents/`. A home may contain several agents. |
+| **Home** | A data directory holding `slife2.yaml`, `context.yaml`, `skills/`, `jobs/`, and `agents/`. A home may contain several agents. |
 | **Plugin** | One of slife2's own MCP servers, started and shared by the launcher. An external MCP server is not a plugin. |
 | **Family** | A plugin that owns one configuration section or folder and declares the rows it holds to the hub. |
 | **Source** | The name a plugin files rows under: an `mcp:` server, a `rest-api:` document, or the whole of a `skills`, `cli`, or `job` collection. |
@@ -100,7 +100,7 @@ reviewers checking a change against the invariants.
 | OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages APIs | Model wire protocols. |
 | `slife2.yaml` | Annotated configuration reference shipped with the project. |
 | `context.yaml` | Annotated reference of the context surfaces and their policies, shipped beside `slife2.yaml` and installed into every home. |
-| `AGENTS.md` | The model's guide to its tools: a home file beside the configuration, shipped and installed into every home; the system's deliverable, not a document to edit. |
+| `slife2/libs/turn/templates/guide.j2` | The model's guide to its tools: a packaged template rendered per conversation for the selected `messages.live_context` policy — its harness-tool paragraph lists `_check_new_input` plus that policy's `model_visible_tools()`. |
 
 ### 1.6 Document conventions
 
@@ -528,16 +528,16 @@ file that exists and cannot be read stops it naming the file and the mistake.
 `slife2.yaml` must name at least one provider and at least one embedding
 provider: there is no built-in provider or embedder.
 
-`AGENTS.md` is required as well: the model's guide to its tools,
-included in the system prompt and read from the home at that moment, so a
-replacement reaches the next conversation. **It is the system's deliverable, not
-the operator's document**: a person may read it, an edit is not supported, and a
-reinstall replaces it, with no `AGENTS-default.md` beside it. A home without one
-is refused where the prompt is rendered. The system prompt is stacked from
-shipped templates and is not configurable: `system.j2` + `agent.j2` +
-`AGENTS.md` for an agent, `system.j2` + `AGENTS.md` + `subagent.j2` for a
-subagent, and `agent_task.j2` appended last for an agent task, whose user
-message is `agent_task_user.j2`. The installer takes its requirements from
+The model's guide to its tools is `guide.j2`, rendered when the system prompt
+is and not a home document. **It sees the selected policy, not the home**: its
+harness-tool paragraph names `_check_new_input` plus the `messages.live_context`
+policy's `model_visible_tools()` (for example `_context_rebuild` /
+`_context_compact` under `dual_granularity`, `_context_select` /
+`_context_trim` under `message_granularity`). The system prompt is stacked from
+packaged templates and is not configurable: `system.j2` + `agent.j2` + the
+guide for an agent, `system.j2` + the guide + `subagent.j2` for a subagent, and
+`agent_task.j2` appended last for an agent task, whose user message is
+`agent_task_user.j2`. The installer takes its requirements from
 the shipped `slife2.yaml`, never the live one, which may lag a release until
 the install replaces it; an upgrade must not depend on the home's file.
 
@@ -611,7 +611,7 @@ new pair and re-renders the system prompt's charter paragraph.
 **Staffing is a fact, not a setting**: `staffing_of` reads the claim and answers
 `attended`, `unattended` or `unknown`, and the prompt, card and approval path
 share that one reader. **A subagent is not a post**: it keeps `subagent.j2`, has
-no charter, and never reads one (its system prompt is `system.j2` + `AGENTS.md` +
+no charter, and never reads one (its system prompt is `system.j2` + the guide +
 `subagent.j2`).
 
 ### 4.4 `status`, `down`, and `logs`
@@ -652,7 +652,7 @@ second half. A subagent:
   `peer_agent_take_post` and `peer_agent_leave_post` refuse a subagent caller
   (§4.5.3);
 - has its own role-specific system prompt part (`subagent.j2`, appended after
-  `AGENTS.md`), its own `subagent.yaml`, and its own stored conversation,
+  the guide), its own `subagent.yaml`, and its own stored conversation,
   cabinet, and media directory;
 - has no process, no window, and no claim on an agent name; it is unattended in
   §7.7's sense — its turns are never `watched`, `_approve` runs the classic
@@ -714,7 +714,7 @@ network meets.
 #### 4.5.2 Role
 
 - **`role`** is a word included in the subagent's prompt. Its system prompt is
-  the base `system.j2` and `AGENTS.md` with the shipped `subagent.j2` appended
+  the base `system.j2` and the guide with the shipped `subagent.j2` appended
   — not the agent's `agent.j2` — because a subagent must be told what it is,
   whose it is, and where its work comes from. That section states the
   unattended fact too — nobody is watching and there is no one to ask — as a
@@ -1022,7 +1022,7 @@ itself, and both edit what the turn runs on without touching the record.
 
 **Both parameterized decision tools carry the decision's schema.** `_context_rebuild`'s `parameters` are
 `RECALL_REPLY` and `_context_compact`'s are the selected `messages.live_context`
-policy's `compact_schema` (the shipped kind's `compact.live_schema`): a call with
+policy's `compact_schema` (the kind's `compact.live_schema`): a call with
 those arguments is a selection, checked by the tool before it is applied (§5.5). The
 automatic call asks the tool's helper (`__context_rebuild_helper` /
 `__context_compact_helper`) for the raw arguments, then calls the tool with them;
@@ -1067,14 +1067,14 @@ against the tool the agent knows) and runs nothing.
    with no readable JSON object is an `Unanswered` decision, not a tool failure.
 2. **Thinking follows `messages.live_context.decision_thinking`, and the
    temperature is 0.** The setting is the surface's shared value, read by every
-   decision call: `enabled` (the shipped default) asks for the model's configured
+   decision call: `enabled` (the default) asks for the model's configured
    thinking, `disabled` sends each wire's explicit disable — `anthropic-messages`: `thinking: {"type": "disabled"}`;
    `openai-completions`: `extra_body.thinking = {"type": "disabled"}`;
    `openai-responses`: `reasoning: {"effort": "none"}` — `omit` sends no
    thinking field (a reasoning model uses its own default), and `enabled` asks
    for the model's configured thinking.  A decision call is one-shot and
    returns only structured data (one JSON object, no prose), so its thinking is
-   neither read nor replayed; `enabled` is the shipped default and `disabled`
+   neither read nor replayed; `enabled` is the default and `disabled`
    is the escape hatch for an endpoint that over-thinks a decision.  `compat.thinking: omit` stays the operator's
    per-model escape hatch and the per-call override does not reopen it.  0
    overrides the model's configured temperature for this call only; a wire
@@ -1269,7 +1269,7 @@ runtime as transport), `TurnRuntime` is the transport (`context_tool`,
 state is one runtime-owned object on `Loop`/`TaskTurn` (`live_state`), never a
 field shared code reads: the kind's codec encodes it (stamping its kind in the
 payload), and the store keeps that opaque JSON (§8.1). A restore or a save
-reads the other shipped kind's state as its equivalent selection (§8.1), so a
+reads the other kind's state as its equivalent selection (§8.1), so a
 policy switch keeps the conversation; the switch itself takes effect on
 restart.
 
@@ -1366,7 +1366,7 @@ Rules:
   timestamps and channel, so live and rebuilt spelling are byte-identical.
 - **Every addressable message carries a live id, in the selected
   `messages.live_context` policy's scheme**: `{turn_id}.{index}` historical,
-  `cur.{index}` for the running turn (the opening is `cur.0`), the shipped
+  `cur.{index}` for the running turn (the opening is `cur.0`), the selected
   kind's spelling. The policy owns the scheme — `turn_message_id`, `live_id`,
   `compact_schema`, `compact_selectable`, `compact_unknown` — so the view, the
   events, a rebuilt row and the tool's schema name a message identically. The
@@ -1411,7 +1411,7 @@ Rules:
 live ids this turn no longer needs from the list the rest of the turn is sent.
 The selected `messages.live_context` policy's compaction half renders that view,
 its annotations and its candidates and decides the exchange rule
-(`slife2.libs.live_context.contract`); the shipped dual kind's pure rules — the
+(`slife2.libs.live_context.contract`); the `dual_granularity` kind's pure rules — the
 message-id scheme included — live in
 `libs/live_context/kinds/dual_granularity/compact.py`, and the
 `message_granularity` kind's in its own package (it writes no annotation: the
@@ -1426,7 +1426,7 @@ removed**: the live list, the turn's row and the store's live-context list are
 the conversation, and the next turn starts from the full list. The
 annotated messages and, for a tool exchange, its assistant message are the
 model's to drop; the exchange rule **keeps a half-named exchange and applies
-the rest** (`policy.compact_apply`; the shipped kind uses `split_exchanges`),
+the rest** (`policy.compact_apply`; `dual_granularity` uses `split_exchanges`),
 so one unnamed member does not discard the ids the model did name. One stored
 row is one complete turn — every batch is written whole and every turn ends
 with an assistant message — so a rebuilt list needs no orphan repair. **A
@@ -1558,18 +1558,18 @@ dotted path.
 
 | Surface | Policy | Keys |
 |---|---|---|
-| `tool_schema.tool_load` | One kind per library package under `slife2.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name that policy does not provide is refused). |
-| `messages.tool_result` | One kind per library package under `slife2.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
-| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has five fields, `message_granularity` adds `decision_output`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
+| `tool_schema.tool_load` | One kind per library package under `slife2.libs.tool_load.kinds/<kind>/`; kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name that policy does not provide is refused). |
+| `messages.tool_result` | One kind per library package under `slife2.libs.tool_result.kinds/<kind>/`; kinds `keep_head_tail_dump` (keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
+| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has five fields, `message_granularity` adds `decision_output`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
-| `kind` | The policy implementation (`slife2.libs.live_context.kinds.<kind>`); shipped: `dual_granularity`, `message_granularity`. |
+| `kind` | The policy implementation (`slife2.libs.live_context.kinds.<kind>`); built-in kinds: `dual_granularity`, `message_granularity`. |
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. For `message_granularity` it bounds the rebuild's kept message set (`ceiling × prompt_window − base`); the transient trim enforces no budget. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected policy's weight. |
-| `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
+| `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the default `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
 | `decision_output` | (`message_granularity`) Tokens reserved for the decision model's answer out of the page budget. |
 
 The surface-level key beside `policy:` / `policies:`:
@@ -1577,7 +1577,7 @@ The surface-level key beside `policy:` / `policies:`:
 | Key (under `messages.live_context`) | Meaning |
 |---|---|
 | `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. It belongs to the surface, not a policy definition, so it applies to whichever policy is selected and the conversation snapshots it when it starts. |
-| `decision_thinking` | How every decision call (`select`, `screen`, `trim`) asks for model thinking: `enabled` (the shipped default) asks for the model's configured thinking, `omit` sends no thinking field (the model's default), `disabled` sends the wire's explicit off. The decision is one-shot and returns only structured data (no prose output), so its thinking is neither read nor replayed. |
+| `decision_thinking` | How every decision call (`select`, `screen`, `trim`) asks for model thinking: `enabled` (the default) asks for the model's configured thinking, `omit` sends no thinking field (the model's default), `disabled` sends the wire's explicit off. The decision is one-shot and returns only structured data (no prose output), so its thinking is neither read nor replayed. |
 
 **Each surface owns the mechanical half of its policy.** The `messages` kind is
 the contract between a turn-granularity rebuild and a message-granularity
@@ -1597,8 +1597,9 @@ the loaded set's autoload and unload; the `tool_result` policy owns the fitting
 of an oversized result. The same kind defined twice under different names (for
 example `dual_granularity_tight` with a lower ceiling or a different
 `rerank_min_score`) gives two selectable, comparable policies — an experiment is
-a definition and a one-line selection, not a code change. `dual_granularity` is
-the shipped `messages.live_context` definition and the behaviour the rules above describe.
+a definition and a one-line selection, not a code change. The behaviour the
+rules above describe is `dual_granularity`'s — one of the `messages.live_context`
+kinds.
 
 **Every surface's kind is one library package**, under
 `slife2.libs.tool_load.kinds/<kind>/`, `slife2.libs.tool_result.kinds/<kind>/`
@@ -1651,12 +1652,12 @@ requested completion against one window, so a budget sized against the full
 window fills the request past what any call can send — a 772k selection beside
 a 384k completion request was a 400 from a 1.05M window. `min_similarity` and `rerank_min_score`
 are floors whose scale belongs to the model in use (bge-m3 scores unrelated
-same-domain text near 0.5), calibrated per home; the shipped 0.52 and 0.3 are
+same-domain text near 0.5), calibrated per home; the default 0.52 and 0.3 are
 those calibrations. **Both are filters, not ranking rules**: they decide whether
 a candidate stays, and the reranker's order is used only where the token budget
 cuts. On the live log an unrelated query still passed `min_similarity` with
 three neighbours at 0.52–0.54, and the reranker scored them 0.002–0.036 — below
-the shipped 0.3 — which is the floor doing the work the cosine gate could not. A
+the default 0.3 — which is the floor doing the work the cosine gate could not. A
 provider with no `rerank_model` omits the rerank stage. **A turn the budget
 cannot hold is out of the rebuild's reach**: keep runs as chosen and an
 over-window kept turn is a provider 400, while recall never adds a candidate
@@ -2190,7 +2191,7 @@ module only parses and writes, never reads the shape of. The
 kind beside its state (`{"kind": ..., "state": ...}`; the dual kind's state is
 `{"turn_ids": [...]}` in the chosen order, `message_granularity`'s
 `{"kept": [...]}`). **Switching `live_context.policy` (on restart, §5.5) keeps
-the conversation**: each codec reads the other shipped kind's state as its
+the conversation**: each codec reads the other kind's state as its
 equivalent selection —
 `kept` message addresses name their turns for `dual_granularity`, and dual
 `turn_ids` join `message_granularity` as whole turns (expanded to their
@@ -2804,8 +2805,8 @@ Properties:
 
 **The maker is a conversation, not an agent name.** `agent_task_start` reads the
 caller's whole `(agent, subagent)`, and that pair is the identity every hop the
-task makes carries: the prompt (`system.j2` + `agent.j2` + `AGENTS.md` for an
-agent, `system.j2` + `AGENTS.md` + `subagent.j2` for a subagent, with
+task makes carries: the prompt (`system.j2` + `agent.j2` + the guide for an
+agent, `system.j2` + the guide + `subagent.j2` for a subagent, with
 `agent_task.j2` appended last), the model, the context restored and rebuilt, the
 plan, and the tools' binding. A subagent that starts a task is asking for a turn of *its*
 conversation. A subagent's task whose record is gone fails instead of running: a
@@ -2820,7 +2821,7 @@ state; the state a restart replays is the principal's. Its system prompt is the
 maker's with `agent_task.j2` appended last: nobody is waiting, nobody can answer
 a question, the answer handed over when the task stops is the whole of what
 comes back, and the model must not use `_async` or start another task. Its user
-message is the shipped `agent_task_user.j2`: the task's name and description.
+message is `agent_task_user.j2`: the task's name and description.
 It does not have the turn that started it, because `restore`
 reads the stored turn list and a turn is written only when it ends; the
 description must restate the last exchange.
@@ -3400,7 +3401,7 @@ it a maintenance burden.
 
 ### 11.3 Data directory
 
-A home is a data directory: `slife2.yaml`, `context.yaml`, `AGENTS.md`,
+A home is a data directory: `slife2.yaml`, `context.yaml`,
 `skills/`, `jobs/`, `agents/` (one directory per agent), and `agents/tools.db`
 (the shared catalogue). `--data-dir` and `SLIFE2_DATA_DIR` name the home. A
 child process is spawned with the resolved directory, so a relative path cannot
@@ -3812,7 +3813,7 @@ instrument of it rather than a separate mode: it shares the config surface and
 runs the real turn pipeline. `context.yaml` holds the surface policies (§5.5)
 and two optional research sections, inert unless written:
 
-- `trace:` — off in the shipped file (`enabled: false`). `enabled: true` writes
+- `trace:` — off in the reference `context.yaml` (`enabled: false`). `enabled: true` writes
   one JSONL event per rebuild under `trace.path` (default
   `runtime/context-trace/`), outside `turns.db`: an event id, the slife2
   version, the policy name, kind and settings, the decision, the embedding and

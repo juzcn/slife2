@@ -89,7 +89,7 @@ messages:
   live_context:
     compact_at: 0.9
     # How a decision call (select, screen, trim) asks for model thinking:
-    # `enabled` (the shipped default) asks for the model's configured
+    # `enabled` (the default) asks for the model's configured
     # thinking, `omit` leaves the model's default, and `disabled` sends the
     # wire's explicit off.  The decision is one-shot and outputs one JSON
     # object only: its thinking is neither read nor replayed, and the harness
